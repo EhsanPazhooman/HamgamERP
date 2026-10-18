@@ -1,9 +1,9 @@
 # Hamgam ERP — Agent Instructions
 
 ## Authoritative Sources
-- `docs/baseline/` contains the nine product,
-  business, functional, architecture, API and UI
-  specification documents.
+- `docs/baseline/` is the controlled nine-document product and specification source set. Apply its source precedence: Product Vision, Domain Glossary, Domain Model, Business Rules, Business Requirements, Functional Specifications, Technical Architecture, API, then UI. `docs/decisions/GOV-001-SDD-Foundation-Ratification.md` records the approved authority classification and ratification provenance.
+- Under GOV-001, Domain Model v0.1 is the semantic baseline for the current MVP only within explicitly scoped, non-deferred decisions. Business Rules and Business Requirements decision baselines are binding to their approved extent. Their containing documents retain their stated Draft/Candidate/Issued/Approved publication status; approval of a decision baseline does not automatically approve every passage in a containing document.
+- Use only approved decisions and content explicitly marked Confirmed within its scope. Proposed, Deferred, unconfirmed draft, candidate, and future-scope material is non-binding unless the responsible project authority explicitly approves that specific content. If status labels conflict, follow GOV-001 and record any unresolved content-level conflict; do not infer approval, silently promote content, or change business semantics.
 - `docs/planning/Implementation_Plan_v0.1.md`
   is a proposed implementation roadmap,
   not an approved source of new business rules.

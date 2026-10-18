@@ -1,13 +1,15 @@
 <!--
 Sync Impact Report
-- Version change: unversioned template -> 1.0.0
+- Version change: unversioned template -> 1.0.0 (initial ratification; version retained)
 - Modified principles: none; this is the initial project constitution.
 - Added sections: Core Principles; Baseline Boundaries and Decision Classification;
   Delivery, Traceability, and Evidence Discipline; Governance.
 - Removed sections: none.
-- Follow-up TODOs: TODO(RATIFICATION_DATE) — the original adoption date was not
-  supplied. Reconcile the status metadata in the Domain Model, Business Rules, and
-  Business Requirements baseline files with the repository's baseline classification.
+- Ratification: Hamgam ERP Project Owner ratified v1.0.0 effective 2026-10-18;
+  approval provenance is recorded in `docs/decisions/GOV-001-SDD-Foundation-Ratification.md`.
+- Source-status classification: GOV-001 resolves the Domain Model v0.1 and approved
+  Business Rules / Business Requirements decision-baseline authority while preserving
+  the original document headers and all Proposed/Deferred content boundaries.
 -->
 
 # Hamgam ERP Constitution
@@ -193,12 +195,17 @@ explicitly approved. They may guide planning but MUST NOT be cited as authority 
 business semantics, architecture commitments, scope, permissions, configuration, or
 technology selections.
 
-The following source-status ambiguity requires human reconciliation: `AGENTS.md`
-classifies all nine files in `docs/baseline/` as authoritative baseline sources, while
-the Domain Model header says "Proposed for Approval" and the Business Rules and Business
-Requirements headers say "Draft for Review" despite referring to approved decision
-baselines. Until reconciled, no implementation may use status labels to silently discard
-or extend their documented semantics; proposed or deferred content remains non-binding.
+`docs/decisions/GOV-001-SDD-Foundation-Ratification.md` is the controlling governance
+record for source-status classification. The nine `docs/baseline/` documents are the
+controlled specification source set and retain their documented precedence. Domain
+Model v0.1 is approved as the semantic baseline for the current MVP only within its
+explicitly scoped, non-deferred decisions. The approved Business Rules and Business
+Requirements decision baselines bind to their approved extent; the containing
+documents' `Draft for Review` labels remain accurate publication metadata and do not
+automatically approve unconfirmed prose. Proposed, Deferred, unconfirmed draft,
+candidate, and future-scope content remains non-binding unless specifically approved
+by the responsible project authority. Original baseline headers and business
+semantics are unchanged by GOV-001.
 
 ## Delivery, Traceability, and Evidence Discipline
 
@@ -232,4 +239,4 @@ Every material work item and review MUST assess compliance with the applicable p
 Open decisions remain open unless recorded as accepted in their owning source. This
 constitution may govern how they are resolved but MUST NOT select them by implication.
 
-**Version**: 1.0.0 | **Ratified**: TODO(RATIFICATION_DATE): Original adoption date not supplied. | **Last Amended**: 2026-10-16
+**Version**: 1.0.0 | **Ratified**: 2026-10-18 | **Ratified by**: Hamgam ERP Project Owner | **Ratification record**: `docs/decisions/GOV-001-SDD-Foundation-Ratification.md` | **Last Amended**: 2026-10-18
