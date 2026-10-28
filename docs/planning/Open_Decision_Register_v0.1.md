@@ -33,3 +33,40 @@ This register records unresolved engineering, operational-readiness, UI-refineme
 - Do not implement deferred business behavior, including service fulfillment, merely to close a gap.
 - Keep source traceability, implementation evidence and executed test evidence as separate states.
 
+## G04 Dependency Selections — Project Owner Decisions (2026-10-28)
+
+The Project Owner explicitly approved the following dependency selections during the guided G04 conversation on 2026-10-28. These are owner-reported approvals, not independent technical compatibility test results. The selections remain subject to later compatibility verification.
+
+### A. Persistence package versions
+
+- `Microsoft.EntityFrameworkCore.SqlServer`: **10.0.14**.
+- `Microsoft.EntityFrameworkCore.Design`: **10.0.14**.
+
+### B. Testing platform
+
+- Test framework: **xUnit v3**.
+- Initial G04 WP2 test runner: **VSTest**.
+- Microsoft Testing Platform (MTP) is **not** the selected initial runner.
+
+### C. Testing package versions
+
+- `xunit.v3.mtp-off`: **4.0.2**.
+- `xunit.runner.visualstudio`: **4.0.1**.
+- `Microsoft.NET.Test.Sdk`: **18.11.0**.
+
+These package selections are subject to later compatibility verification.
+
+### D. Remaining OPEN decisions and constraints
+
+- OD-01 remains **OPEN overall**.
+- Other package versions, package graph compatibility, architecture-testing libraries, CI provider and runner, and build/test execution evidence remain unresolved.
+- `dotnet-ef` and other unlisted packages are not approved.
+- Central Package Management and Locked Restore policies are approved, but implementation and validation of package-policy files remain pending.
+- Official Windows 11 Enterprise 25H2 x64 reference-host evidence remains outstanding.
+- Windows 10 is authorized for controlled non-reference experiments only, without production data or credentials.
+- SQL authorization, migrations, and relational integration testing remain separately gated.
+- All other OD entries retain their existing statuses.
+
+### E. Authorization boundary
+
+These approvals do not authorize package installation, repository build-policy implementation, restore, build, test execution, SQL activity, solution scaffolding, CI creation, Git staging, or Git commits.
