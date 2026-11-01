@@ -1,0 +1,15 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14.0</LangVersion>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Foundation\Hamgam.Foundation.Contracts\Hamgam.Foundation.Contracts.csproj" />
+    <ProjectReference Include="..\..\Modules\Party\Hamgam.Party\Hamgam.Party.csproj" />
+    <ProjectReference Include="..\..\Modules\Product\Hamgam.Product\Hamgam.Product.csproj" />
+    <ProjectReference Include="..\..\Modules\Sales\Hamgam.Sales\Hamgam.Sales.csproj" />
+    <ProjectReference Include="..\..\Modules\Fulfillment\Hamgam.Fulfillment\Hamgam.Fulfillment.csproj" />
+    <ProjectReference Include="..\..\Modules\Inventory\Hamgam.Inventory\Hamgam.Inventory.csproj" />
+  </ItemGroup>
+</Project>
