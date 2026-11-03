@@ -18,6 +18,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Hamgam.Application", "src\A
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Hamgam.ApiHost", "src\Host\Hamgam.ApiHost\Hamgam.ApiHost.csproj", "{6A9A8A08-16B1-4E98-A13F-B7816C4D1C08}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Hamgam.ArchitectureTests", "tests\Hamgam.ArchitectureTests\Hamgam.ArchitectureTests.csproj", "{A9424D06-3C61-4C8A-9E21-6D47B8C530A1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -56,5 +58,9 @@ Global
 		{6A9A8A08-16B1-4E98-A13F-B7816C4D1C08}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{6A9A8A08-16B1-4E98-A13F-B7816C4D1C08}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{6A9A8A08-16B1-4E98-A13F-B7816C4D1C08}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A9424D06-3C61-4C8A-9E21-6D47B8C530A1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A9424D06-3C61-4C8A-9E21-6D47B8C530A1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A9424D06-3C61-4C8A-9E21-6D47B8C530A1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A9424D06-3C61-4C8A-9E21-6D47B8C530A1}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal
