@@ -181,17 +181,31 @@ public sealed class ProjectReferenceRulesTests
         var pattern = new Regex(
             "^Project\\(\"(?<type>[^\"]+)\"\\)\\s*=\\s*\"(?<name>[^\"]+)\"\\s*,\\s*\"(?<path>[^\"]+)\"\\s*,\\s*\"(?<guid>[^\"]+)\"\\s*$",
             RegexOptions.Multiline | RegexOptions.CultureInvariant);
-        var projects = pattern.Matches(solutionText)
-            .Select(match =>
+        var declarationPattern = new Regex(
+            "^\\s*Project\\s*\\(",
+            RegexOptions.CultureInvariant);
+        var projects = new List<SolutionProject>();
+        var lines = solutionText.Split('\n');
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var line = lines[index];
+            if (!declarationPattern.IsMatch(line))
             {
-                var relativePath = match.Groups["path"].Value;
-                return new SolutionProject(
-                    match.Groups["name"].Value,
-                    relativePath,
-                    match.Groups["guid"].Value.Trim('{', '}'),
-                    GetFullPath(root, relativePath));
-            })
-            .ToList();
+                continue;
+            }
+
+            var match = pattern.Match(line);
+            Assert.True(
+                match.Success,
+                $"Malformed or unsupported solution project declaration on line {index + 1}.");
+
+            var relativePath = match.Groups["path"].Value;
+            projects.Add(new SolutionProject(
+                match.Groups["name"].Value,
+                relativePath,
+                match.Groups["guid"].Value.Trim('{', '}'),
+                GetFullPath(root, relativePath)));
+        }
 
         Assert.Equal(9, projects.Count);
         Assert.Equal(projects.Count, projects.Select(project => project.Name).Distinct(StringComparer.Ordinal).Count());
