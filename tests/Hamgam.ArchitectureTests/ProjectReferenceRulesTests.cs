@@ -110,7 +110,7 @@ public sealed class ProjectReferenceRulesTests
                 {
                     var cycleStart = stack.IndexOf(projectName);
                     var cycle = stack.Skip(cycleStart).Append(projectName);
-                    Assert.True(false, $"Project-reference cycle detected: {string.Join(" -> ", cycle)}.");
+                    Assert.Fail($"Project-reference cycle detected: {string.Join(" -> ", cycle)}.");
                 }
 
                 return;
@@ -291,6 +291,13 @@ public sealed class ProjectReferenceRulesTests
             !projectDocument.Descendants().Any(element => element.Name.LocalName == "Import"),
             $"Project '{project.Name}' contains an explicit Import; inspect the imported graph before relying on this source-only check.");
 
+        Assert.True(
+            !projectDocument.Descendants().Any(element => element.Name.LocalName == "Reference"),
+            $"Project '{project.Name}' contains an assembly Reference that the project graph cannot inspect.");
+        Assert.True(
+            !projectDocument.Descendants().Any(element => element.Name.LocalName == "Compile" && element.Attribute("Include") is not null),
+            $"Project '{project.Name}' explicitly includes source files that the project graph cannot inspect.");
+
         var projectDirectory = new DirectoryInfo(Path.GetDirectoryName(project.FullPath)!);
         var rootPath = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         for (var directory = projectDirectory; directory is not null; directory = directory.Parent)
@@ -310,6 +317,12 @@ public sealed class ProjectReferenceRulesTests
                 Assert.True(
                     !metadata.Descendants().Any(element => element.Name.LocalName == "ProjectReference"),
                     $"Project '{project.Name}' may receive imported ProjectReference items from '{fileName}'; update the static graph check before relying on it.");
+                Assert.True(
+                    !metadata.Descendants().Any(element => element.Name.LocalName == "Reference"),
+                    $"Project '{project.Name}' may receive assembly Reference items from '{fileName}'; inspect them before relying on the project graph.");
+                Assert.True(
+                    !metadata.Descendants().Any(element => element.Name.LocalName == "Compile" && element.Attribute("Include") is not null),
+                    $"Project '{project.Name}' may receive included source files from '{fileName}'; inspect them before relying on the project graph.");
             }
 
             if (PathComparer.Equals(directory.FullName.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), rootPath))
@@ -341,7 +354,7 @@ public sealed class ProjectReferenceRulesTests
         }
         catch (XmlException exception)
         {
-            Assert.True(false, $"Project metadata for '{projectName}' in '{displayName}' is not well-formed XML ({exception.GetType().Name}).");
+            Assert.Fail($"Project metadata for '{projectName}' in '{displayName}' is not well-formed XML ({exception.GetType().Name}).");
             throw;
         }
     }

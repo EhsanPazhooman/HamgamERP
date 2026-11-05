@@ -1,0 +1,30 @@
+# NON-OPERATIONAL REVIEW DRAFT. The .disabled extension prevents workflow execution.
+# An independently reviewed immutable checkout action reference and operational
+# approval are required before this file may become a GitHub Actions workflow.
+name: G04 foundation review draft
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  foundation:
+    if: ${{ false }}
+    runs-on: [self-hosted, Windows, X64, g04-win11-enterprise-25h2]
+    steps:
+      - name: Runner preflight
+        shell: pwsh
+        run: |
+          $os = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          if ($env:RUNNER_ARCH -ne 'X64' -or $os.ProductName -notmatch 'Enterprise' -or $os.DisplayVersion -ne '25H2' -or [int]$os.CurrentBuild -lt 26200 -or [int]$os.CurrentBuild -ge 26300) { throw 'Reference OS requirement not established' }
+          if ($env:GITHUB_REF -ne "refs/heads/$env:GITHUB_DEFAULT_BRANCH") { throw 'Default branch required; verify default branch from trusted event metadata' }
+          if ((dotnet --version) -ne '10.0.402') { throw 'Exact SDK required' }
+      # REVIEW GATES BEFORE ACTIVATION:
+      # - Verify the trusted default branch and checkout the exact event commit using
+      #   an approved immutable action reference; never execute untrusted PR code.
+      # - Verify global.json version, rollForward=disable and allowPrerelease=false.
+      # - Use an isolated configuration with only approved package/audit sources.
+      # - Perform locked solution restore with NuGetAudit=true, NuGetAuditMode=all,
+      #   NuGetAuditLevel=low; prove full graph coverage and enforce severity gates.
+      # - Build Debug with --no-restore and execute architecture tests with
+      #   --no-build --no-restore; parse results and fail on zero discovered tests.
+      # - No production secrets, deployment, SQL or automatic triggers are approved.
