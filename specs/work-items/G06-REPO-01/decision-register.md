@@ -1,0 +1,23 @@
+# Decision candidates (open; no approval inferred)
+
+**G06-DEC-01 current review:** [owner-decision-brief.md](owner-decision-brief.md) consolidates these historical candidates, source precedence, owner choices, G07 dependencies and current readiness. Its recommendations are not approvals. The numbered list below records the original REPO-01 state; later clarifications supersede its status claims.
+
+1. Product fields: decide whether Code/SKU, Name, Price and UoM are required or editable, their business purpose, validation, Company uniqueness, historical effects and maintenance/version policy. No such fields are implemented. Fixture Good/UoM association needs an approved test design and must not imply mandatory Product UoM.
+2. Warehouse fields: decide whether Code, Name and Address are required or editable, their purpose, validation, Company uniqueness, historical effects and maintenance/version policy. None is implemented.
+3. Product kind changes: decide whether/how changing Good/Service is allowed and how existing references and snapshots retain meaning. No kind-changing operation is exposed; that is an implementation limitation, not an approved prohibition.
+4. Warehouse ownership wording: G03 fixture plan section 2 describes Foundation reference data / Fulfillment context, while Domain Model section 13 places Warehouse in Warehouse & Inventory and Technical Architecture section 11 separates Inventory and Fulfillment assignment. This batch follows the explicitly authorized Inventory boundary; request the responsible owners to reconcile the wording before fixture implementation.
+5. Create semantics: specify durable idempotency, actor/time attribution, canonical request and recovery, identity generation, approved adapter and uniqueness implementation. The current internal create seam is not evidence of a complete material command.
+6. Pagination: decide continuation/cursor semantics and stable ordering under concurrent inserts. This batch supplies only a bounded first window.
+
+## 01B clarification and remaining decisions
+
+- API §6.1 explicitly classifies FND-02/04 as C-R. The earlier item 5's reference to a mandatory durable material-command replay protocol was overbroad: C-M replay is not automatically imposed on these creates. The candidate uses generated IDs, one owner-context insert and a primary key; an uncertain response and retry with a newly generated ID may create another record. A retry/unknown-outcome contract and any attribution requirements still need decision before external exposure; no exactly-once guarantee is claimed.
+- Item 6: an internal opaque, resource/Company-bound cursor and ordinal candidate keyset are now provided. Cursor contents are encoded, not secret or authenticated; every request resolves and authorizes current Company. It is not snapshot-consistent. SQL comparison and prefix/zero edge cases require real SQL verification before reliance.
+- Items 1–3 remain open: decide exact field existence, mutability, validation, uniqueness, historical snapshots and expected-version semantics; specifically decide Product kind change. Existing lack of maintenance is not a business prohibition.
+- Confirm Product and Inventory migration-history schema choices and runtime configuration. Review candidate physical keys, malformed binary validation, direct-SQL write protection, Company reference enforcement, recovery and destructive Down behavior; no SQL Server behavior has been verified.
+
+## G06-REPO-02 fixture decisions
+
+- Good-to-UoM: decide the authoritative Product/UoM association, valid UoM reference source, permitted units and changes, compatibility and historical implications. The test-only catalog is an explicit scenario declaration, not a Product field, master-data rule or conversion. Fixture UoM membership is local test evidence only.
+- Physical Inventory fixture: decide the disposable SQL test schema, owner writer/reader contract, proof of isolation, reset/cleanup safeguards and transaction/failure recovery. The memory-only adapter neither selects nor implements that physical design. OD-09 remains open for production opening stock.
+- G03 table's Warehouse wording is a lower-authority documentation ambiguity; it does not override the Inventory master boundary explicitly authorized for this work. Domain Model §13 groups Warehouse and Inventory; Technical Architecture §11 distinguishes Inventory Stock ownership and Fulfillment assignment but does not expressly name Warehouse master ownership in its Inventory bullet list. The decision brief proposes clarification without silently changing the baseline. CP-01/CP-02 values are scenario metadata, not policy evaluation.
