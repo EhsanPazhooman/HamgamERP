@@ -1,0 +1,1475 @@
+{
+  "schemaVersion": "candidate-golden-1",
+  "status": "CANDIDATE / NOT APPROVED",
+  "source": "P0.2-RC2",
+  "sourceSha256": "E6B13E23D611FC1CE57D30267D92FB1A5D4734CE7EDCFADE23919EDACE878965",
+  "units": "Uppercase four-digit UTF-16 code units",
+  "vectors": [
+    {
+      "id": "TV-01",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0041",
+          "0062",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0061",
+          "0062",
+          "0031",
+          "0032"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0061",
+          "0042",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0061",
+          "0062",
+          "0031",
+          "0032"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-01"
+    },
+    {
+      "id": "TV-02",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0030",
+          "0030",
+          "0031"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0030",
+          "0030",
+          "0031"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0030",
+          "0030",
+          "0032"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0030",
+          "0030",
+          "0032"
+        ]
+      },
+      "expectedKeyEqual": false,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-02"
+    },
+    {
+      "id": "TV-03",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002F",
+          "0032",
+          "0030",
+          "0032",
+          "0036",
+          "002D",
+          "0030",
+          "0030",
+          "0031"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002F",
+          "0032",
+          "0030",
+          "0032",
+          "0036",
+          "002D",
+          "0030",
+          "0030",
+          "0031"
+        ]
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-03"
+    },
+    {
+      "id": "TV-04",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0622"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0622"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0627",
+          "0653"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0622"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-04"
+    },
+    {
+      "id": "TV-05",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0623"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0623"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0627",
+          "0654"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0623"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-05"
+    },
+    {
+      "id": "TV-06",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "06A9",
+          "002D",
+          "06F1"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06A9",
+          "002D",
+          "0031"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0643",
+          "002D",
+          "06F1"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06A9",
+          "002D",
+          "0031"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-06"
+    },
+    {
+      "id": "TV-07",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "06CC",
+          "002D",
+          "06F1"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06CC",
+          "002D",
+          "0031"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "064A",
+          "002D",
+          "06F1"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06CC",
+          "002D",
+          "0031"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-07"
+    },
+    {
+      "id": "TV-08",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "06F1",
+          "06F2",
+          "06F3"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032",
+          "0033"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0031",
+          "0032",
+          "0033"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032",
+          "0033"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-08"
+    },
+    {
+      "id": "TV-09",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0661",
+          "0662",
+          "0663"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032",
+          "0033"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "06F1",
+          "06F2",
+          "06F3"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032",
+          "0033"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-09"
+    },
+    {
+      "id": "TV-10",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "004F",
+          "0031"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "006F",
+          "0031"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0030",
+          "0031"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0030",
+          "0031"
+        ]
+      },
+      "expectedKeyEqual": false,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-10"
+    },
+    {
+      "id": "TV-11",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "0020",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "0020",
+          "0031",
+          "0032"
+        ]
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-11"
+    },
+    {
+      "id": "TV-12",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0020",
+          "0043",
+          "004F",
+          "002D",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-12"
+    },
+    {
+      "id": "TV-13",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0031",
+          "0032",
+          "0020"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-13"
+    },
+    {
+      "id": "TV-14",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "0020",
+          "0020",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-14"
+    },
+    {
+      "id": "TV-15",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "0000",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-15"
+    },
+    {
+      "id": "TV-16",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "0009",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-16"
+    },
+    {
+      "id": "TV-17",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "200B",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-17"
+    },
+    {
+      "id": "TV-18",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "00A0",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-18"
+    },
+    {
+      "id": "TV-19",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "200C",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-19"
+    },
+    {
+      "id": "TV-20",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "200D",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-20"
+    },
+    {
+      "id": "TV-21",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "202E",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-21"
+    },
+    {
+      "id": "TV-22",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "D800",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-22"
+    },
+    {
+      "id": "TV-23",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "DC00",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-23"
+    },
+    {
+      "id": "TV-24",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "00E9"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-24"
+    },
+    {
+      "id": "TV-25",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0065",
+          "0301"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-25"
+    },
+    {
+      "id": "TV-26",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "212A"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-26"
+    },
+    {
+      "id": "TV-27",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "FF21"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-27"
+    },
+    {
+      "id": "TV-28",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0640",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-28"
+    },
+    {
+      "id": "TV-29",
+      "category": "scope-key-only",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "06F1",
+          "06F2"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0661",
+          "0662"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": "C1 versus C2: independent scopes; NOT TESTED",
+      "sourceVector": "P0.2-RC2 TV-29"
+    },
+    {
+      "id": "TV-30",
+      "category": "scope-key-only",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "06F1",
+          "06F2"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0031",
+          "0032"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": "CustomerOrder versus SalesOrder: independent scopes; NOT TESTED",
+      "sourceVector": "P0.2-RC2 TV-30"
+    },
+    {
+      "id": "TV-31",
+      "category": "history-key-only",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "06F1",
+          "06F2"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0661",
+          "0662"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": "Closed historical owner: reject reuse; NOT TESTED",
+      "sourceVector": "P0.2-RC2 TV-31"
+    },
+    {
+      "id": "TV-32",
+      "category": "history-key-only",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "06F1",
+          "06F2"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0661",
+          "0662"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": "Cancelled historical owner: reject reuse; NOT TESTED",
+      "sourceVector": "P0.2-RC2 TV-32"
+    },
+    {
+      "id": "TV-33",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ]
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-33"
+    },
+    {
+      "id": "TV-34",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0645",
+          "064A",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-34"
+    },
+    {
+      "id": "TV-35",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0645",
+          "06CC",
+          "0631",
+          "0648",
+          "0645"
+        ]
+      },
+      "expectedKeyEqual": false,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-35"
+    },
+    {
+      "id": "TV-36",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "200C",
+          "0645",
+          "06CC",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-36"
+    },
+    {
+      "id": "TV-37",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "0631",
+          "0648",
+          "0645",
+          "200C"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-37"
+    },
+    {
+      "id": "TV-38",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-38"
+    },
+    {
+      "id": "TV-39",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "002D",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-39"
+    },
+    {
+      "id": "TV-40",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "0020",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-40"
+    },
+    {
+      "id": "TV-41",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0031"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-41"
+    },
+    {
+      "id": "TV-42",
+      "category": "pure-validation",
+      "a": {
+        "inputUtf16": [
+          "0041",
+          "200C",
+          "0628"
+        ],
+        "expectedValid": false,
+        "expectedKeyUtf16": null
+      },
+      "b": null,
+      "expectedKeyEqual": null,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-42"
+    },
+    {
+      "id": "TV-43",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0643",
+          "002D",
+          "0661",
+          "0662",
+          "0663"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06A9",
+          "002D",
+          "0031",
+          "0032",
+          "0033"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "06A9",
+          "002D",
+          "06F1",
+          "06F2",
+          "06F3"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06A9",
+          "002D",
+          "0031",
+          "0032",
+          "0033"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-43"
+    },
+    {
+      "id": "TV-44",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0043",
+          "004F",
+          "002D",
+          "0031",
+          "0032",
+          "0033"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032",
+          "0033"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0661",
+          "0662",
+          "0663"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0063",
+          "006F",
+          "002D",
+          "0031",
+          "0032",
+          "0033"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-44"
+    },
+    {
+      "id": "TV-45",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0649",
+          "002D",
+          "06F1"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0649",
+          "002D",
+          "0031"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "06CC",
+          "002D",
+          "06F1"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06CC",
+          "002D",
+          "0031"
+        ]
+      },
+      "expectedKeyEqual": false,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-45"
+    },
+    {
+      "id": "TV-46",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "06A9",
+          "002D",
+          "0661",
+          "0662"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06A9",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0643",
+          "002D",
+          "06F1",
+          "06F2"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06A9",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-46"
+    },
+    {
+      "id": "TV-47",
+      "category": "scope-key-only",
+      "a": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0645",
+          "064A",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": "C1 versus C2: independent scopes; NOT TESTED",
+      "sourceVector": "P0.2-RC2 TV-47"
+    },
+    {
+      "id": "TV-48",
+      "category": "history-key-only",
+      "a": {
+        "inputUtf16": [
+          "06A9",
+          "002D",
+          "06F1",
+          "06F2"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06A9",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0643",
+          "002D",
+          "0661",
+          "0662"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06A9",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": "Cancelled historical owner: reject reuse; NOT TESTED",
+      "sourceVector": "P0.2-RC2 TV-48"
+    },
+    {
+      "id": "TV-49",
+      "category": "concurrency-key-only",
+      "a": {
+        "inputUtf16": [
+          "06A9",
+          "002D",
+          "06F1",
+          "06F2"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06A9",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0643",
+          "002D",
+          "0661",
+          "0662"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "06A9",
+          "002D",
+          "0031",
+          "0032"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": "At most one ownership commit; NOT TESTED",
+      "sourceVector": "P0.2-RC2 TV-49"
+    },
+    {
+      "id": "TV-50",
+      "category": "pure-equality",
+      "a": {
+        "inputUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ]
+      },
+      "b": {
+        "inputUtf16": [
+          "0645",
+          "064A",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ],
+        "expectedValid": true,
+        "expectedKeyUtf16": [
+          "0645",
+          "06CC",
+          "200C",
+          "0631",
+          "0648",
+          "0645"
+        ]
+      },
+      "expectedKeyEqual": true,
+      "policyExpectation": null,
+      "sourceVector": "P0.2-RC2 TV-50"
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+# OD-BN-02 — Capacity evidence inventory
+
+**CAPACITY EVIDENCE INVENTORY — NUMERIC MAXIMUM PENDING — BINDING APPROVAL PENDING.** This repository-only review does not propose a number, establish representative business usage, or approve P0.2-RC2. The owner-selected design directions are a shared explicit business bound, separately approved object-type exceptions, and `CountUnicodeScalars(NFC(DisplayValue))`; their binding approval and lifecycle enforcement stage remain pending. The selected measurement applies to a valid candidate and an internal NFC copy, not the Match Key or a rewritten Display Value.
+
+## Source inventory and classification
+
+| Source and section | Classification | Relevant evidence |
+| --- | --- | --- |
+| `AGENTS.md`; `.specify/memory/constitution.md` Principles I, II, V and VII; `docs/decisions/GOV-001-SDD-Foundation-Ratification.md` §1 | Approved governance | Source precedence, owner boundaries and historical integrity apply; candidate text is not binding merely because it exists in a repository. |
+| `docs/baseline/Domain_Glossary.md` §§12.1–12.3; `docs/baseline/Domain_Model.md` §21 | Approved normative requirement within GOV-001 scope | Business Number is a human-operational reference distinct from technical Identifier; Document Number is a specialization. Uniqueness scope is Company + Business Object Type. |
+| `docs/baseline/Business_Rules.md` BR-SHARED-003/004/005/011/012/013; `docs/baseline/Business_Requirements.md` BREQ-SHARED-004 and document-number requirements | Approved normative requirement within decision baseline | At minimum **Customer Order, Sales Order, Fulfillment and Delivery Document** require numbers. Non-reuse, referenced-number stability, scoped uniqueness and historical continuity apply. This list is a minimum, not an exhaustive claim about all future types. |
+| `docs/baseline/Hamgam_ERP_Functional_Specifications_v0.1.md` FSPEC-SHARED-003 and FSPEC-SALES-001 | Confirmed normative requirements | The four named types receive numbers at initial creation, immediately visible and referenceable; Customer Order starts Open. Generation/format algorithm is outside the specified scope. |
+| `docs/baseline/Hamgam_ERP_API_Specifications_v0.1_Approved.md` §8, SAL-01/02/06/08, FUL-01/02/10, DOC-01 and API-D005/006/007 | Approved semantic contract | Stable technical ID is separate; owner-specific typed lookup and number assignment are specified. Physical transport encoding, number format and request-size binding are not selected by this semantic API. |
+| `docs/baseline/Technical_Architecture.md` §21.3 and deferred-decisions table; `docs/decisions/ADR-002-Database-Platform.md`, `ADR-003-Persistence-Technology.md` | Approved architecture / implementation limits | SQL Server 2025 is an engineering compatibility target and EF Core the default; module ownership remains mandatory. Number format/sequence/reset and relevant physical schema/isolation are not fixed by these sources. |
+| `specs/work-items/G07-OD-BN-01/owner-decision-request.md`, `od-bn-02-capacity-decision-brief.md`, `policy-appendix-p02-rc2.md` | Owner-selected design directions and non-binding candidate | Equality and input examples are candidate only; numeric default and exceptions, lifecycle enforcement and binding sign-off are unresolved. A selected business bound does not establish index feasibility. |
+| `tests/Hamgam.G07Foundation.Tests/Fixtures/candidate-golden-p02-rc2.json`; `CandidateBusinessNumberConformanceTests.cs`; `golden-conformance-evidence.md` | Synthetic/test-only sample | Explicitly designed vector data and a Windows-only test of the candidate; not an approved format, real customer numbers, SQL evidence or a statistical sample of operational lengths. Linux remains UNTESTED. |
+| `src/Modules/Sales/Hamgam.Sales/Domain/CustomerOrder.cs`, `Persistence/CustomerOrderRow.cs`, `Persistence/SalesDbContext.cs`; G07-SPIKE-01/02 evidence | Implementation observation / non-approved physical candidate | Existing value rejects null/whitespace-only and has no explicit length limit. The row stores two bytes per raw UTF-16 code unit and uses checked allocation; `varbinary(max)` has no complete scoped number uniqueness constraint. EF Create and number lookup remain blocked. No business length or production capacity is established. |
+
+### Real-world formats and integration evidence
+
+**EVIDENCE GAP:** Searches of the reviewed baseline numbering, functional and approved API sections found no approved concrete Business Number format, numeric length ceiling, representative operational number values, or explicit import/integration length contract. The reviewed API describes logical semantics rather than a chosen physical transport contract. This is a finding about reviewed repository material, not proof that no other stakeholder requirement or external system exists. No production data, private database or external service was accessed. A documented business example suitable for sizing was not identified in these sources; format/generation are explicitly deferred in Domain Model §31 and Technical Architecture §21.3.
+
+## Measured synthetic candidate examples
+
+All examples below are from non-binding P0.2-RC2 vector table and its test-only Golden JSON. They are deliberately constructed examples, not observed business data. NFC counts were calculated read-only on the local Windows PowerShell/.NET environment; all selected normalized and key strings were checked to be BMP-only, so their scalar counts equal their UTF-16 unit counts. Candidate Match Keys are the independently recorded fixture expectations; they are not an approved equality policy. The raw-row byte column is calculated from the current `CustomerOrderRow` two-bytes-per-raw-code-unit encoding, excluding database, transport and object overhead; no database storage was measured.
+
+| Vector and original Display Value | NFC Display scalars | Raw UTF-16 units | Candidate Match Key scalars | Current raw-row bytes, calculated | Provenance / limitation |
+| --- | ---: | ---: | ---: | ---: | --- |
+| TV-01 A: `CO-Ab12` | 7 | 7 | 7 | 14 | Synthetic ASCII/case example; not an approved prefix or number format. |
+| TV-03 A: `CO/2026-001` | 11 | 11 | 11 | 22 | Synthetic separator example; `2026` does not establish a year or reset rule. |
+| TV-04 A: `آ` (`U+0622`) | 1 | 1 | 1 | 2 | Synthetic composed input. |
+| TV-04 B: `ا` + `U+0653` | 1 | 2 | 1 | 4 | Synthetic decomposed input; illustrates why raw and NFC lengths can differ. |
+| TV-33 A: `می‌روم` (includes `U+200C`) | 6 | 6 | 6 | 12 | Synthetic contextual ZWNJ example; not evidence of an operational number. |
+| TV-43 A: `ك-١٢٣` | 5 | 5 | 5 | 10 | Synthetic Kaf/digit mapping example. |
+| TV-43 B: `ک-۱۲۳` | 5 | 5 | 5 | 10 | Synthetic equivalent candidate key; equality and fixture expectations remain non-binding. |
+
+TV-15 (embedded NUL), TV-22/23 (unpaired UTF-16 surrogates) and TV-25 (raw `U+0301` outside the candidate whitelist) are candidate **invalid** inputs and have no valid candidate Match Key; they are not measured as valid business values. The vectors contain no verified representative import or partner-system contract. No numeric maximum can be responsibly derived from these synthetic examples alone. An initial read-only measurement attempt used an unavailable PowerShell `EnumerateRunes` method; it produced no scalar results. The corrected calculation above checks that the selected samples contain no surrogates before using the resulting BMP lengths.
+
+## Decision readiness and owner information needed
+
+| Decision area | Known evidence and remaining need |
+| --- | --- |
+| Shared default maximum | **EVIDENCE GAP:** obtain owner-authorized, appropriately sanitized representative current and historical number distributions by object type, operational readability needs, and expected growth. Determine a value only after reviewing outliers and cross-system uses; no dataset has been inspected here. |
+| Object-type exceptions | **EVIDENCE GAP:** identify which documented operational or external constraints require exceptions, their maxima and rationale, approval authority, lifecycle and interaction with the shared default. No exception is approved. |
+| Enforcement stage | **EVIDENCE GAP:** decide exact entry, issuance, import, lookup and persistence behavior and how candidate validity and normalization interact with the chosen lifecycle. Initial successful creation must retain the baseline-required number. |
+| Technical capacity | **EVIDENCE GAP:** define and measure request/response, encoding, memory, processing, database column/index and transaction envelopes. Exact scoped index representation, full-value comparison, serialization or hash-assisted narrowing remain OD-BN-03 questions; hashes are not equality and cooperative locks alone are not uniqueness constraints. No SQL runtime result is available. |
+| Historical compatibility | **HISTORICAL COLLISION STATUS UNKNOWN.** No authoritative inventory is verified. Separately authorize non-destructive inventory across current, closed, cancelled and retained owners, assess over-limit/invalid values and normalization collisions, and require explicit owner-approved treatment without silently rewriting references. |
+| Acceptance and rejection | Decide user-facing validation versus technical-capacity failures, no truncation, preservation of Display Value, handling of unsupported historical values, failure atomicity and unknown commit recovery. No automatic retry guarantee is selected. |
+
+**Recommendation:** The repository evidence is adequate to frame the decision but **not ready to justify a numeric maximum**. Request representative, authorized and sanitized business/integration requirements and historical inventory, then evaluate separately measured physical and transport constraints. OD-BN-01 and OD-BN-02 binding approvals, exception rules, OD-BN-03 physical design and remaining owner decisions are pending. Linux conformance is UNTESTED; SQL and production are NOT AUTHORIZED; formal G07 acceptance remains pending.
