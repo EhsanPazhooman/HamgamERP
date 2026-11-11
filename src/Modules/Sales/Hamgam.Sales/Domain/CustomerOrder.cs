@@ -82,6 +82,23 @@ public sealed class CustomerOrder
     public CustomerOrderAcceptance? Acceptance { get; }
     public CustomerOrderState State => Acceptance is not null ? CustomerOrderState.Accepted : Rejection is not null ? CustomerOrderState.Rejected : CustomerOrderState.Open;
     public CustomerOrderRejection? Rejection { get; }
+    // Rehydrate recorded facts, not an action: current Party/Product/CP-02 eligibility is not re-evaluated.
+    // The original decision and material data must be supplied together and remain internally consistent.
+    internal static CustomerOrder Restore(CustomerOrderId id, CompanyId company, CustomerRelationshipReference relationship,
+        CustomerOrderBusinessNumber number, IEnumerable<CustomerOrderLine> items, CustomerOrderState state,
+        CustomerOrderAcceptance? acceptance, CustomerOrderRejection? rejection)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (state == CustomerOrderState.Open && (acceptance is not null || rejection is not null) ||
+            state == CustomerOrderState.Accepted && (acceptance is null || rejection is not null) ||
+            state == CustomerOrderState.Rejected && (rejection is null || acceptance is not null) ||
+            state is not CustomerOrderState.Open and not CustomerOrderState.Accepted and not CustomerOrderState.Rejected)
+            throw new ArgumentException("State and recorded decision do not match.", nameof(state));
+        var restored = new CustomerOrder(id, company, relationship, number, items, acceptance, rejection);
+        if (state == CustomerOrderState.Accepted && restored.lines.Count == 0)
+            throw new ArgumentException("An Accepted Customer Order requires a line.", nameof(items));
+        return restored;
+    }
     private void RequireOpen() { if (State != CustomerOrderState.Open) throw new InvalidOperationException("Only an Open Customer Order can be changed."); }
     public CustomerOrder ChangeRelationship(CustomerRelationshipReference relationship)
     {
