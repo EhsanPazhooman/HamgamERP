@@ -74,7 +74,7 @@ public sealed class CustomerOrderHistoryTests
         Assert.Equal(new ActorId("actor"), id.Value.Rejection!.Actor); Assert.Equal(f.Clock.GetUtcNow(), id.Value.Rejection.At); Assert.Equal(reason, id.Value.Rejection.Reason); Assert.Equal(0, id.Value.LineCount);
         Assert.Equal(2, f.Store.Version); Assert.Equal(2, f.Store.Writes); Assert.Equal(1, f.Issuer.Calls); Assert.Equal(1, f.Party.Calls);
         Assert.Null(typeof(EmptyCustomerOrderView).GetProperty("Rejection")!.SetMethod); Assert.Null(typeof(CustomerOrderRejection).GetProperty("Reason")!.SetMethod);
-        Assert.Null(typeof(EmptyCustomerOrderView).GetProperty("Acceptance")); Assert.Null(typeof(EmptyCustomerOrderView).GetProperty("Commitment"));
+        Assert.Null(id.Value.Acceptance); Assert.Null(typeof(EmptyCustomerOrderView).GetProperty("Commitment"));
     }
     [Fact] public async Task Replay_finality_and_scoped_reads_preserve_one_decision()
     {

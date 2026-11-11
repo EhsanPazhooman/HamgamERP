@@ -17,7 +17,7 @@ public interface ISalesReadAuthorizer
 }
 public enum CustomerOrderReadCode { Success, ContextUnavailable, Unauthorized, InvalidQuery, NotFound, TechnicalFailure }
 public sealed record CustomerOrderReadResult<T>(CustomerOrderReadCode Code, T? Value = default);
-// This representation covers currently supported empty Open and Rejected orders.
+// Historical type name retained for compatibility; the view also carries lines and both decision kinds.
 public sealed record EmptyCustomerOrderView(CustomerOrderId Id, Hamgam.Foundation.Contracts.CompanyId Company,
     CustomerRelationshipReference Relationship, CustomerOrderBusinessNumber BusinessNumber, CustomerOrderState State)
 {
@@ -26,7 +26,9 @@ public sealed record EmptyCustomerOrderView(CustomerOrderId Id, Hamgam.Foundatio
         : this(id, company, relationship, number, state) { Rejection = rejection; }
     // Actual immutable historical fact, separate from the current lifecycle state.
     public CustomerOrderRejection? Rejection { get; }
-    public int LineCount => 0;
+    public CustomerOrderAcceptance? Acceptance { get; init; }
+    public IReadOnlyList<CustomerOrderLine> Lines { get; init; } = Array.Empty<CustomerOrderLine>();
+    public int LineCount => Lines.Count;
 }
 public sealed record CustomerOrderPage(IReadOnlyList<EmptyCustomerOrderView> Items, string? NextCursor);
 
@@ -41,7 +43,7 @@ public sealed class ReadCustomerOrders(IEffectiveContextAccessor? contexts, ISal
         if (authorizer is null || !await authorizer.CanReadCustomerOrdersAsync(context, ct)) return (null, CustomerOrderReadCode.Unauthorized);
         return (context, CustomerOrderReadCode.Success);
     }
-    private static EmptyCustomerOrderView View(CustomerOrder order) => new(order.Id, order.Company, order.Relationship, order.BusinessNumber, order.State, order.Rejection);
+    private static EmptyCustomerOrderView View(CustomerOrder order) => new(order.Id, order.Company, order.Relationship, order.BusinessNumber, order.State, order.Rejection) { Acceptance = order.Acceptance, Lines = Array.AsReadOnly(order.Lines.ToArray()) };
     public async ValueTask<CustomerOrderReadResult<EmptyCustomerOrderView>> ByIdAsync(CustomerOrderId? id, CancellationToken ct = default)
     {
         var (context, error) = await Access(ct); if (context is null) return new(error);

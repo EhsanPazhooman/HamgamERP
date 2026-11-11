@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
 using Hamgam.Foundation.Contracts;
 
 namespace Hamgam.Sales.Domain;
@@ -18,6 +21,34 @@ public sealed record CustomerOrderBusinessNumber
     public CustomerOrderBusinessNumber(string value) { ArgumentException.ThrowIfNullOrWhiteSpace(value); Value = value; }
     public string Value { get; }
 }
+public sealed record CustomerOrderLineId
+{
+    public CustomerOrderLineId(string value) { InternalIdentityKeyV1.Validate(value); Value = value; }
+    public string Value { get; }
+}
+public sealed record CustomerOrderProductReference
+{
+    public CustomerOrderProductReference(string value) { InternalIdentityKeyV1.Validate(value); Value = value; }
+    public string Value { get; }
+}
+public sealed record CustomerOrderLine
+{
+    public CustomerOrderLine(CustomerOrderLineId id, CustomerOrderProductReference product, Quantity quantity)
+    {
+        ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(product); ArgumentNullException.ThrowIfNull(quantity);
+        if (quantity.Amount <= 0) throw new ArgumentOutOfRangeException(nameof(quantity));
+        Id = id; Product = product; Quantity = quantity;
+    }
+    public CustomerOrderLineId Id { get; }
+    public CustomerOrderProductReference Product { get; }
+    public Quantity Quantity { get; }
+}
+public sealed record CustomerOrderAcceptance
+{
+    public CustomerOrderAcceptance(ActorId actor, DateTimeOffset at) { ArgumentNullException.ThrowIfNull(actor); Actor = actor; At = at; }
+    public ActorId Actor { get; }
+    public DateTimeOffset At { get; }
+}
 public enum CustomerOrderState { Open, Accepted, Rejected }
 public sealed record CustomerOrderRejection
 {
@@ -28,27 +59,63 @@ public sealed record CustomerOrderRejection
     public string? Reason { get; }
 }
 
-// This constructor represents empty capture; it does not validate the referenced Party entity.
+// Reference existence, Company scope and action-time eligibility require owner contracts.
 public sealed class CustomerOrder
 {
+    private readonly ReadOnlyCollection<CustomerOrderLine> lines;
     public CustomerOrder(CustomerOrderId id, CompanyId company, CustomerRelationshipReference relationship, CustomerOrderBusinessNumber number)
-        : this(id, company, relationship, number, null) { }
-    private CustomerOrder(CustomerOrderId id, CompanyId company, CustomerRelationshipReference relationship, CustomerOrderBusinessNumber number, CustomerOrderRejection? rejection)
+        : this(id, company, relationship, number, Array.Empty<CustomerOrderLine>(), null, null) { }
+    private CustomerOrder(CustomerOrderId id, CompanyId company, CustomerRelationshipReference relationship, CustomerOrderBusinessNumber number, IEnumerable<CustomerOrderLine> items, CustomerOrderAcceptance? acceptance, CustomerOrderRejection? rejection)
     {
         ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(company);
         ArgumentNullException.ThrowIfNull(relationship); ArgumentNullException.ThrowIfNull(number);
-        Id = id; Company = company; Relationship = relationship; BusinessNumber = number; Rejection = rejection;
+        var copy = items.ToArray();
+        if (copy.Any(x => x is null) || copy.Select(x => x.Id).Distinct().Count() != copy.Length) throw new ArgumentException("Invalid or duplicate line identity.", nameof(items));
+        Id = id; Company = company; Relationship = relationship; BusinessNumber = number; Acceptance = acceptance; Rejection = rejection;
+        lines = Array.AsReadOnly(copy);
     }
     public CustomerOrderId Id { get; }
     public CompanyId Company { get; }
     public CustomerRelationshipReference Relationship { get; }
     public CustomerOrderBusinessNumber BusinessNumber { get; }
-    public CustomerOrderState State => Rejection is null ? CustomerOrderState.Open : CustomerOrderState.Rejected;
+    public IReadOnlyList<CustomerOrderLine> Lines => lines;
+    public CustomerOrderAcceptance? Acceptance { get; }
+    public CustomerOrderState State => Acceptance is not null ? CustomerOrderState.Accepted : Rejection is not null ? CustomerOrderState.Rejected : CustomerOrderState.Open;
     public CustomerOrderRejection? Rejection { get; }
+    private void RequireOpen() { if (State != CustomerOrderState.Open) throw new InvalidOperationException("Only an Open Customer Order can be changed."); }
+    public CustomerOrder ChangeRelationship(CustomerRelationshipReference relationship)
+    {
+        RequireOpen(); ArgumentNullException.ThrowIfNull(relationship);
+        return new(Id, Company, relationship, BusinessNumber, lines, null, null);
+    }
+    public CustomerOrder AddLine(CustomerOrderLine line)
+    {
+        RequireOpen(); ArgumentNullException.ThrowIfNull(line);
+        return new(Id, Company, Relationship, BusinessNumber, lines.Append(line), null, null);
+    }
+    public CustomerOrder EditLine(CustomerOrderLine line)
+    {
+        RequireOpen(); ArgumentNullException.ThrowIfNull(line);
+        if (!lines.Any(x => x.Id == line.Id)) throw new ArgumentException("Line not found.", nameof(line));
+        return new(Id, Company, Relationship, BusinessNumber, lines.Select(x => x.Id == line.Id ? line : x), null, null);
+    }
+    public CustomerOrder DeleteLine(CustomerOrderLineId id)
+    {
+        RequireOpen(); ArgumentNullException.ThrowIfNull(id);
+        if (!lines.Any(x => x.Id == id)) throw new ArgumentException("Line not found.", nameof(id));
+        return new(Id, Company, Relationship, BusinessNumber, lines.Where(x => x.Id != id), null, null);
+    }
+    // Transaction coordinator must validate current Party, Product and CP-02 facts before commit.
+    public CustomerOrder Accept(ActorId actor, DateTimeOffset at)
+    {
+        RequireOpen(); ArgumentNullException.ThrowIfNull(actor);
+        if (lines.Count == 0) throw new InvalidOperationException("Acceptance requires at least one line.");
+        return new(Id, Company, Relationship, BusinessNumber, lines, new CustomerOrderAcceptance(actor, at), null);
+    }
     public CustomerOrder Reject(ActorId actor, DateTimeOffset at, string? reason = null)
     {
         ArgumentNullException.ThrowIfNull(actor);
         if (State != CustomerOrderState.Open) throw new InvalidOperationException("Only an Open Customer Order can be rejected.");
-        return new CustomerOrder(Id, Company, Relationship, BusinessNumber, new CustomerOrderRejection(actor, at, reason));
+        return new CustomerOrder(Id, Company, Relationship, BusinessNumber, lines, null, new CustomerOrderRejection(actor, at, reason));
     }
 }

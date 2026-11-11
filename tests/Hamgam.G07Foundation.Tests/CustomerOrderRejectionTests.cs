@@ -62,7 +62,7 @@ public sealed class CustomerOrderRejectionTests
         var original = new Transaction().Order; var rejected = original.Reject(new("actor"), DateTimeOffset.UnixEpoch, "why");
         Assert.Throws<InvalidOperationException>(() => rejected.Reject(new("other"), DateTimeOffset.UnixEpoch));
         Assert.Equal("why", rejected.Rejection!.Reason); Assert.Equal(CustomerOrderState.Rejected, rejected.State); Assert.Null(typeof(CustomerOrder).GetProperty("State")!.SetMethod);
-        Assert.Null(typeof(CustomerOrder).GetMethod("Accept")); Assert.Null(typeof(CustomerOrder).GetMethod("Reopen"));
+        Assert.Throws<InvalidOperationException>(() => rejected.Accept(new("actor"), DateTimeOffset.UnixEpoch)); Assert.Null(typeof(CustomerOrder).GetMethod("Reopen"));
     }
     [Fact] public async Task Context_authorization_company_and_version_fail_closed()
     {

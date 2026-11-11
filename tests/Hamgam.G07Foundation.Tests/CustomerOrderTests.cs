@@ -63,7 +63,7 @@ public sealed class CustomerOrderTests
         Assert.Same(order, result.Order); Assert.Equal(CustomerOrderState.Open, order.State); Assert.Equal(A, order.Company);
         Assert.Equal("relationship", order.Relationship.Value); Assert.Equal("id", order.Id.Value); Assert.Equal("number", order.BusinessNumber.Value);
         Assert.NotEqual((object)order.Id, order.BusinessNumber);
-        Assert.Null(typeof(CustomerOrder).GetProperty("Lines"));
+        Assert.Empty(order.Lines);
         Assert.Null(typeof(CustomerOrder).GetProperty("Commitment")); Assert.Null(typeof(CustomerOrder).GetProperty("SalesOrder"));
         Assert.Null(typeof(CustomerOrder).GetProperty("Company")!.SetMethod);
     }
