@@ -113,8 +113,9 @@ public class PreparationTests
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "HamgamERP.sln"))) root = root.Parent;
         Assert.NotNull(root);
         var solution = File.ReadAllText(Path.Combine(root.FullName, "HamgamERP.sln"));
-        Assert.Equal(9, solution.Split('\n').Count(x => x.StartsWith("Project(\"", StringComparison.Ordinal)));
+        Assert.Equal(10, solution.Split('\n').Count(x => x.StartsWith("Project(\"", StringComparison.Ordinal)));
         Assert.DoesNotContain("Hamgam.G05Preparation.Tests", solution);
+        Assert.Contains("Hamgam.G08Foundation.Tests", solution);
         var host = File.ReadAllText(Path.Combine(root.FullName, "src", "Host", "Hamgam.ApiHost", "Program.cs"));
         Assert.Contains("StatusCodes.Status503ServiceUnavailable", host);
     }

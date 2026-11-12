@@ -21,7 +21,8 @@ public sealed class ProjectReferenceRulesTests
             ["Hamgam.Inventory"] = "src/Modules/Inventory/Hamgam.Inventory/Hamgam.Inventory.csproj",
             ["Hamgam.Application"] = "src/Application/Hamgam.Application/Hamgam.Application.csproj",
             ["Hamgam.ApiHost"] = "src/Host/Hamgam.ApiHost/Hamgam.ApiHost.csproj",
-            [ArchitectureProject] = "tests/Hamgam.ArchitectureTests/Hamgam.ArchitectureTests.csproj"
+            [ArchitectureProject] = "tests/Hamgam.ArchitectureTests/Hamgam.ArchitectureTests.csproj",
+            ["Hamgam.G08Foundation.Tests"] = "tests/Hamgam.G08Foundation.Tests/Hamgam.G08Foundation.Tests.csproj"
         };
 
     private static readonly IReadOnlyDictionary<string, string[]> ExpectedDependencies =
@@ -43,7 +44,8 @@ public sealed class ProjectReferenceRulesTests
                 "Hamgam.Inventory"
             ],
             ["Hamgam.ApiHost"] = ["Hamgam.Application"],
-            [ArchitectureProject] = []
+            [ArchitectureProject] = [],
+            ["Hamgam.G08Foundation.Tests"] = ["Hamgam.Sales", "Hamgam.Application"]
         };
 
     private static readonly string[] OwnerModuleDirectories =
@@ -207,7 +209,7 @@ public sealed class ProjectReferenceRulesTests
                 GetFullPath(root, relativePath)));
         }
 
-        Assert.Equal(9, projects.Count);
+        Assert.Equal(10, projects.Count);
         Assert.Equal(projects.Count, projects.Select(project => project.Name).Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(projects.Count, projects.Select(project => project.Guid).Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.Equal(projects.Count, projects.Select(project => project.FullPath).Distinct(PathComparer).Count());
