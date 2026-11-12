@@ -54,4 +54,41 @@ public class SalesDraftAccessTests
         Assert.Equal(SalesOrderAccessCode.Success, (await service.SetPriceAsync(new("so"), new("v"), new("x"), new(3, new("IRR")), ct)).Code);
         store.Corrupt = true;
         Assert.Equal(SalesOrderAccessCode.UnknownOutcome, (await service.SetPriceAsync(new("so"), new("v"), new("x"), new(3, new("IRR")), ct)).Code);
+    }    [Fact] public async Task Reverse_trace_requires_consistent_authoritative_ownership()
+    {
+        var (source, draft) = Make(); var store = new Store(source, draft); var ct = TestContext.Current.CancellationToken;
+        var progress = new ReadSalesProgress(new Access(), new Auth(true), store, store);
+        var result = await progress.BySalesOrderAsync(new("so"), ct);
+        Assert.Equal(SalesOrderAccessCode.Success, result.Code); Assert.Equal(source.Id, result.Source!.Id);
+        Assert.Equal(source.Lines[0].Id, Assert.Single(result.Order!.Lines).SourceLineId);
+        store.NoOrder = true;
+        Assert.Equal(SalesOrderAccessCode.TechnicalFailure, (await progress.BySalesOrderAsync(new("so"), ct)).Code);
+        Assert.Equal(SalesOrderAccessCode.NotFound, (await progress.BySalesOrderAsync(new("other"), ct)).Code);
+        Assert.Equal(SalesOrderAccessCode.TechnicalFailure, (await new ReadSalesProgress(new Access(), new Auth(true), null, store).BySalesOrderAsync(new("so"), ct)).Code);
+        Assert.Equal(SalesOrderAccessCode.Unauthorized, (await new ReadSalesProgress(new Access(), new Auth(false), store, store).BySalesOrderAsync(new("so"), ct)).Code);
+    }
+    [Fact] public async Task Pricing_can_be_cleared_and_commitment_cannot_be_edited()
+    {
+        var (source, draft) = Make(); var store = new Store(source, draft); var ct = TestContext.Current.CancellationToken;
+        var service = new SalesDraftAccess(new Access(), new Auth(true), store, store);
+        var empty = await service.SetPriceAsync(new("so"), new("v"), new("x"), null, ct);
+        Assert.Equal(SalesOrderAccessCode.Success, empty.Code); Assert.Null(empty.Order!.Commitment); Assert.Null(empty.Order.Lines[0].Price);
+        Assert.Equal(SalesOrderAccessCode.TechnicalFailure, (await new SalesDraftAccess(new Access(), new Auth(true), null, store).SetPriceAsync(new("so"), new("v"), new("x"), null, ct)).Code);
+        store.Order = draft.SetPrice(new("x"), new(4, new("IRR"))).Commit(new("actor"), DateTimeOffset.UnixEpoch, new(new("c"), new("rel"), true, true, new[] { new CustomerOrderProductReference("p") }, new(CommittedPartyKind.Person, "person"), new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [new("p")] = CommittedProductKind.Good }));
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, (await service.SetPriceAsync(new("so"), new("v"), new("x"), null, ct)).Code);
+        var read = await service.ReadAsync(new("so"), ct); Assert.Equal("person", read.Order!.Commitment!.Party!.Id);
+    }    [Fact] public async Task Repeated_products_remain_separate_in_both_trace_directions()
+    {
+        var source = new CustomerOrder(new("co"), new("c"), new("rel"), new("n"))
+            .AddLine(new(new("a"), new("p"), new(1, new("kg"))))
+            .AddLine(new(new("b"), new("p"), new(2, new("kg")))).Accept(new("actor"), DateTimeOffset.UnixEpoch);
+        var draft = SalesOrderDraft.Derive(new("so"), new("c"), new("n"), source, new Dictionary<CustomerOrderLineId, SalesOrderLineId> { [new("a")] = new("x"), [new("b")] = new("y") });
+        var store = new Store(source, draft); var trace = new ReadSalesProgress(new Access(), new Auth(true), store, store); var ct = TestContext.Current.CancellationToken;
+        var fromSource = await trace.ExecuteAsync(source.Id, ct); var fromOrder = await trace.BySalesOrderAsync(draft.Id, ct);
+        Assert.Equal(SalesOrderAccessCode.Success, fromSource.Code); Assert.Equal(SalesOrderAccessCode.Success, fromOrder.Code);
+        Assert.Equal(new[] { "a", "b" }, fromOrder.Order!.Lines.Select(x => x.SourceLineId.Value));
+        Assert.Equal(CustomerOrderState.Accepted, fromSource.Source!.State);
+        store.Source = new CustomerOrder(new("co"), new("foreign"), new("rel"), new("n")).AddLine(new(new("a"), new("p"), new(1, new("kg")))).Accept(new("actor"), DateTimeOffset.UnixEpoch);
+        Assert.Equal(SalesOrderAccessCode.NotFound, (await trace.ExecuteAsync(source.Id, ct)).Code);
+        Assert.Equal(SalesOrderAccessCode.TechnicalFailure, (await trace.BySalesOrderAsync(draft.Id, ct)).Code);
     }}
