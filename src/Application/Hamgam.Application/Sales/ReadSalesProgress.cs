@@ -19,9 +19,15 @@ public sealed class ReadSalesProgress(IEffectiveContextAccessor? contexts, ISale
     public async ValueTask<SalesProgressResult> ExecuteAsync(CustomerOrderId? id, CancellationToken ct = default)
     {
         if (contexts is null) return new(SalesOrderAccessCode.ContextUnavailable);
-        var context = await contexts.GetAsync(ct);
-        if (context?.Actor is null || context.Company is null) return new(SalesOrderAccessCode.ContextUnavailable);
-        if (authorizer is null || !await authorizer.CanReadAsync(context, ct)) return new(SalesOrderAccessCode.Unauthorized);
+        IEffectiveContext? context;
+        try
+        {
+            context = await contexts.GetAsync(ct);
+            if (context?.Actor is null || context.Company is null) return new(SalesOrderAccessCode.ContextUnavailable);
+            if (authorizer is null || !await authorizer.CanReadAsync(context, ct)) return new(SalesOrderAccessCode.Unauthorized);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(SalesOrderAccessCode.TechnicalFailure); }
         if (id is null) return new(SalesOrderAccessCode.InvalidInput);
         if (reader is null) return new(SalesOrderAccessCode.TechnicalFailure);
         try
