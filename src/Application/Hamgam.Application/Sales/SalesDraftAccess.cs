@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Application.Party;
@@ -32,9 +32,15 @@ public sealed class SalesDraftAccess(IEffectiveContextAccessor? contexts, ISales
     public async ValueTask<SalesOrderAccessResult> SetPriceAsync(SalesOrderId? id, SalesOrderVersion? version, SalesOrderLineId? line, MonetaryAmount? price, CancellationToken ct = default)
     {
         if (contexts is null) return new(SalesOrderAccessCode.ContextUnavailable);
-        var context = await contexts.GetAsync(ct);
-        if (context?.Actor is null || context.Company is null) return new(SalesOrderAccessCode.ContextUnavailable);
-        if (authorizer is null || !await authorizer.CanMaintainAsync(context, ct)) return new(SalesOrderAccessCode.Unauthorized);
+        IEffectiveContext? context;
+        try
+        {
+            context = await contexts.GetAsync(ct);
+            if (context?.Actor is null || context.Company is null) return new(SalesOrderAccessCode.ContextUnavailable);
+            if (authorizer is null || !await authorizer.CanMaintainAsync(context, ct)) return new(SalesOrderAccessCode.Unauthorized);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(SalesOrderAccessCode.TechnicalFailure); }
         if (id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || line is null) return new(SalesOrderAccessCode.InvalidInput);
         if (transaction is null) return new(SalesOrderAccessCode.TechnicalFailure);
         try
@@ -49,7 +55,7 @@ public sealed class SalesDraftAccess(IEffectiveContextAccessor? contexts, ISales
                 return new(SalesOrderAccessCode.Success, expected);
             }, ct);
             if (result.Code != SalesOrderAccessCode.Success) return new(result.Code);
-            return expected is not null && ReferenceEquals(expected, result.Order) ? result : new(SalesOrderAccessCode.UnknownOutcome);
+            return expected is not null && SalesOrderFacts.Equal(expected, result.Order) ? result : new(SalesOrderAccessCode.UnknownOutcome);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return new(SalesOrderAccessCode.UnknownOutcome); }

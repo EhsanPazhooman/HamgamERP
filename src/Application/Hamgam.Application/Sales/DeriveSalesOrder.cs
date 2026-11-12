@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -32,9 +32,15 @@ public sealed class DeriveSalesOrder(IEffectiveContextAccessor? contexts, IDeriv
     public async ValueTask<DerivedOrderResult> ExecuteAsync(CustomerOrderId? source, CustomerOrderVersion? version, string? key, CancellationToken ct = default)
     {
         if (contexts is null) return new(DerivedOrderCode.ContextUnavailable);
-        var context = await contexts.GetAsync(ct);
-        if (context?.Actor is null || context.Company is null) return new(DerivedOrderCode.ContextUnavailable);
-        if (authorizer is null || !await authorizer.CanDeriveAsync(context, ct)) return new(DerivedOrderCode.Unauthorized);
+        IEffectiveContext? context;
+        try
+        {
+            context = await contexts.GetAsync(ct);
+            if (context?.Actor is null || context.Company is null) return new(DerivedOrderCode.ContextUnavailable);
+            if (authorizer is null || !await authorizer.CanDeriveAsync(context, ct)) return new(DerivedOrderCode.Unauthorized);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(DerivedOrderCode.TechnicalFailure); }
         if (source is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key)) return new(DerivedOrderCode.InvalidInput);
         if (transaction is null || relationships is null || products is null) return new(DerivedOrderCode.TechnicalFailure);
         try
@@ -58,7 +64,7 @@ public sealed class DeriveSalesOrder(IEffectiveContextAccessor? contexts, IDeriv
             }, ct);
             if (result.Code != DerivedOrderCode.Success) return new(result.Code);
             if (result.Order is null || result.Order.Company != context.Company || result.Order.Source != source || result.Order.Commitment is not null ||
-                (result.Replayed ? invoked : expected is null || !ReferenceEquals(expected, result.Order))) return new(DerivedOrderCode.UnknownOutcome);
+                (result.Replayed ? invoked : expected is null || !SalesOrderFacts.Equal(expected, result.Order))) return new(DerivedOrderCode.UnknownOutcome);
             return result;
         }
         catch (OperationCanceledException) { throw; }

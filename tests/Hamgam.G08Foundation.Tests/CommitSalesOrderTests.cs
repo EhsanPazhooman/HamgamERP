@@ -32,13 +32,14 @@ public class CommitSalesOrderTests
     // This fake models selected contract outcomes; it does not demonstrate durability or isolation.
     private sealed class Tx(SalesOrderDraft draft) : ICommitSalesOrderTransaction
     {
-        private CommitSalesOrderResult? saved; private SalesOrderId? savedId; public int Calls; public bool Throw;
+        private CommitSalesOrderResult? saved; private SalesOrderId? savedId; public int Calls; public bool Throw; public bool Clone; public bool Corrupt;
         public async ValueTask<CommitSalesOrderResult> ExecuteAsync(CompanyId company, ActorId actor, SalesOrderId id, SalesOrderVersion version, string key, Func<SalesOrderDraft, CancellationToken, ValueTask<CommitSalesOrderResult>> decide, CancellationToken ct)
         {
             if (Throw) throw new InvalidOperationException();
             if (saved is not null) return id == savedId ? saved with { Replayed = true } : new(CommitSalesOrderCode.IdempotencyConflict);
             if (version.OpaqueValue != "v1") return new(CommitSalesOrderCode.StaleConflict);
             Calls++; var result = await decide(draft, ct);
+            if (result.Code == CommitSalesOrderCode.Success && (Clone || Corrupt)) { var fact = result.Order!.Commitment!; var kinds = new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [new("p")] = CommittedProductKind.Good }; var copy = draft.Commit(new(Corrupt ? "other" : fact.Actor.Value), fact.At, new(new("company"), new("rel"), true, true, new[] { new CustomerOrderProductReference("p") }, fact.Party, kinds)); result = result with { Order = copy }; }
             if (result.Code == CommitSalesOrderCode.Success) { saved = result; savedId = id; }
             return result;
         }
@@ -118,4 +119,8 @@ public class CommitSalesOrderTests
     {
         var service = new CommitSalesOrder(new Access(), new Auth(true), new Parties(true), new Products(0), new Prereq(true), new Tx(Draft()), TimeProvider.System, null);
         Assert.Equal(CommitSalesOrderCode.TechnicalFailure, (await service.ExecuteAsync(new("so"), new("v1"), "k", Ct)).Code);
+    }    [Fact] public async Task Equivalent_fresh_commit_is_accepted_but_changed_fact_is_unknown()
+    {
+        Assert.Equal(CommitSalesOrderCode.Success, (await Service(new Tx(Draft()) { Clone = true }).ExecuteAsync(new("so"), new("v1"), "k", Ct)).Code);
+        Assert.Equal(CommitSalesOrderCode.UnknownOutcome, (await Service(new Tx(Draft()) { Corrupt = true }).ExecuteAsync(new("so"), new("v1"), "k", Ct)).Code);
     }}

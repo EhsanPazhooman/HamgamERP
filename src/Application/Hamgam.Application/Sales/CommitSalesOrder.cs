@@ -37,9 +37,15 @@ public sealed class CommitSalesOrder(IEffectiveContextAccessor? contexts, ICommi
     public async ValueTask<CommitSalesOrderResult> ExecuteAsync(SalesOrderId? id, SalesOrderVersion? version, string? key, CancellationToken ct = default)
     {
         if (contexts is null) return new(CommitSalesOrderCode.ContextUnavailable);
-        var context = await contexts.GetAsync(ct);
-        if (context?.Actor is null || context.Company is null) return new(CommitSalesOrderCode.ContextUnavailable);
-        if (authorizer is null || !await authorizer.CanCommitAsync(context, ct)) return new(CommitSalesOrderCode.Unauthorized);
+        IEffectiveContext? context;
+        try
+        {
+            context = await contexts.GetAsync(ct);
+            if (context?.Actor is null || context.Company is null) return new(CommitSalesOrderCode.ContextUnavailable);
+            if (authorizer is null || !await authorizer.CanCommitAsync(context, ct)) return new(CommitSalesOrderCode.Unauthorized);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(CommitSalesOrderCode.TechnicalFailure); }
         if (id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key)) return new(CommitSalesOrderCode.InvalidInput);
         if (relationships is null || products is null || prerequisites is null || transaction is null || clock is null || sources is null) return new(CommitSalesOrderCode.TechnicalFailure);
         try
@@ -85,7 +91,7 @@ public sealed class CommitSalesOrder(IEffectiveContextAccessor? contexts, ICommi
             }, ct);
             if (result.Code != CommitSalesOrderCode.Success) return new(result.Code);
             if (result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.Commitment is null ||
-                (result.Replayed ? invoked : expected is null || !ReferenceEquals(expected, result.Order))) return new(CommitSalesOrderCode.UnknownOutcome);
+                (result.Replayed ? invoked : expected is null || !SalesOrderFacts.Equal(expected, result.Order))) return new(CommitSalesOrderCode.UnknownOutcome);
             return result;
         }
         catch (OperationCanceledException) { throw; }

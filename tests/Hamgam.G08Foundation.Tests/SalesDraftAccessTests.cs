@@ -1,4 +1,4 @@
-﻿using Hamgam.Application.Party;
+using Hamgam.Application.Party;
 using Hamgam.Application.Sales;
 using Hamgam.Application.Security;
 using Hamgam.Foundation.Contracts;
@@ -16,9 +16,9 @@ public class SalesDraftAccessTests
     }
     private sealed class Store(CustomerOrder source, SalesOrderDraft order) : ISalesDraftMaintenanceTransaction, ISalesOrderReader, ISalesSourceReader
     {
-        public SalesOrderDraft Order = order; public CustomerOrder Source = source; public bool NoOrder;
+        public SalesOrderDraft Order = order; public CustomerOrder Source = source; public bool NoOrder; public bool Clone; public bool Corrupt;
         public ValueTask<SalesOrderAccessResult> ExecuteAsync(CompanyId c, SalesOrderId id, SalesOrderVersion v, Func<SalesOrderDraft, SalesOrderAccessResult> change, CancellationToken ct)
-        { if (v.OpaqueValue != "v") return ValueTask.FromResult(new SalesOrderAccessResult(SalesOrderAccessCode.StaleConflict)); var r = change(Order); if (r.Order is not null) Order = r.Order; return ValueTask.FromResult(r); }
+        { if (v.OpaqueValue != "v") return ValueTask.FromResult(new SalesOrderAccessResult(SalesOrderAccessCode.StaleConflict)); var r = change(Order); if (r.Order is not null) { Order = r.Order; if (Clone || Corrupt) r = r with { Order = r.Order.SetPrice(new("x"), new(Corrupt ? 9 : 3, new("IRR"))) }; } return ValueTask.FromResult(r); }
         public ValueTask<SalesOrderDraft?> FindAsync(CompanyId c, SalesOrderId id, CancellationToken ct) => ValueTask.FromResult<SalesOrderDraft?>(Order);
         ValueTask<SalesSourceFacts> ISalesSourceReader.FindAsync(CompanyId c, CustomerOrderId id, CancellationToken ct) => ValueTask.FromResult(new SalesSourceFacts(Source, NoOrder ? null : Order));
     }
@@ -47,4 +47,11 @@ public class SalesDraftAccessTests
         Assert.Equal(SalesProgress.Committed, (await service.ExecuteAsync(source.Id, ct)).Progress);
         Assert.Equal(SalesOrderAccessCode.NotFound, (await service.ExecuteAsync(new("other"), ct)).Code);
     }
-}
+    [Fact] public async Task Equivalent_maintenance_result_is_accepted_but_changed_result_is_unknown()
+    {
+        var (source, draft) = Make(); var store = new Store(source, draft) { Clone = true }; var ct = TestContext.Current.CancellationToken;
+        var service = new SalesDraftAccess(new Access(), new Auth(true), store, store);
+        Assert.Equal(SalesOrderAccessCode.Success, (await service.SetPriceAsync(new("so"), new("v"), new("x"), new(3, new("IRR")), ct)).Code);
+        store.Corrupt = true;
+        Assert.Equal(SalesOrderAccessCode.UnknownOutcome, (await service.SetPriceAsync(new("so"), new("v"), new("x"), new(3, new("IRR")), ct)).Code);
+    }}

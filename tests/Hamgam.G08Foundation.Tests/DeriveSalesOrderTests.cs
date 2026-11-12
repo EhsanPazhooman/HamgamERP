@@ -31,16 +31,19 @@ public class DeriveSalesOrderTests
     // Controlled fake, not a durability or concurrency test.
     private sealed class Transaction(CustomerOrder order) : IDerivedOrderTransaction
     {
-        private DerivedOrderResult? recorded; private string? recordedKey; public int Calls;
+        private DerivedOrderResult? recorded; private string? recordedKey; private (CompanyId, ActorId, CustomerOrderId, CustomerOrderVersion) request; public int Calls; public bool InProgress; public bool Throw; public bool Clone; public bool Corrupt;
         public async ValueTask<DerivedOrderResult> ExecuteAsync(CompanyId company, ActorId actor, CustomerOrderId source, CustomerOrderVersion version, string key, Func<CustomerOrder, DerivedOrderAllocation, CancellationToken, ValueTask<DerivedOrderResult>> decide, CancellationToken ct)
         {
-            if (recorded is not null && key == recordedKey) return recorded with { Replayed = true };
+            if (Throw) throw new InvalidOperationException();
+            if (InProgress) return new(DerivedOrderCode.InProgress);
+            if (recorded is not null && key == recordedKey) return request == (company, actor, source, version) ? recorded with { Replayed = true } : new(DerivedOrderCode.IdempotencyConflict);
             if (version.OpaqueValue != "v1") return new(DerivedOrderCode.StaleConflict);
             if (recorded is not null) return new(DerivedOrderCode.DuplicateSource);
             Calls++;
             var map = order.Lines.ToDictionary(x => x.Id, x => new SalesOrderLineId("so-" + x.Id.Value));
             var result = await decide(order, new(new("so"), new("number"), map), ct);
-            if (result.Code == DerivedOrderCode.Success) { recorded = result; recordedKey = key; }
+            if (result.Code == DerivedOrderCode.Success && (Clone || Corrupt)) { var a = new DerivedOrderAllocation(new("so"), new(Corrupt ? "different" : "number"), map); result = result with { Order = SalesOrderDraft.Derive(a.Id, company, a.Number, order, a.LineIds) }; }
+            if (result.Code == DerivedOrderCode.Success) { recorded = result; recordedKey = key; request = (company, actor, source, version); }
             return result;
         }
     }
@@ -68,4 +71,20 @@ public class DeriveSalesOrderTests
         Assert.Equal(DerivedOrderCode.StaleConflict, (await Service(new Transaction(Order())).ExecuteAsync(new("co"), new("old"), "k", TestContext.Current.CancellationToken)).Code);
         Assert.Equal(DerivedOrderCode.TechnicalFailure, (await Service(null).ExecuteAsync(new("co"), new("v1"), "k", TestContext.Current.CancellationToken)).Code);
     }
-}
+    [Fact] public async Task Same_key_different_request_conflicts_without_callback()
+    {
+        var tx = new Transaction(Order()); var service = Service(tx); var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(DerivedOrderCode.Success, (await service.ExecuteAsync(new("co"), new("v1"), "k", ct)).Code);
+        Assert.Equal(DerivedOrderCode.IdempotencyConflict, (await service.ExecuteAsync(new("co"), new("v2"), "k", ct)).Code);
+        Assert.Equal(1, tx.Calls);
+        var busy = new Transaction(Order()) { InProgress = true };
+        Assert.Equal(DerivedOrderCode.InProgress, (await Service(busy).ExecuteAsync(new("co"), new("v1"), "k", ct)).Code);
+        Assert.Equal(0, busy.Calls);
+        var uncertain = await Service(new Transaction(Order()) { Throw = true }).ExecuteAsync(new("co"), new("v1"), "k", ct);
+        Assert.Equal(DerivedOrderCode.UnknownOutcome, uncertain.Code); Assert.Null(uncertain.Order);
+    }    [Fact] public async Task Equivalent_fresh_fact_is_accepted_and_changed_fact_is_unknown()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(DerivedOrderCode.Success, (await Service(new Transaction(Order()) { Clone = true }).ExecuteAsync(new("co"), new("v1"), "k", ct)).Code);
+        Assert.Equal(DerivedOrderCode.UnknownOutcome, (await Service(new Transaction(Order()) { Corrupt = true }).ExecuteAsync(new("co"), new("v1"), "k", ct)).Code);
+    }}
