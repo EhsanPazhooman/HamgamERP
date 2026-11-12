@@ -32,6 +32,23 @@ public sealed class SalesPersistenceCandidateTests
         Assert.Equal(original.BusinessNumber, actual.BusinessNumber); Assert.Equal(CustomerOrderState.Open, actual.State);
         var key = row.Id; key[2] ^= 1; Assert.NotEqual(key, row.Id);
     }
+    [Fact] public void Incomplete_offline_row_rejects_orders_with_lines_or_final_decisions()
+    {
+        var empty = Order();
+        var populated = empty.AddLine(new(new("line"), new("product"), new Quantity(1, new("unit"))));
+        Assert.Throws<InvalidOperationException>(() => new CustomerOrderRow(populated));
+        Assert.Throws<InvalidOperationException>(() => new CustomerOrderRow(populated.Accept(new("actor"), DateTimeOffset.UnixEpoch)));
+        Assert.Throws<InvalidOperationException>(() => new CustomerOrderRow(empty.Reject(new("actor"), DateTimeOffset.UnixEpoch, null)));
+    }
+    [Fact] public void Corrupt_number_or_identity_bytes_are_not_rehydrated()
+    {
+        var numberRow = new CustomerOrderRow(Order());
+        typeof(CustomerOrderRow).GetField("_number", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(numberRow, new byte[] { 1 });
+        Assert.Throws<InvalidOperationException>(() => numberRow.ToDomain());
+        var identityRow = new CustomerOrderRow(Order());
+        typeof(CustomerOrderRow).GetField("_id", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(identityRow, Array.Empty<byte>());
+        Assert.ThrowsAny<Exception>(() => identityRow.ToDomain());
+    }
     [Fact] public void Offline_queries_include_scope_bounded_ordinal_candidate_and_never_connect()
     {
         var guard = new NoConnections(); using var db = Context(guard); var adapter = new EfCustomerOrderCandidate(db);
