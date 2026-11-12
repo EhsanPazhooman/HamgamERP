@@ -121,8 +121,10 @@ public sealed class CustomerOrderActions(IEffectiveContextAccessor? contexts, IS
         try
         {
             CustomerOrder? expected = null;
+            var decisionInvoked = false;
             var result = await acceptance.ExecuteAsync(context.Company, id, version, key, async (order, token) =>
             {
+                decisionInvoked = true;
                 if (order.Company != context.Company || order.Id != id) return new(CustomerOrderActionCode.NotFound);
                 if (order.State != CustomerOrderState.Open || order.Lines.Count == 0) return new(CustomerOrderActionCode.BusinessPrecondition);
                 if (prerequisites is null) return new(CustomerOrderActionCode.TechnicalFailure);
@@ -130,7 +132,7 @@ public sealed class CustomerOrderActions(IEffectiveContextAccessor? contexts, IS
                 expected = order.Accept(context.Actor, clock.GetUtcNow());
                 return new(CustomerOrderActionCode.Success, expected);
             }, ct);
-            if (result.Code == CustomerOrderActionCode.Success && (result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.State != CustomerOrderState.Accepted || result.Order.Acceptance is null || result.Order.Acceptance.Actor != context.Actor || (!result.Replayed && (expected is null || !SameState(expected, result.Order))))) return new(CustomerOrderActionCode.UnknownOutcome);
+            if (result.Code == CustomerOrderActionCode.Success && (result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.State != CustomerOrderState.Accepted || result.Order.Acceptance is null || result.Order.Acceptance.Actor != context.Actor || (result.Replayed && decisionInvoked) || (!result.Replayed && (expected is null || !SameState(expected, result.Order))))) return new(CustomerOrderActionCode.UnknownOutcome);
             return result.Code == CustomerOrderActionCode.Success ? result : FailureOnly(result.Code);
         }
         catch (OperationCanceledException) { throw; }

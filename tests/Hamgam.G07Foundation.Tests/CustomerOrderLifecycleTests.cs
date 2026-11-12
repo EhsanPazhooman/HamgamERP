@@ -40,6 +40,15 @@ public sealed class CustomerOrderLifecycleTests
     private sealed class Prerequisites(bool allowed) : ICustomerOrderAcceptancePrerequisites { public ValueTask<bool> IsSatisfiedAsync(IEffectiveContext c, CustomerOrder o, CancellationToken ct) => ValueTask.FromResult(allowed); }
     private sealed class Issuer : ICustomerOrderNumberIssuer { public int Calls; public Action? OnIssue; public ValueTask<CustomerOrderBusinessNumber?> IssueAsync(CompanyId c, CancellationToken ct) { Calls++; OnIssue?.Invoke(); return ValueTask.FromResult<CustomerOrderBusinessNumber?>(new("number")); } }
     private sealed class Ids : ICustomerOrderIdGenerator { public CustomerOrderId NewId() => new("order"); }
+    // Deliberately malformed test seam: a replay must not invoke the decision callback.
+    private sealed class ReexecuteAsReplay(CustomerOrder open) : ICustomerOrderAcceptanceTransaction
+    {
+        public async ValueTask<CustomerOrderActionResult> ExecuteAsync(CompanyId company, CustomerOrderId id, CustomerOrderVersion version, string key, Func<CustomerOrder, CancellationToken, ValueTask<CustomerOrderActionResult>> decide, CancellationToken ct)
+        {
+            await decide(open, ct);
+            return new(CustomerOrderActionCode.Success, open.Accept(new("actor"), DateTimeOffset.UnixEpoch), true);
+        }
+    }
     // Test-only serialized model: it does not establish SQL concurrency or durable replay.
     private sealed class Store : ICustomerOrderStore, ICustomerOrderReader, ICustomerOrderMaintenanceTransaction, ICustomerOrderAcceptanceTransaction
     {
@@ -173,6 +182,16 @@ public sealed class CustomerOrderLifecycleTests
         Assert.Equal(CustomerOrderActionCode.Success, first.Code);
         Assert.Equal(CustomerOrderActionCode.Success, replay.Code); Assert.True(replay.Replayed);
         Assert.Same(first.Order, replay.Order); Assert.Equal(2, f.Store.Version);
+    }
+    [Fact] public async Task Claimed_replay_that_invokes_the_decision_callback_is_unknown_not_success()
+    {
+        var f = new Fixture(); var ct = TestContext.Current.CancellationToken;
+        await f.Create().ExecuteAsync(new("rel"), new[] { Line("a") }, ct);
+        var actions = new CustomerOrderActions(f.Access, f.Auth, f.Party, f.Products, null, f.Store, new ReexecuteAsReplay(f.Store.Order!), TimeProvider.System);
+        var result = await actions.AcceptAsync(new("order"), new("1"), "key", ct);
+        Assert.Equal(CustomerOrderActionCode.UnknownOutcome, result.Code);
+        Assert.Null(result.Order); Assert.False(result.Replayed);
+        Assert.Equal(CustomerOrderState.Open, f.Store.Order!.State);
     }
     [Fact] public async Task Unauthorized_missing_context_and_foreign_company_fail_closed()
     {
