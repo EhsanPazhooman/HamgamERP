@@ -15,12 +15,14 @@ using Hamgam.Sales.Domain;
 namespace Hamgam.Application.Sales;
 
 public enum DerivedOrderCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, DuplicateSource, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome }
-public sealed record DerivedOrderResult(DerivedOrderCode Code, SalesOrderDraft? Order = null, bool Replayed = false);
+public sealed record DerivedOrderResult(DerivedOrderCode Code, SalesOrderDraft? Order = null, bool Replayed = false, SalesOrderVersion? Version = null);
 public interface IDerivedOrderAuthorizer { ValueTask<bool> CanDeriveAsync(IEffectiveContext context, CancellationToken ct); }
 public sealed record DerivedOrderAllocation(SalesOrderId Id, SalesOrderBusinessNumber Number, IReadOnlyDictionary<CustomerOrderLineId, SalesOrderLineId> LineIds);
 // Owner transaction obligations: authoritative scoped source/version, lifetime source ownership
 // (including final orders), identity/number allocation, request-bound scoped idempotency and
-// atomic storage of the decision and original outcome. No implementation is registered here.
+// atomic storage of the decision and original outcome, including its owner-supplied resulting
+// Sales Order version. Replay returns that original version. Scope, retention and canonicalization
+// remain owner decisions. No implementation is registered here.
 public interface IDerivedOrderTransaction
 {
     ValueTask<DerivedOrderResult> ExecuteAsync(CompanyId company, ActorId actor, CustomerOrderId source, CustomerOrderVersion version, string key,
@@ -63,7 +65,7 @@ public sealed class DeriveSalesOrder(IEffectiveContextAccessor? contexts, IDeriv
                 return new(DerivedOrderCode.Success, expected);
             }, ct);
             if (result.Code != DerivedOrderCode.Success) return new(result.Code);
-            if (result.Order is null || result.Order.Company != context.Company || result.Order.Source != source || result.Order.Commitment is not null ||
+            if (result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order is null || result.Order.Company != context.Company || result.Order.Source != source || result.Order.Commitment is not null ||
                 (result.Replayed ? invoked : expected is null || !SalesOrderFacts.Equal(expected, result.Order))) return new(DerivedOrderCode.UnknownOutcome);
             return result;
         }

@@ -29,10 +29,10 @@ public class CommitSalesOrderTests
         public ValueTask<bool> TryCreateAsync(Product p, CancellationToken ct) => throw new NotSupportedException();
         public ValueTask<IReadOnlyList<Product>> ListAsync(CompanyId c, ProductId? id, int n, CancellationToken ct) => throw new NotSupportedException();
     }
-    // This fake models selected contract outcomes; it does not demonstrate durability or isolation.
+    // Controlled non-normative scope; not an approved partition, durability or isolation test.
     private sealed class Tx(SalesOrderDraft draft) : ICommitSalesOrderTransaction
     {
-        private CommitSalesOrderResult? saved; private (CompanyId, ActorId, SalesOrderId, string) scope; private SalesOrderVersion? requestVersion; public int Calls; public bool Throw; public bool Clone; public bool Corrupt; public bool InProgress;
+        private CommitSalesOrderResult? saved; private (CompanyId, ActorId, SalesOrderId, string) scope; private SalesOrderVersion? requestVersion; public int Calls; public bool Throw; public bool Clone; public bool Corrupt; public bool InProgress; public bool MissingVersion; public bool BlankVersion;
         public async ValueTask<CommitSalesOrderResult> ExecuteAsync(CompanyId company, ActorId actor, SalesOrderId id, SalesOrderVersion version, string key, Func<SalesOrderDraft, CancellationToken, ValueTask<CommitSalesOrderResult>> decide, CancellationToken ct)
         {
             if (Throw) throw new InvalidOperationException();
@@ -41,6 +41,7 @@ public class CommitSalesOrderTests
             if (version.OpaqueValue != "v1") return new(CommitSalesOrderCode.StaleConflict);
             Calls++; var result = await decide(draft, ct);
             if (result.Code == CommitSalesOrderCode.Success && (Clone || Corrupt)) { var fact = result.Order!.Commitment!; var kinds = new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [new("p")] = CommittedProductKind.Good }; var copy = draft.Commit(new(Corrupt ? "other" : fact.Actor.Value), fact.At, new(new("company"), new("rel"), true, true, new[] { new CustomerOrderProductReference("p") }, fact.Party, kinds)); result = result with { Order = copy }; }
+            if (result.Code == CommitSalesOrderCode.Success) result = result with { Version = MissingVersion ? null : new(BlankVersion ? "" : "so-committed") };
             if (result.Code == CommitSalesOrderCode.Success) { saved = result; scope = (company, actor, id, key); requestVersion = version; }
             return result;
         }
@@ -75,6 +76,7 @@ public class CommitSalesOrderTests
         Assert.Equal("actor", order.Commitment.Actor.Value); Assert.Equal(2, order.Commitment.Lines.Count);
         Assert.Throws<InvalidOperationException>(() => order.SetPrice(new("x"), null));
         var replay = await service.ExecuteAsync(new("so"), new("v1"), "key", Ct);
+        Assert.Equal("so-committed", first.Version!.OpaqueValue); Assert.NotEqual("v1", first.Version.OpaqueValue); Assert.Equal(first.Version, replay.Version);
         Assert.True(replay.Replayed); Assert.Same(order, replay.Order); Assert.Equal(1, tx.Calls);
         Assert.Equal(CommitSalesOrderCode.IdempotencyConflict, (await service.ExecuteAsync(new("so"), new("v2"), "key", Ct)).Code);
         Assert.Equal(1, tx.Calls);
@@ -132,4 +134,9 @@ public class CommitSalesOrderTests
         Assert.Equal(CommitSalesOrderCode.InProgress, inProgress.Code); Assert.Null(inProgress.Order); Assert.Equal(0, busy.Calls);
         var unknown = await Service(new Tx(Draft()) { Throw = true }).ExecuteAsync(new("so"), new("v1"), "key", Ct);
         Assert.Equal(CommitSalesOrderCode.UnknownOutcome, unknown.Code); Assert.Null(unknown.Order);
+    }    [Theory] [InlineData(true, false)] [InlineData(false, true)]
+    public async Task Success_without_valid_owner_version_is_unknown(bool missing, bool blank)
+    {
+        var result = await Service(new Tx(Draft()) { MissingVersion = missing, BlankVersion = blank }).ExecuteAsync(new("so"), new("v1"), "k", Ct);
+        Assert.Equal(CommitSalesOrderCode.UnknownOutcome, result.Code); Assert.Null(result.Order); Assert.Null(result.Version);
     }}

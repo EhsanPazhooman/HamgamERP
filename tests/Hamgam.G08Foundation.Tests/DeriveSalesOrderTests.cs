@@ -28,10 +28,10 @@ public class DeriveSalesOrderTests
         public ValueTask<bool> TryCreateAsync(Product p, CancellationToken ct) => throw new NotSupportedException();
         public ValueTask<IReadOnlyList<Product>> ListAsync(CompanyId c, ProductId? id, int n, CancellationToken ct) => throw new NotSupportedException();
     }
-    // Controlled fake, not a durability or concurrency test.
+    // Controlled, non-normative fake scope; not an approved partition, durability or concurrency test.
     private sealed class Transaction(CustomerOrder order) : IDerivedOrderTransaction
     {
-        private DerivedOrderResult? recorded; private string? recordedKey; private (CompanyId, ActorId, CustomerOrderId, CustomerOrderVersion) request; public int Calls; public bool InProgress; public bool Throw; public bool Clone; public bool Corrupt;
+        private DerivedOrderResult? recorded; private string? recordedKey; private (CompanyId, ActorId, CustomerOrderId, CustomerOrderVersion) request; public int Calls; public bool InProgress; public bool Throw; public bool Clone; public bool Corrupt; public bool MissingVersion; public bool BlankVersion;
         public async ValueTask<DerivedOrderResult> ExecuteAsync(CompanyId company, ActorId actor, CustomerOrderId source, CustomerOrderVersion version, string key, Func<CustomerOrder, DerivedOrderAllocation, CancellationToken, ValueTask<DerivedOrderResult>> decide, CancellationToken ct)
         {
             if (Throw) throw new InvalidOperationException();
@@ -43,6 +43,7 @@ public class DeriveSalesOrderTests
             var map = order.Lines.ToDictionary(x => x.Id, x => new SalesOrderLineId("so-" + x.Id.Value));
             var result = await decide(order, new(new("so"), new("number"), map), ct);
             if (result.Code == DerivedOrderCode.Success && (Clone || Corrupt)) { var a = new DerivedOrderAllocation(new("so"), new(Corrupt ? "different" : "number"), map); result = result with { Order = SalesOrderDraft.Derive(a.Id, company, a.Number, order, a.LineIds) }; }
+            if (result.Code == DerivedOrderCode.Success) result = result with { Version = MissingVersion ? null : new(BlankVersion ? "" : "so-created") };
             if (result.Code == DerivedOrderCode.Success) { recorded = result; recordedKey = key; request = (company, actor, source, version); }
             return result;
         }
@@ -62,6 +63,7 @@ public class DeriveSalesOrderTests
         var replay = await service.ExecuteAsync(new("co"), new("v1"), "key", TestContext.Current.CancellationToken);
         Assert.Equal(DerivedOrderCode.Success, first.Code); Assert.Equal(2, first.Order!.Lines.Count);
         Assert.NotEqual(first.Order.Lines[0].SourceLineId, first.Order.Lines[1].SourceLineId);
+        Assert.Equal("so-created", first.Version!.OpaqueValue); Assert.Equal(first.Version, replay.Version); Assert.NotEqual("v1", first.Version.OpaqueValue);
         Assert.Null(first.Order.Commitment); Assert.True(replay.Replayed); Assert.Same(first.Order, replay.Order); Assert.Equal(1, tx.Calls);
         Assert.Equal(DerivedOrderCode.DuplicateSource, (await service.ExecuteAsync(new("co"), new("v1"), "other", TestContext.Current.CancellationToken)).Code);
     }
@@ -87,4 +89,9 @@ public class DeriveSalesOrderTests
         var ct = TestContext.Current.CancellationToken;
         Assert.Equal(DerivedOrderCode.Success, (await Service(new Transaction(Order()) { Clone = true }).ExecuteAsync(new("co"), new("v1"), "k", ct)).Code);
         Assert.Equal(DerivedOrderCode.UnknownOutcome, (await Service(new Transaction(Order()) { Corrupt = true }).ExecuteAsync(new("co"), new("v1"), "k", ct)).Code);
+    }    [Theory] [InlineData(true, false)] [InlineData(false, true)]
+    public async Task Success_without_valid_owner_version_is_unknown(bool missing, bool blank)
+    {
+        var result = await Service(new Transaction(Order()) { MissingVersion = missing, BlankVersion = blank }).ExecuteAsync(new("co"), new("v1"), "k", TestContext.Current.CancellationToken);
+        Assert.Equal(DerivedOrderCode.UnknownOutcome, result.Code); Assert.Null(result.Order); Assert.Null(result.Version);
     }}

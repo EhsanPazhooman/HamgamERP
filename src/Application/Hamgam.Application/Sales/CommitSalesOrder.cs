@@ -16,14 +16,15 @@ namespace Hamgam.Application.Sales;
 
 public sealed record SalesOrderVersion(string OpaqueValue);
 public enum CommitSalesOrderCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome }
-public sealed record CommitSalesOrderResult(CommitSalesOrderCode Code, SalesOrderDraft? Order = null, bool Replayed = false);
+public sealed record CommitSalesOrderResult(CommitSalesOrderCode Code, SalesOrderDraft? Order = null, bool Replayed = false, SalesOrderVersion? Version = null);
 public interface ICommitSalesOrderAuthorizer { ValueTask<bool> CanCommitAsync(IEffectiveContext context, CancellationToken ct); }
 // CP-02 applicability and approval are evaluated by the owner, not inferred from authorization.
 public interface ISalesCommitPrerequisites { ValueTask<bool> IsSatisfiedAsync(IEffectiveContext context, SalesOrderDraft draft, CancellationToken ct); }
 // The owner transaction must load the company-scoped authoritative target, enforce the expected
-// version, and atomically store the complete state and recorded outcome. Key identity is scoped
-// to company, actor, operation and target; same canonical request replays the original outcome,
-// different request conflicts, in-progress is distinct, and uncertain outcome remains unknown.
+// version, and atomically store the complete state and recorded outcome, including the owner-
+// supplied resulting version. Within the owner-approved scope, the same canonical request
+// replays its original outcome and version; a different request conflicts, in-progress is distinct,
+// and uncertain outcome remains unknown. Scope, canonicalization and retention remain undecided.
 // Owner facts and prerequisites must remain valid through the transaction's commit boundary.
 public interface ICommitSalesOrderTransaction
 {
@@ -90,7 +91,7 @@ public sealed class CommitSalesOrder(IEffectiveContextAccessor? contexts, ICommi
                 return new(CommitSalesOrderCode.Success, expected);
             }, ct);
             if (result.Code != CommitSalesOrderCode.Success) return new(result.Code);
-            if (result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.Commitment is null ||
+            if (result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.Commitment is null ||
                 (result.Replayed ? invoked : expected is null || !SalesOrderFacts.Equal(expected, result.Order))) return new(CommitSalesOrderCode.UnknownOutcome);
             return result;
         }
