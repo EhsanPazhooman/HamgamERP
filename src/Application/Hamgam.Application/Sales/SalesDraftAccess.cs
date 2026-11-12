@@ -1,5 +1,7 @@
 using System;
 using System.Threading;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Hamgam.Application.Party;
 using Hamgam.Application.Security;
@@ -33,8 +35,16 @@ public interface ISalesOrderNumberReader
 {
     ValueTask<VersionedSalesOrder?> FindByNumberAsync(CompanyId company, SalesOrderBusinessNumber number, CancellationToken ct);
 }
+// Owner controls page bound, deterministic order and opaque cursors in Company scope.
+// Cursor continuation does not promise a snapshot when underlying data changes.
+public sealed record SalesOrderOwnerPage(IReadOnlyList<VersionedSalesOrder> Items, string? NextCursor, bool HasMore);
+public interface ISalesOrderCollectionReader
+{
+    ValueTask<SalesOrderOwnerPage> ReadPageAsync(CompanyId company, string? cursor, CancellationToken ct);
+}
+public sealed record SalesOrderPageResult(SalesOrderAccessCode Code, IReadOnlyList<VersionedSalesOrder>? Items = null, string? NextCursor = null, bool? HasMore = null);
 public sealed class SalesDraftAccess(IEffectiveContextAccessor? contexts, ISalesDraftAuthorizer? authorizer,
-    ISalesDraftMaintenanceTransaction? transaction, ISalesOrderReader? reader, ISalesOrderNumberReader? numberReader = null)
+    ISalesDraftMaintenanceTransaction? transaction, ISalesOrderReader? reader, ISalesOrderNumberReader? numberReader = null, ISalesOrderCollectionReader? collectionReader = null)
 {
     public async ValueTask<SalesOrderAccessResult> SetPriceAsync(SalesOrderId? id, SalesOrderVersion? version, SalesOrderLineId? line, MonetaryAmount? price, CancellationToken ct = default)
     {
@@ -115,4 +125,36 @@ public sealed class SalesDraftAccess(IEffectiveContextAccessor? contexts, ISales
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return new(SalesOrderAccessCode.TechnicalFailure); }
-    }}
+    }
+
+    // No filter or client-selected sort is assumed; the owner applies its approved page policy.
+    public async ValueTask<SalesOrderPageResult> ReadPageAsync(string? cursor = null, CancellationToken ct = default)
+    {
+        if (contexts is null) return new(SalesOrderAccessCode.ContextUnavailable);
+        IEffectiveContext? context;
+        try
+        {
+            context = await contexts.GetAsync(ct);
+            if (context?.Actor is null || context.Company is null) return new(SalesOrderAccessCode.ContextUnavailable);
+            if (authorizer is null || !await authorizer.CanReadAsync(context, ct)) return new(SalesOrderAccessCode.Unauthorized);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(SalesOrderAccessCode.TechnicalFailure); }
+        if (cursor is not null && string.IsNullOrWhiteSpace(cursor)) return new(SalesOrderAccessCode.InvalidInput);
+        if (collectionReader is null) return new(SalesOrderAccessCode.TechnicalFailure);
+        try
+        {
+            var page = await collectionReader.ReadPageAsync(context.Company, cursor, ct);
+            if (page is null || page.Items is null || page.HasMore != (page.NextCursor is not null) ||
+                (page.HasMore && (string.IsNullOrWhiteSpace(page.NextCursor) || page.NextCursor == cursor || page.Items.Count == 0)))
+                return new(SalesOrderAccessCode.TechnicalFailure);
+            var items = page.Items.ToArray();
+            if (items.Any(x => x is null || x.Order is null || x.Order.Company != context.Company || x.Version is null || string.IsNullOrWhiteSpace(x.Version.OpaqueValue)) ||
+                items.Select(x => x.Order.Id).Distinct().Count() != items.Length)
+                return new(SalesOrderAccessCode.TechnicalFailure);
+            return new(SalesOrderAccessCode.Success, Array.AsReadOnly(items), page.NextCursor, page.HasMore);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(SalesOrderAccessCode.TechnicalFailure); }
+    }
+}
