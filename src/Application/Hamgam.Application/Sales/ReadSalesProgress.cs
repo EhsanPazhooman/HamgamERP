@@ -60,7 +60,10 @@ public sealed class ReadSalesProgress(IEffectiveContextAccessor? contexts, ISale
         if (orders is null || reader is null) return new(SalesOrderAccessCode.TechnicalFailure);
         try
         {
-            var order = await orders.FindAsync(context.Company, id, ct);
+            var record = await orders.FindAsync(context.Company, id, ct);
+            if (record is null) return new(SalesOrderAccessCode.NotFound);
+            if (record.Version is null || string.IsNullOrWhiteSpace(record.Version.OpaqueValue)) return new(SalesOrderAccessCode.TechnicalFailure);
+            var order = record.Order;
             if (order is null || order.Company != context.Company || order.Id != id) return new(SalesOrderAccessCode.NotFound);
             var facts = await reader.FindAsync(context.Company, order.Source, ct);
             var source = facts.Source;

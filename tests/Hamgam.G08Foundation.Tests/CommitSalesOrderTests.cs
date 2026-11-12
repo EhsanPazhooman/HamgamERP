@@ -32,15 +32,16 @@ public class CommitSalesOrderTests
     // This fake models selected contract outcomes; it does not demonstrate durability or isolation.
     private sealed class Tx(SalesOrderDraft draft) : ICommitSalesOrderTransaction
     {
-        private CommitSalesOrderResult? saved; private SalesOrderId? savedId; public int Calls; public bool Throw; public bool Clone; public bool Corrupt;
+        private CommitSalesOrderResult? saved; private (CompanyId, ActorId, SalesOrderId, string) scope; private SalesOrderVersion? requestVersion; public int Calls; public bool Throw; public bool Clone; public bool Corrupt; public bool InProgress;
         public async ValueTask<CommitSalesOrderResult> ExecuteAsync(CompanyId company, ActorId actor, SalesOrderId id, SalesOrderVersion version, string key, Func<SalesOrderDraft, CancellationToken, ValueTask<CommitSalesOrderResult>> decide, CancellationToken ct)
         {
             if (Throw) throw new InvalidOperationException();
-            if (saved is not null) return id == savedId ? saved with { Replayed = true } : new(CommitSalesOrderCode.IdempotencyConflict);
+            if (saved is not null && scope == (company, actor, id, key)) return requestVersion == version ? saved with { Replayed = true } : new(CommitSalesOrderCode.IdempotencyConflict);
+            if (InProgress) return new(CommitSalesOrderCode.InProgress);
             if (version.OpaqueValue != "v1") return new(CommitSalesOrderCode.StaleConflict);
             Calls++; var result = await decide(draft, ct);
             if (result.Code == CommitSalesOrderCode.Success && (Clone || Corrupt)) { var fact = result.Order!.Commitment!; var kinds = new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [new("p")] = CommittedProductKind.Good }; var copy = draft.Commit(new(Corrupt ? "other" : fact.Actor.Value), fact.At, new(new("company"), new("rel"), true, true, new[] { new CustomerOrderProductReference("p") }, fact.Party, kinds)); result = result with { Order = copy }; }
-            if (result.Code == CommitSalesOrderCode.Success) { saved = result; savedId = id; }
+            if (result.Code == CommitSalesOrderCode.Success) { saved = result; scope = (company, actor, id, key); requestVersion = version; }
             return result;
         }
     }
@@ -75,7 +76,8 @@ public class CommitSalesOrderTests
         Assert.Throws<InvalidOperationException>(() => order.SetPrice(new("x"), null));
         var replay = await service.ExecuteAsync(new("so"), new("v1"), "key", Ct);
         Assert.True(replay.Replayed); Assert.Same(order, replay.Order); Assert.Equal(1, tx.Calls);
-        Assert.Equal(CommitSalesOrderCode.IdempotencyConflict, (await service.ExecuteAsync(new("different"), new("v1"), "key", Ct)).Code);
+        Assert.Equal(CommitSalesOrderCode.IdempotencyConflict, (await service.ExecuteAsync(new("so"), new("v2"), "key", Ct)).Code);
+        Assert.Equal(1, tx.Calls);
     }
     [Fact] public async Task Rejects_unmet_action_time_checks_and_incomplete_lines()
     {
@@ -123,4 +125,11 @@ public class CommitSalesOrderTests
     {
         Assert.Equal(CommitSalesOrderCode.Success, (await Service(new Tx(Draft()) { Clone = true }).ExecuteAsync(new("so"), new("v1"), "k", Ct)).Code);
         Assert.Equal(CommitSalesOrderCode.UnknownOutcome, (await Service(new Tx(Draft()) { Corrupt = true }).ExecuteAsync(new("so"), new("v1"), "k", Ct)).Code);
+    }    [Fact] public async Task In_progress_and_unknown_outcomes_do_not_invent_commitment()
+    {
+        var busy = new Tx(Draft()) { InProgress = true };
+        var inProgress = await Service(busy).ExecuteAsync(new("so"), new("v1"), "key", Ct);
+        Assert.Equal(CommitSalesOrderCode.InProgress, inProgress.Code); Assert.Null(inProgress.Order); Assert.Equal(0, busy.Calls);
+        var unknown = await Service(new Tx(Draft()) { Throw = true }).ExecuteAsync(new("so"), new("v1"), "key", Ct);
+        Assert.Equal(CommitSalesOrderCode.UnknownOutcome, unknown.Code); Assert.Null(unknown.Order);
     }}

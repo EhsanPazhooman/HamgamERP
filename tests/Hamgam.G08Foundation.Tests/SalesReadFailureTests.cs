@@ -1,4 +1,4 @@
-﻿using Hamgam.Application.Party;
+using Hamgam.Application.Party;
 using Hamgam.Application.Sales;
 using Hamgam.Application.Security;
 using Hamgam.Foundation.Contracts;
@@ -41,8 +41,8 @@ public class SalesReadFailureTests
             Order = SalesOrderDraft.Derive(new("so"), new("company"), new("number"), source,
                 new Dictionary<CustomerOrderLineId, SalesOrderLineId> { [new("line")] = new("sales-line") });
         }
-        public ValueTask<SalesOrderDraft?> FindAsync(CompanyId company, SalesOrderId id, CancellationToken ct)
-        { OrderCalls++; return ValueTask.FromResult<SalesOrderDraft?>(null); }
+        public ValueTask<VersionedSalesOrder?> FindAsync(CompanyId company, SalesOrderId id, CancellationToken ct)
+        { OrderCalls++; return ValueTask.FromResult<VersionedSalesOrder?>(null); }
         ValueTask<SalesSourceFacts> ISalesSourceReader.FindAsync(CompanyId company, CustomerOrderId id, CancellationToken ct)
         { SourceCalls++; return ValueTask.FromResult(new SalesSourceFacts(null, null)); }
     }
