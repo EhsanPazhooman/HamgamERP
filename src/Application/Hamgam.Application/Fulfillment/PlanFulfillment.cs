@@ -1,0 +1,76 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Hamgam.Application.Party;
+using Hamgam.Application.Security;
+using Hamgam.Application.Sales;
+using Hamgam.Foundation.Contracts;
+using Hamgam.Fulfillment.Domain;
+using Hamgam.Inventory.Contracts;
+using Hamgam.Inventory.Domain;
+using Hamgam.Sales.Domain;
+
+namespace Hamgam.Application.Fulfillment;
+
+public enum PlanFulfillmentCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, StaleConflict, TechnicalFailure, UnknownOutcome }
+public sealed record FulfillmentVersion(string OpaqueValue);
+public sealed record PlanFulfillmentResult(PlanFulfillmentCode Code, PlannedFulfillment? Fulfillment = null, FulfillmentVersion? Version = null);
+public interface IPlanFulfillmentAuthorizer { ValueTask<bool> CanPlanAsync(IEffectiveContext context, CancellationToken ct); }
+public sealed record PlanAllocation(FulfillmentId Id, FulfillmentBusinessNumber Number, IReadOnlyList<PlanningCapacity> Capacity);
+// The Fulfillment owner transaction checks authoritative Sales version and executable capacity,
+// serializes open allocations and issuance, revalidates owner facts through commit and records
+// the complete outcome atomically. No production implementation is supplied.
+public interface IPlanFulfillmentTransaction
+{
+    ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId company, ActorId actor, SalesOrderId source, SalesOrderVersion expectedSourceVersion,
+        Func<SalesOrderDraft, PlanAllocation, CancellationToken, ValueTask<PlanFulfillmentResult>> decide, CancellationToken ct);
+}
+public sealed class PlanFulfillment(IEffectiveContextAccessor? contexts, IPlanFulfillmentAuthorizer? authorizer,
+    IWarehouseStore? warehouses, IPlanFulfillmentTransaction? transaction)
+{
+    public async ValueTask<PlanFulfillmentResult> ExecuteAsync(SalesOrderId? source, SalesOrderVersion? expectedSourceVersion,
+        WarehouseId? warehouse, IReadOnlyList<FulfillmentAllocation>? lines, CancellationToken ct = default)
+    {
+        if (contexts is null) return new(PlanFulfillmentCode.ContextUnavailable);
+        IEffectiveContext? context;
+        try
+        {
+            context = await contexts.GetAsync(ct);
+            if (context?.Actor is null || context.Company is null) return new(PlanFulfillmentCode.ContextUnavailable);
+            if (authorizer is null || !await authorizer.CanPlanAsync(context, ct)) return new(PlanFulfillmentCode.Unauthorized);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(PlanFulfillmentCode.TechnicalFailure); }
+        if (source is null || expectedSourceVersion is null || string.IsNullOrWhiteSpace(expectedSourceVersion.OpaqueValue) || warehouse is null || lines is null) return new(PlanFulfillmentCode.InvalidInput);
+        if (warehouses is null || transaction is null) return new(PlanFulfillmentCode.TechnicalFailure);
+        var requested = lines.ToArray();
+        try
+        {
+            PlannedFulfillment? expected = null;
+            var result = await transaction.ExecuteAsync(context.Company, context.Actor, source, expectedSourceVersion, async (order, allocation, token) =>
+            {
+                if (order.Company != context.Company || order.Id != source) return new(PlanFulfillmentCode.NotFound);
+                if (order.Commitment is null) return new(PlanFulfillmentCode.BusinessPrecondition);
+                var wh = await warehouses.FindAsync(context.Company, warehouse, token);
+                if (wh is null || wh.Company != context.Company || wh.Id != warehouse) return new(PlanFulfillmentCode.BusinessPrecondition);
+                if (requested.Any(x => x is null || x.Quantity is null || !order.Commitment.Lines.Any(l => l.Id.Value == x.SalesOrderLineId && l.ProductKind == CommittedProductKind.Good && l.Quantity.Uom == x.Quantity.Uom)) ||
+                    allocation.Capacity is null || allocation.Capacity.Any(c => c is null || c.Remaining is null || !order.Commitment.Lines.Any(l => l.Id.Value == c.SalesOrderLineId && l.ProductKind == CommittedProductKind.Good && l.Quantity.Uom == c.Remaining.Uom && c.Remaining.Amount <= l.Quantity.Amount)))
+                    return new(PlanFulfillmentCode.BusinessPrecondition);
+                try { expected = PlannedFulfillment.Create(allocation.Id, allocation.Number, context.Company, source.Value, warehouse.Value, requested, allocation.Capacity); }
+                catch (ArgumentException) { return new(PlanFulfillmentCode.InvalidInput); }
+                catch (InvalidOperationException) { return new(PlanFulfillmentCode.BusinessPrecondition); }
+                return new(PlanFulfillmentCode.Success, expected);
+            }, ct);
+            if (result.Code != PlanFulfillmentCode.Success) return new(result.Code);
+            var actual = result.Fulfillment;
+            if (expected is null || actual is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) ||
+                actual.Id != expected.Id || actual.Company != expected.Company || actual.BusinessNumber != expected.BusinessNumber || actual.SalesOrderId != expected.SalesOrderId || actual.WarehouseId != expected.WarehouseId || !actual.Lines.SequenceEqual(expected.Lines))
+                return new(PlanFulfillmentCode.UnknownOutcome);
+            return result;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(PlanFulfillmentCode.UnknownOutcome); }
+    }
+}

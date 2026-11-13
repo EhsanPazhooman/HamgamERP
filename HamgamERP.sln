@@ -1,4 +1,4 @@
-
+﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -22,6 +22,8 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Hamgam.ArchitectureTests", "tests\Hamgam.ArchitectureTests\Hamgam.ArchitectureTests.csproj", "{A9424D06-3C61-4C8A-9E21-6D47B8C530A1}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Hamgam.G08Foundation.Tests", "tests\Hamgam.G08Foundation.Tests\Hamgam.G08Foundation.Tests.csproj", "{E4801D98-A5E5-444E-AB78-635BCD8A4F85}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Hamgam.G09Foundation.Tests", "tests\Hamgam.G09Foundation.Tests\Hamgam.G09Foundation.Tests.csproj", "{EFD72081-F600-4B58-821E-4C426B7DB68F}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -153,6 +155,18 @@ Global
 		{E4801D98-A5E5-444E-AB78-635BCD8A4F85}.Release|x64.Build.0 = Release|Any CPU
 		{E4801D98-A5E5-444E-AB78-635BCD8A4F85}.Release|x86.ActiveCfg = Release|Any CPU
 		{E4801D98-A5E5-444E-AB78-635BCD8A4F85}.Release|x86.Build.0 = Release|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Debug|x64.Build.0 = Debug|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Debug|x86.Build.0 = Debug|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Release|x64.ActiveCfg = Release|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Release|x64.Build.0 = Release|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Release|x86.ActiveCfg = Release|Any CPU
+		{EFD72081-F600-4B58-821E-4C426B7DB68F}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

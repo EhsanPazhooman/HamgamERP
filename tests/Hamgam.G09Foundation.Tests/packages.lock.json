@@ -389,10 +389,53 @@
           "xunit.v3.runner.common": "[4.0.2]"
         }
       },
+      "hamgam.application": {
+        "type": "Project",
+        "dependencies": {
+          "Hamgam.Foundation.Contracts": "[1.0.0, )",
+          "Hamgam.Fulfillment": "[1.0.0, )",
+          "Hamgam.Inventory": "[1.0.0, )",
+          "Hamgam.Party": "[1.0.0, )",
+          "Hamgam.Product": "[1.0.0, )",
+          "Hamgam.Sales": "[1.0.0, )"
+        }
+      },
       "hamgam.foundation.contracts": {
         "type": "Project"
       },
       "hamgam.fulfillment": {
+        "type": "Project",
+        "dependencies": {
+          "Hamgam.Foundation.Contracts": "[1.0.0, )",
+          "Microsoft.EntityFrameworkCore.SqlServer": "[10.0.14, )",
+          "System.Security.Cryptography.Pkcs": "[9.0.21, )"
+        }
+      },
+      "hamgam.inventory": {
+        "type": "Project",
+        "dependencies": {
+          "Hamgam.Foundation.Contracts": "[1.0.0, )",
+          "Microsoft.EntityFrameworkCore.SqlServer": "[10.0.14, )",
+          "System.Security.Cryptography.Pkcs": "[9.0.21, )"
+        }
+      },
+      "hamgam.party": {
+        "type": "Project",
+        "dependencies": {
+          "Hamgam.Foundation.Contracts": "[1.0.0, )",
+          "Microsoft.EntityFrameworkCore.SqlServer": "[10.0.14, )",
+          "System.Security.Cryptography.Pkcs": "[9.0.21, )"
+        }
+      },
+      "hamgam.product": {
+        "type": "Project",
+        "dependencies": {
+          "Hamgam.Foundation.Contracts": "[1.0.0, )",
+          "Microsoft.EntityFrameworkCore.SqlServer": "[10.0.14, )",
+          "System.Security.Cryptography.Pkcs": "[9.0.21, )"
+        }
+      },
+      "hamgam.sales": {
         "type": "Project",
         "dependencies": {
           "Hamgam.Foundation.Contracts": "[1.0.0, )",
