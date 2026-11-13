@@ -5,6 +5,9 @@ using Hamgam.Application.Security;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Domain;
 using Hamgam.Inventory.Domain;
+using Hamgam.Inventory.Contracts;
+using Hamgam.Application.Sales;
+using Hamgam.Sales.Domain;
 using Xunit;
 
 public class SequentialDepartureTests
@@ -12,21 +15,50 @@ public class SequentialDepartureTests
     private sealed record Context(ActorId Actor, CompanyId Company) : IEffectiveContext;
     private sealed class Access : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("a"), new("c"))); }
     private sealed class Auth : IDepartureAuthorizer { public ValueTask<bool> CanDepartAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(true); }
+    private sealed class PlanAuth : IPlanFulfillmentAuthorizer { public ValueTask<bool> CanPlanAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(true); }
+    private sealed class Warehouses : IWarehouseStore
+    {
+        public ValueTask<Warehouse?> FindAsync(CompanyId c, WarehouseId id, CancellationToken ct) => ValueTask.FromResult<Warehouse?>(new(id, c));
+        public ValueTask<bool> TryCreateAsync(Warehouse w, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<IReadOnlyList<Warehouse>> ListAsync(CompanyId c, WarehouseId? id, int limit, CancellationToken ct) => throw new NotSupportedException();
+    }
     private sealed class Destination : IFulfillmentDestinationAuthority { public ValueTask<bool?> HasCompleteSnapshotAsync(CompanyId c, FulfillmentId f, CancellationToken ct) => ValueTask.FromResult<bool?>(true); }
     private static Quantity Q(decimal n) => new(n, new("kg"));
     private sealed class DeliveryAuth : IDeliveryAuthorizer { public ValueTask<bool> CanDeliverAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(true); }
+    private sealed class ReadAuth : IDeliveryHistoryAuthorizer { public ValueTask<bool> CanReadAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(true); }
+    private sealed class ProgressAuth : IFulfillmentProgressAuthorizer { public ValueTask<bool> CanReadAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(true); }
     private sealed class Historical : IHistoricalDestinationAuthority { public ValueTask<HistoricalDestinationSnapshot?> ReadVerifiedAsync(CompanyId c, FulfillmentId f, CancellationToken ct) => ValueTask.FromResult<HistoricalDestinationSnapshot?>(new([1])); }
-    private sealed class Tx : IStockDepartureTransaction, IDeliveryTransaction
+    private sealed class Tx : IStockDepartureTransaction, IDeliveryTransaction, IPlanFulfillmentTransaction, IDeliveryHistoryReader, IFulfillmentProgressReader
     {
         public decimal Departed, OnHand = 12; public int Version = 1, Writes;
+        public PlannedFulfillment? Plan; public SalesOrderDraft? Source;
+        public async ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId c, ActorId a, SalesOrderId source, SalesOrderVersion v, Func<SalesOrderDraft, PlanAllocation, CancellationToken, ValueTask<PlanFulfillmentResult>> decide, CancellationToken ct)
+        {
+            if (Source is null || v.OpaqueValue != "sales-v1") return new(PlanFulfillmentCode.StaleConflict);
+            var capacity = new PlanningCapacity(source.Value, "sales-line", c, true, true, Q(10), Q(Plan is null ? 0 : 10));
+            var result = await decide(Source, new(new("f"), new("number"), [capacity]), ct);
+            if (result.Code == PlanFulfillmentCode.Success) { Plan = result.Fulfillment; return result with { Version = new("v1") }; }
+            return result;
+        }
         private readonly Dictionary<string, (string Version, decimal Amount, DateTimeOffset When, DepartureResult Result)> outcomes = new();
         public int Deliveries; private DeliveryResult? delivered; private string? deliveryRequest;
+        public ValueTask<FulfillmentProgressFacts?> ReadAsync(CompanyId c, string order, string line, CancellationToken ct)
+        {
+            if (Plan is null || Plan.Company != c || Plan.SalesOrderId != order || Plan.Lines[0].SalesOrderLineId != line) return ValueTask.FromResult<FulfillmentProgressFacts?>(null);
+            var state = Deliveries != 0 ? FulfillmentProgressState.Completed : Departed > 0 ? FulfillmentProgressState.InProgress : FulfillmentProgressState.Planned;
+            return ValueTask.FromResult<FulfillmentProgressFacts?>(new(Plan.Company, order, line, Q(10), Q(Deliveries == 0 ? 0 : 10), Q(0), [new(Plan.Id, Plan.Lines[0].Id, state, Plan.Lines[0].Quantity, Q(Departed))]));
+        }
+        private DeliveryHistoryFacts? HistoricalResult => delivered?.Delivery is not null && delivered.Document is not null ? new(delivered.Delivery, delivered.Document) : null;
+        public ValueTask<DeliveryHistoryFacts?> ByFulfillmentAsync(CompanyId c, FulfillmentId f, CancellationToken ct) => ValueTask.FromResult(HistoricalResult?.Delivery.Fulfillment == f ? HistoricalResult : null);
+        public ValueTask<DeliveryHistoryFacts?> ByDeliveryAsync(CompanyId c, DeliveryId d, CancellationToken ct) => ValueTask.FromResult(HistoricalResult?.Delivery.Id == d ? HistoricalResult : null);
+        public ValueTask<DeliveryHistoryFacts?> ByDocumentAsync(CompanyId c, DeliveryDocumentId d, CancellationToken ct) => ValueTask.FromResult(HistoricalResult?.Document.Id == d ? HistoricalResult : null);
+        public ValueTask<DeliveryHistoryFacts?> ByNumberAsync(CompanyId c, DeliveryDocumentNumber n, CancellationToken ct) => ValueTask.FromResult(HistoricalResult?.Document.Number == n ? HistoricalResult : null);
         public async ValueTask<DeliveryResult> ExecuteAsync(CompanyId c, ActorId a, FulfillmentId f, FulfillmentVersion v, string key, string receiver, DateTimeOffset occurrence, Func<DeliveryOwnerFacts, CancellationToken, ValueTask<DeliveryResult>> decide, CancellationToken ct)
         {
             var request = $"{v.OpaqueValue}|{key}|{receiver}|{occurrence:O}";
             if (delivered is not null && deliveryRequest == request) return delivered with { Replayed = true };
             if (v.OpaqueValue != $"v{Version}") return new(DeliveryCode.StaleConflict);
-            var facts = new DeliveryOwnerFacts(c, f, Departed > 0, Deliveries != 0, [new(new("l"), "sales-line", Q(10), Q(Departed))], new("delivery"), new("document"), new("number"));
+            var facts = new DeliveryOwnerFacts(Plan?.Company ?? c, Plan?.Id ?? f, Departed > 0, Deliveries != 0, [new(Plan?.Lines[0].Id ?? new("l"), Plan?.Lines[0].SalesOrderLineId ?? "sales-line", Plan?.Lines[0].Quantity ?? Q(10), Q(Departed))], new("delivery"), new("document"), new("number"));
             var result = await decide(facts, ct); if (result.Code != DeliveryCode.Success) return result;
             Deliveries++; Version++; deliveryRequest = request; delivered = result with { Version = new($"v{Version}") }; return delivered;
         }
@@ -34,11 +66,52 @@ public class SequentialDepartureTests
         {
             if (outcomes.TryGetValue(key, out var old)) return old.Version == v.OpaqueValue && old.Amount == q.Amount && old.When == when ? old.Result with { Replayed = true } : new(DepartureCode.IdempotencyConflict);
             if (v.OpaqueValue != $"v{Version}") return new(DepartureCode.StaleConflict);
-            var facts = new DepartureOwnerFacts(c, f, l, "good", wh, true, Q(10), Q(Departed), Q(OnHand), ReservationPolicy.Optional, [], new($"d{Version}"));
+            var facts = new DepartureOwnerFacts(Plan?.Company ?? c, Plan?.Id ?? f, Plan?.Lines[0].Id ?? l, Source?.Commitment?.Lines[0].Product.Value ?? "good", Plan?.WarehouseId ?? wh, true, Plan?.Lines[0].Quantity ?? Q(10), Q(Departed), Q(OnHand), ReservationPolicy.Optional, [], new($"d{Version}"));
             var r = await decide(facts, ct); if (r.Code != DepartureCode.Success) return r;
             Departed += q.Amount; OnHand -= q.Amount; Writes++; Version++;
             var recorded = r with { Version = new($"v{Version}") }; outcomes.Add(key, (v.OpaqueValue, q.Amount, when, recorded)); return recorded;
         }
+    }
+    [Fact] public async Task Committed_sales_plan_two_departures_and_delivery_share_owner_state()
+    {
+        var source = new CustomerOrder(new("co"), new("c"), new("rel"), new("co-number"))
+            .AddLine(new(new("co-line"), new("product"), Q(10))).Accept(new("a"), DateTimeOffset.UnixEpoch);
+        var sales = SalesOrderDraft.Derive(new("so"), new("c"), new("so-number"), source, new Dictionary<CustomerOrderLineId, SalesOrderLineId> { [new("co-line")] = new("sales-line") })
+            .SetPrice(new("sales-line"), new(10, new("IRR")))
+            .Commit(new("a"), DateTimeOffset.UnixEpoch, new(new("c"), new("rel"), true, true, [new CustomerOrderProductReference("product")], new(CommittedPartyKind.Person, "person"), new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [new("product")] = CommittedProductKind.Good }));
+        var tx = new Tx { Source = sales }; var ct = TestContext.Current.CancellationToken; var time = DateTimeOffset.UtcNow;
+        var planning = new PlanFulfillment(new Access(), new PlanAuth(), new Warehouses(), tx);
+        Assert.Equal(PlanFulfillmentCode.BusinessPrecondition, (await planning.ExecuteAsync(new("so"), new("sales-v1"), new("wh"), [new(new("l"), "sales-line", Q(11))], ct)).Code);
+        Assert.Equal(PlanFulfillmentCode.BusinessPrecondition, (await planning.ExecuteAsync(new("so"), new("sales-v1"), new("wh"), [new(new("l"), "wrong-line", Q(1))], ct)).Code);
+        Assert.Null(tx.Plan); Assert.Equal(12, tx.OnHand);
+        var plan = await planning.ExecuteAsync(new("so"), new("sales-v1"), new("wh"), [new(new("l"), "sales-line", Q(10))], ct);
+        Assert.Equal(PlanFulfillmentCode.Success, plan.Code); Assert.Same(plan.Fulfillment, tx.Plan); Assert.Equal("v1", plan.Version!.OpaqueValue);
+        var progress = new ReadFulfillmentProgress(new Access(), new ProgressAuth(), tx);
+        var initial = await progress.ExecuteAsync("so", "sales-line", ct); Assert.Equal(FulfillmentProgressState.Planned, Assert.Single(initial.View!.Parts).State);
+        var departure = new RecordStockDeparture(new Access(), new Auth(), new Destination(), tx);
+        var history = new ReadDeliveryHistory(new Access(), new ReadAuth(), tx);
+        Assert.Equal(DeliveryReadCode.NotFound, (await history.ByFulfillmentAsync(tx.Plan!.Id, ct)).Code);
+        var first = await departure.ExecuteAsync(tx.Plan!.Id, tx.Plan.Lines[0].Id, plan.Version, "a", tx.Plan.WarehouseId, Q(4), time, [], ct);
+        Assert.Equal(DepartureCode.Success, first.Code); Assert.Equal("product", first.Departure!.GoodId); Assert.Equal(4, tx.Departed); Assert.Equal(8, tx.OnHand);
+        Assert.Equal(4, Assert.Single((await progress.ExecuteAsync("so", "sales-line", ct)).View!.Parts).Departed.Amount);
+        var second = await departure.ExecuteAsync(tx.Plan.Id, tx.Plan.Lines[0].Id, first.Version, "b", tx.Plan.WarehouseId, Q(6), time, [], ct);
+        Assert.True(second.InProgress); Assert.Equal(0, tx.Deliveries);
+        Assert.Equal(FulfillmentProgressState.InProgress, Assert.Single((await progress.ExecuteAsync("so", "sales-line", ct)).View!.Parts).State);
+        Assert.Equal(DeliveryReadCode.NotFound, (await history.ByFulfillmentAsync(tx.Plan.Id, ct)).Code);
+        var delivery = new RecordSuccessfulDelivery(new Access(), new DeliveryAuth(), new Historical(), tx);
+        var result = await delivery.ExecuteAsync(tx.Plan.Id, second.Version, "delivery", "receiver", time, ct);
+        Assert.Equal(DeliveryCode.Success, result.Code); Assert.True(result.Completed); Assert.Equal("sales-line", Assert.Single(result.Delivery!.Lines).SalesOrderLineId);
+        Assert.Equal(result.Delivery.Id, result.Document!.Delivery.Id); Assert.Equal(1, tx.Deliveries);
+        Assert.Equal(FulfillmentProgressState.Completed, Assert.Single((await progress.ExecuteAsync("so", "sales-line", ct)).View!.Parts).State);
+        Assert.Equal(result.Delivery.Id, (await history.ByFulfillmentAsync(tx.Plan.Id, ct)).Delivery!.Id);
+        Assert.Equal(result.Document.Id, (await history.ByDeliveryAsync(result.Delivery.Id, ct)).Document!.Id);
+        Assert.Equal(result.Delivery.Id, (await history.ByDocumentAsync(result.Document.Id, ct)).Delivery!.Id);
+        Assert.Equal(result.Document.Id, (await history.ByNumberAsync(result.Document.Number, ct)).Document!.Id);
+        Assert.True((await departure.ExecuteAsync(tx.Plan.Id, tx.Plan.Lines[0].Id, plan.Version, "a", tx.Plan.WarehouseId, Q(4), time, [], ct)).Replayed);
+        Assert.True((await delivery.ExecuteAsync(tx.Plan.Id, second.Version, "delivery", "receiver", time, ct)).Replayed);
+        Assert.Equal(DepartureCode.IdempotencyConflict, (await departure.ExecuteAsync(tx.Plan.Id, tx.Plan.Lines[0].Id, plan.Version, "a", tx.Plan.WarehouseId, Q(5), time, [], ct)).Code);
+        Assert.Equal(DeliveryCode.BusinessPrecondition, (await delivery.ExecuteAsync(tx.Plan.Id, result.Version, "new-delivery", "receiver", time, ct)).Code);
+        Assert.Equal(1, tx.Deliveries); Assert.Equal(2, tx.Writes); Assert.Equal(2, tx.OnHand);
     }
     [Fact] public async Task Two_departures_then_delivery_use_real_coordinators_and_one_document()
     {
