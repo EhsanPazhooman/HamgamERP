@@ -1,0 +1,3245 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "CANDIDATE — NOT APPROVED FOR PRODUCTION",
+    "version": "0.0.1",
+    "description": "TEST-ONLY semantic mapping proposal. No production service, authentication scheme, durable scope or recovery policy is approved."
+  },
+  "paths": {
+    "/candidate/customer-orders/{id}": {
+      "get": {
+        "operationId": "SAL-02",
+        "summary": "SAL-02 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "SAL-02",
+        "x-result-schema": "CustomerOrder",
+        "x-result-matches-target": true,
+        "x-operation-kind": "query",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/CustomerOrder"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/customer-orders/{id}/actions/accept": {
+      "post": {
+        "operationId": "SAL-04",
+        "summary": "SAL-04 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "SAL-04",
+        "x-result-schema": "CustomerOrder",
+        "x-result-matches-target": true,
+        "x-operation-kind": "material-command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE opaque expected version; exact encoding pending."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE placement; scope, canonicalization and retention remain undecided."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "resource",
+                    "replayed"
+                  ],
+                  "properties": {
+                    "resource": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "ref",
+                        "version",
+                        "facts"
+                      ],
+                      "properties": {
+                        "ref": {
+                          "$ref": "#/components/schemas/ResourceRef"
+                        },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "facts": {
+                          "$ref": "#/components/schemas/CustomerOrder"
+                        }
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean",
+                      "description": "Original outcome replay."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/customer-orders/{id}/actions/reject": {
+      "post": {
+        "operationId": "SAL-05",
+        "summary": "SAL-05 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "SAL-05",
+        "x-result-schema": "CustomerOrder",
+        "x-result-matches-target": true,
+        "x-operation-kind": "material-command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE opaque expected version; exact encoding pending."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE placement; scope, canonicalization and retention remain undecided."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "resource",
+                    "replayed"
+                  ],
+                  "properties": {
+                    "resource": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "ref",
+                        "version",
+                        "facts"
+                      ],
+                      "properties": {
+                        "ref": {
+                          "$ref": "#/components/schemas/ResourceRef"
+                        },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "facts": {
+                          "$ref": "#/components/schemas/CustomerOrder"
+                        }
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean",
+                      "description": "Original outcome replay."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/customer-orders/{id}/actions/derive-sales-order": {
+      "post": {
+        "operationId": "SAL-08",
+        "summary": "SAL-08 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "SAL-08",
+        "x-result-schema": "SalesOrder",
+        "x-result-matches-target": false,
+        "x-operation-kind": "material-command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE opaque expected version; exact encoding pending."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE placement; scope, canonicalization and retention remain undecided."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "resource",
+                    "replayed"
+                  ],
+                  "properties": {
+                    "resource": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "ref",
+                        "version",
+                        "facts"
+                      ],
+                      "properties": {
+                        "ref": {
+                          "$ref": "#/components/schemas/ResourceRef"
+                        },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "facts": {
+                          "$ref": "#/components/schemas/SalesOrder"
+                        }
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean",
+                      "description": "Original outcome replay."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/sales-orders/{id}": {
+      "get": {
+        "operationId": "SAL-09",
+        "summary": "SAL-09 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "SAL-09",
+        "x-result-schema": "SalesOrder",
+        "x-result-matches-target": true,
+        "x-operation-kind": "query",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/SalesOrder"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/sales-orders/{id}/draft": {
+      "patch": {
+        "operationId": "SAL-07",
+        "summary": "SAL-07 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "SAL-07",
+        "x-result-schema": "SalesOrder",
+        "x-result-matches-target": true,
+        "x-operation-kind": "resource-command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE opaque expected version; exact encoding pending."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/SalesOrder"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/sales-orders/{id}/actions/commit": {
+      "post": {
+        "operationId": "SAL-10",
+        "summary": "SAL-10 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "SAL-10",
+        "x-result-schema": "SalesOrder",
+        "x-result-matches-target": true,
+        "x-operation-kind": "material-command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE opaque expected version; exact encoding pending."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE placement; scope, canonicalization and retention remain undecided."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "resource",
+                    "replayed"
+                  ],
+                  "properties": {
+                    "resource": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "ref",
+                        "version",
+                        "facts"
+                      ],
+                      "properties": {
+                        "ref": {
+                          "$ref": "#/components/schemas/ResourceRef"
+                        },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "facts": {
+                          "$ref": "#/components/schemas/SalesOrder"
+                        }
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean",
+                      "description": "Original outcome replay."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/sales-orders/{id}/fulfillments": {
+      "post": {
+        "operationId": "FUL-01",
+        "summary": "FUL-01 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "FUL-01",
+        "x-result-schema": "Fulfillment",
+        "x-result-matches-target": false,
+        "x-operation-kind": "resource-command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE opaque expected version; exact encoding pending."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/Fulfillment"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/fulfillments/{id}": {
+      "get": {
+        "operationId": "FUL-02",
+        "summary": "FUL-02 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "FUL-02",
+        "x-result-schema": "Fulfillment",
+        "x-result-matches-target": true,
+        "x-operation-kind": "query",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/Fulfillment"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/fulfillments/{id}/allocations": {
+      "patch": {
+        "operationId": "FUL-03",
+        "summary": "FUL-03 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "FUL-03",
+        "x-result-schema": "Fulfillment",
+        "x-result-matches-target": true,
+        "x-operation-kind": "resource-command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE opaque expected version; exact encoding pending."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/Fulfillment"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintainRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/fulfillments/{id}/progress": {
+      "get": {
+        "operationId": "FUL-07",
+        "summary": "FUL-07 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "FUL-07",
+        "x-result-schema": "FulfillmentProgress",
+        "x-result-matches-target": true,
+        "x-operation-kind": "query",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/FulfillmentProgress"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/fulfillments/{id}/actions/depart": {
+      "post": {
+        "operationId": "INV-04",
+        "summary": "INV-04 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "INV-04",
+        "x-result-schema": "Departure",
+        "x-result-matches-target": false,
+        "x-operation-kind": "material-command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE opaque expected version; exact encoding pending."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE placement; scope, canonicalization and retention remain undecided."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "resource",
+                    "replayed"
+                  ],
+                  "properties": {
+                    "resource": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "ref",
+                        "version",
+                        "facts"
+                      ],
+                      "properties": {
+                        "ref": {
+                          "$ref": "#/components/schemas/ResourceRef"
+                        },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "facts": {
+                          "$ref": "#/components/schemas/Departure"
+                        }
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean",
+                      "description": "Original outcome replay."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DepartureRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/fulfillments/{id}/departures": {
+      "get": {
+        "operationId": "INV-05",
+        "summary": "INV-05 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "INV-05",
+        "x-result-schema": "DepartureHistory",
+        "x-result-matches-target": false,
+        "x-operation-kind": "query",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/DepartureHistory"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/fulfillments/{id}/actions/deliver": {
+      "post": {
+        "operationId": "FUL-10",
+        "summary": "FUL-10 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "FUL-10",
+        "x-result-schema": "Delivery",
+        "x-result-matches-target": false,
+        "x-operation-kind": "material-command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE opaque expected version; exact encoding pending."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE placement; scope, canonicalization and retention remain undecided."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "resource",
+                    "replayed"
+                  ],
+                  "properties": {
+                    "resource": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "ref",
+                        "version",
+                        "facts"
+                      ],
+                      "properties": {
+                        "ref": {
+                          "$ref": "#/components/schemas/ResourceRef"
+                        },
+                        "version": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "facts": {
+                          "$ref": "#/components/schemas/Delivery"
+                        }
+                      }
+                    },
+                    "replayed": {
+                      "type": "boolean",
+                      "description": "Original outcome replay."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/fulfillments/{id}/delivery": {
+      "get": {
+        "operationId": "FUL-11",
+        "summary": "FUL-11 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "FUL-11",
+        "x-result-schema": "Delivery",
+        "x-result-matches-target": false,
+        "x-operation-kind": "query",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/Delivery"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/delivery-documents/{id}": {
+      "get": {
+        "operationId": "DOC-01",
+        "summary": "DOC-01 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "DOC-01",
+        "x-result-schema": "Document",
+        "x-result-matches-target": true,
+        "x-operation-kind": "query",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/Document"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/deliveries/{id}/document": {
+      "get": {
+        "operationId": "DOC-01-by-delivery",
+        "summary": "DOC-01-by-delivery — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "DOC-01",
+        "x-result-schema": "Document",
+        "x-result-matches-target": false,
+        "x-operation-kind": "query",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/Document"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidate/delivery-documents/by-number/{id}": {
+      "get": {
+        "operationId": "DOC-01-by-number",
+        "summary": "DOC-01-by-number — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "DOC-01",
+        "x-result-schema": "Document",
+        "x-result-matches-target": false,
+        "x-operation-kind": "query",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/Document"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ResourceRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "companyId",
+          "objectType",
+          "id"
+        ],
+        "properties": {
+          "companyId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "objectType": {
+            "type": "string",
+            "enum": [
+              "CustomerOrder",
+              "SalesOrder",
+              "CustomerRelationship",
+              "Fulfillment",
+              "StockDeparture",
+              "Delivery",
+              "Document"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "Quantity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount",
+          "uom"
+        ],
+        "properties": {
+          "amount": {
+            "type": "string",
+            "pattern": "^[0-9]+(\\.[0-9]+)?$",
+            "description": "Exact decimal string; no floating-point rounding."
+          },
+          "uom": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "InvalidInput",
+              "Unauthorized",
+              "NotFound",
+              "BusinessPrecondition",
+              "BusinessRuleViolation",
+              "StaleConflict",
+              "IdempotencyConflict",
+              "InProgress",
+              "TechnicalFailure",
+              "UnknownOutcome"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "Line": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lineId",
+          "productId",
+          "quantity"
+        ],
+        "properties": {
+          "lineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "productId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/Quantity"
+          }
+        }
+      },
+      "Money": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "amount": {
+            "type": "string",
+            "description": "Exact decimal string; pricing rules remain owner-defined."
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "SalesOrderLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lineId",
+          "sourceLineId",
+          "productId",
+          "quantity"
+        ],
+        "properties": {
+          "lineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sourceLineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "productId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "price": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "FulfillmentLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lineId",
+          "salesOrderLineId",
+          "quantity"
+        ],
+        "properties": {
+          "lineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "salesOrderLineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/Quantity"
+          }
+        }
+      },
+      "DeliveryLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fulfillmentLineId",
+          "salesOrderLineId",
+          "quantity"
+        ],
+        "properties": {
+          "fulfillmentLineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "salesOrderLineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/Quantity"
+          }
+        }
+      },
+      "ReservationConsumption": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reservationId",
+          "quantity"
+        ],
+        "properties": {
+          "reservationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/Quantity"
+          }
+        }
+      },
+      "CustomerOrder": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "businessNumber",
+          "relationship",
+          "state",
+          "lines"
+        ],
+        "properties": {
+          "businessNumber": {
+            "type": "string",
+            "minLength": 1
+          },
+          "relationship": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "Open",
+              "Accepted",
+              "Rejected"
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Line"
+            }
+          },
+          "decisionActorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decisionOccurredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SalesOrder": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "businessNumber",
+          "relationship",
+          "state",
+          "source",
+          "lines"
+        ],
+        "properties": {
+          "businessNumber": {
+            "type": "string",
+            "minLength": 1
+          },
+          "relationship": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "Draft",
+              "Committed"
+            ]
+          },
+          "source": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SalesOrderLine"
+            }
+          }
+        }
+      },
+      "Fulfillment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "businessNumber",
+          "salesOrder",
+          "state",
+          "warehouseId",
+          "lines"
+        ],
+        "properties": {
+          "businessNumber": {
+            "type": "string",
+            "minLength": 1
+          },
+          "salesOrder": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "Planned",
+              "InProgress",
+              "Completed",
+              "Cancelled"
+            ]
+          },
+          "warehouseId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentLine"
+            }
+          }
+        }
+      },
+      "Departure": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fulfillment",
+          "lineId",
+          "goodId",
+          "quantity",
+          "warehouseId",
+          "actorId",
+          "occurredAt",
+          "reservations"
+        ],
+        "properties": {
+          "fulfillment": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "lineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "goodId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "warehouseId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reservations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReservationConsumption"
+            }
+          }
+        }
+      },
+      "Delivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fulfillment",
+          "fulfillmentState",
+          "receiver",
+          "actorId",
+          "occurredAt",
+          "lines",
+          "historicalDestination",
+          "document",
+          "documentBusinessNumber"
+        ],
+        "properties": {
+          "fulfillment": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "fulfillmentState": {
+            "type": "string",
+            "enum": [
+              "Completed"
+            ]
+          },
+          "receiver": {
+            "type": "string",
+            "minLength": 1
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryLine"
+            }
+          },
+          "historicalDestination": {
+            "type": "string",
+            "description": "Opaque owner-verified snapshot; encoding pending."
+          },
+          "document": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "documentBusinessNumber": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "FulfillmentProgress": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fulfillment",
+          "salesOrderLineId",
+          "committed",
+          "delivered",
+          "terminated",
+          "remaining",
+          "openAllocated",
+          "unallocated",
+          "departed",
+          "undeparted"
+        ],
+        "properties": {
+          "fulfillment": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "salesOrderLineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "committed": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "delivered": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "terminated": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "remaining": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "openAllocated": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "unallocated": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "departed": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "undeparted": {
+            "$ref": "#/components/schemas/Quantity"
+          }
+        }
+      },
+      "DepartureHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fulfillment",
+          "departures",
+          "departed",
+          "undeparted"
+        ],
+        "properties": {
+          "fulfillment": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "departures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Departure"
+            }
+          },
+          "departed": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "undeparted": {
+            "$ref": "#/components/schemas/Quantity"
+          }
+        }
+      },
+      "Document": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "businessNumber",
+          "delivery",
+          "fulfillment",
+          "receiver",
+          "actorId",
+          "occurredAt",
+          "lines",
+          "historicalDestination"
+        ],
+        "properties": {
+          "businessNumber": {
+            "type": "string",
+            "minLength": 1
+          },
+          "delivery": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "fulfillment": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "receiver": {
+            "type": "string",
+            "minLength": 1
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryLine"
+            }
+          },
+          "historicalDestination": {
+            "type": "string",
+            "description": "Opaque owner-verified historical snapshot; encoding pending."
+          }
+        }
+      },
+      "ResourceView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "version",
+          "facts"
+        ],
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "facts": {
+            "type": "object",
+            "description": "Operation-specific authoritative facts; see x-result-schema."
+          }
+        }
+      },
+      "CommandResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource",
+          "replayed"
+        ],
+        "properties": {
+          "resource": {
+            "$ref": "#/components/schemas/ResourceView"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "Original recorded outcome, including original owner-issued version."
+          }
+        }
+      },
+      "DecisionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "PriceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lineId",
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "lineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amount": {
+            "type": "string",
+            "minLength": 1
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "PlanRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "salesOrderId",
+          "warehouseId",
+          "lines"
+        ],
+        "properties": {
+          "salesOrderId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "warehouseId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentLine"
+            }
+          }
+        }
+      },
+      "MaintainRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lines"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/FulfillmentLine"
+            }
+          }
+        }
+      },
+      "DepartureRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lineId",
+          "warehouseId",
+          "quantity",
+          "occurredAt",
+          "reservations"
+        ],
+        "properties": {
+          "lineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "warehouseId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/Quantity"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reservations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "reservationId",
+                "quantity"
+              ],
+              "properties": {
+                "reservationId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "quantity": {
+                  "$ref": "#/components/schemas/Quantity"
+                }
+              }
+            }
+          }
+        }
+      },
+      "DeliveryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "receiver",
+          "occurredAt"
+        ],
+        "properties": {
+          "receiver": {
+            "type": "string",
+            "minLength": 1
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

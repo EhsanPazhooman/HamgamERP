@@ -15,3 +15,11 @@
 | DOC-01؛ Fulfillment / امنیت | مرجع Delivery، ID سند یا Business Number تایپ‌شدهٔ سند | query؛ بدون فرمان | snapshot تاریخی و ارجاع دوطرفه؛ NotFound از خطای binding مجزا؛ matching شماره نیازمند تصمیم RG-01 |
 
 **تصمیم‌های لازم مالک:** binding فیزیکی و قرارداد OpenAPI هر عملیات؛ authentication و Company/authorization؛ issuer و تطبیق شماره؛ transaction/version و idempotency/recovery؛ providerهای CP-01/02 و محتوای تاریخی مقصد. SQL و محیط راستی‌آزمایی به مجوز مستقل RG-06 نیاز دارند. نتیجهٔ نامشخص هرگز معادل موفقیت یا شکست قطعی نیست. این پیشنهاد هیچ Gate یا ADR-007 را نمی‌پذیرد.
+
+## بستهٔ تصمیم مالک — PENDING
+
+**A — نمونهٔ RTL، VERIFIED TEST-ONLY:** Chrome headless جهت، محدودهٔ desktop/mobile، focus، Tab/Enter برای ناوبری پنج صفحه و ورود فرم/نمایش مانع، وضعیت‌های stale/unknown و سند فقط‌خواندنی را بررسی کرده است. آزمون screen reader و ارزیابی جامع دستی اجرا نشده‌اند. پیشنهاد: بازبینی نمونه و تکمیل بررسی screen reader پیش از تصمیم پذیرش ADR-007. تأیید مالک: **PENDING**.
+
+**B — قرارداد فیزیکی Good-only، PROPOSED:** [OpenAPI candidate](contract/candidate.openapi.json) ‏۱۸ مسیر/عملیات نمونه با `GET`/`POST`/`PATCH`، نسخهٔ ورودی `If-Match`، کلید `Idempotency-Key` و نسخه/`replayed` در نتیجه پیشنهاد می‌کند. خطاهای معنایی، از جمله unknown با outcome غیرموفق، تفکیک شده‌اند. Company و Actor فقط از context قابل‌اعتماد server؛ provider، نقش و مجوزی انتخاب نشده است. مسیرها، DTOها، status mapping، header encoding و security نیازمند تصویب صریح مالکان API، امنیت و دامنه‌اند؛ key scope، canonicalization، retention و recovery نیز جداگانه بازند. harness فقط درون‌پردازه و غیرقابل انتشار است؛ هیچ controller یا endpoint عملیاتی فعال نشده است. تأیید مالک: **PENDING**.
+
+**C — پیش‌نیازهای production، UNBOUND:** تصمیم‌های RG-01..05، منبع و قرارداد snapshot مقصد، CP-01/02، transaction بین مالک‌ها و امنیت واقعی بازند. RG-06 برای SQL و محیط disposable **NOT AUTHORIZED** است. پیش از activation، آزمون مجاز واقعی برای isolation/uniqueness/concurrency، replay و recovery، snapshot تاریخی، Company و امنیت لازم است. این پیشنهاد پذیرش هیچ Gate نیست.

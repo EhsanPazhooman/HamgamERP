@@ -22,3 +22,9 @@ npm run dev
 `contracts.ts` مرز معنایی و `fixture-client.ts` پیاده‌سازی صرفاً آزمایشی آن است؛ هیچ HTTP binding وجود ندارد. نتیجهٔ unknown واقعی adapter، اقدام بعدی و reset نمایشی را تا زمان تعیین سازوکار بازیابی قفل می‌کند. نسخه، scope کلید و replay این fixture سیاست یا مدرک durable نیستند. [ماتریس فیزیکی پیشنهادی](API-PROPOSAL.md) به تصویب نرسیده است.
 
 شواهد جدید جایگزین شمارش قدیمی بالا برای این اجرا می‌شوند: `npm ci`، `npm run build` و ۱۲ آزمون `npm test` موفق. آزمون Chrome headless با CDP در viewportهای ۳۹۰×۸۴۴ و ۱۴۴۰×۹۰۰، RTL/LTR، نبود overflow افقی صفحه، اولین Tab و focus، label، حالت‌های stale/unknown و نبود ورودی ویرایشی سند را بررسی کرد. تصاویر نمونهٔ [باریک](evidence/mobile.png) و [desktop](evidence/desktop.png) ثبت شده‌اند. اسکریپت `node tests/browser-check.mjs` نیاز به server محلی روی پورت 43718 و Chrome headless با CDP روی 43819 دارد؛ این دو پیش‌نیاز را به‌طور خودکار اجرا نمی‌کند. پیمایش کامل صفحه‌کلید، screen reader و ممیزی رسمی accessibility اجرا نشده و پذیرش ADR-007 هنوز در انتظار مالک است.
+
+## ادامهٔ قرارداد پیشنهادی
+
+[`candidate.openapi.json`](contract/candidate.openapi.json) یک **CANDIDATE — NOT APPROVED FOR PRODUCTION** است؛ از `contract/generate.mjs` بازتولید می‌شود. آزمون‌ها ساختار را با `@apidevtools/swagger-parser`، نگاشت خطا/نسخه/مقدار و یک harness درون‌پردازهٔ صرفاً آزمایشی بررسی می‌کنند. harness هیچ listener، controller یا owner binding واقعی ندارد و نتیجهٔ آن مدرک production نیست. مقدارهای اعشاری در قرارداد پیشنهادی رشتهٔ دقیق‌اند؛ mapper نمونه برای جلوگیری از گردشدن، فقط اعداد صحیح امن UI را تبدیل می‌کند؛ سیاست اعشار همچنان باز است.
+
+شواهد اجرای جدید: `npm ci` و build موفق و ۱۹ آزمون موفق؛ Chrome headless با Tab/Enter از پنج صفحه عبور کرد و ورودی فرم، مانع و focus را آزمود. screen reader در محیط تأیید/اجرا نشده است. [تصمیم‌های A/B/C](API-PROPOSAL.md#بستهٔ-تصمیم-مالک--pending) و تمام routeها، headerها، نگاشت خطاها و امنیت **PENDING** هستند؛ ADR-007 و G12 پذیرفته نشده‌اند.

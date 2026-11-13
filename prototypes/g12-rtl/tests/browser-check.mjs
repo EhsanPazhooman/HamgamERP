@@ -24,6 +24,29 @@ await new Promise(r=>setTimeout(r,100)); assert.equal(await evaluate('!!document
 await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false}); await call('Page.navigate',{url:'http://127.0.0.1:43718/'}); await new Promise(r=>setTimeout(r,500));
 assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'),true);
 const desktop=await call('Page.captureScreenshot',{format:'png'}); await writeFile('.test-build/desktop-cdp.png',Buffer.from(desktop.data,'base64'));
-console.log('Chrome mobile/desktop bounds, RTL/LTR, focus, labels, stale, unknown and read-only document passed:',metrics);
+const key=async(name,code,virtual)=>{await call('Input.dispatchKeyEvent',{type:'keyDown',key:name,code,windowsVirtualKeyCode:virtual,...(name==='Enter'?{text:'\r',unmodifiedText:'\r'}:{})});await call('Input.dispatchKeyEvent',{type:'keyUp',key:name,code,windowsVirtualKeyCode:virtual});};
+await key('Tab','Tab',9); assert.equal(await evaluate('document.activeElement?.getAttribute("href")'),'#main');
+for(const label of ['سفارش‌ها','برنامهٔ اجرا','خروج کالا','تحویل','سند تحویل']){
+  await key('Tab','Tab',9); assert.equal(await evaluate('document.activeElement?.getAttribute("aria-label")'),label);
+  assert.notEqual(await evaluate('getComputedStyle(document.activeElement).outlineStyle'),'none');
+  await key('Enter','Enter',13); await new Promise(r=>setTimeout(r,50));
+  assert.equal(await evaluate('document.querySelector("main h1")?.textContent'),label);
+}
+// Continue with keyboard events only: reject excessive allocation, then create a valid plan.
+async function tabUntil(predicate) { for(let i=0;i<35;i++){if(await evaluate(predicate))return;await key('Tab','Tab',9);}throw new Error(`Keyboard target not reached: ${predicate}`); }
+await tabUntil('document.activeElement?.getAttribute("aria-label")==="برنامهٔ اجرا"'); await key('Enter','Enter',13);
+await tabUntil('document.activeElement?.id==="plan-quantity"');
+await call('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2}); await call('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});
+await call('Input.insertText',{text:'101'}); await key('Tab','Tab',9); await key('Enter','Enter',13); await new Promise(r=>setTimeout(r,100));
+assert.match(await evaluate('document.querySelector("[role=status]")?.textContent'),/ظرفیت تعهد/);
+await tabUntil('document.activeElement?.id==="plan-quantity"');
+await call('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2}); await call('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});
+await call('Input.insertText',{text:'40'}); await key('Tab','Tab',9); await key('Enter','Enter',13); await new Promise(r=>setTimeout(r,100));
+assert.match(await evaluate('document.querySelector("[role=status]")?.textContent'),/عملیات آزمایشی ثبت شد/);
+await tabUntil('document.activeElement?.getAttribute("aria-label")==="خروج کالا"'); await key('Enter','Enter',13);
+await tabUntil('document.activeElement?.type==="checkbox"'); await key(' ','Space',32);
+await tabUntil('document.activeElement?.id==="depart-quantity"'); await key('Tab','Tab',9); await key('Enter','Enter',13); await new Promise(r=>setTimeout(r,100));
+assert.match(await evaluate('document.querySelector("[role=status]")?.textContent'),/خروج ممکن نیست/);
+console.log('Chrome keyboard navigation of five screens, mobile/desktop bounds, RTL/LTR, focus, labels, stale, unknown and read-only document passed:',metrics);
 // Close only the dedicated test browser opened for this check.
 socket.send(JSON.stringify({id:++id,method:'Browser.close'})); socket.close();
