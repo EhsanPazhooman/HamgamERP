@@ -8,6 +8,11 @@ using Hamgam.Inventory.Domain;
 using Hamgam.Inventory.Contracts;
 using Hamgam.Application.Sales;
 using Hamgam.Sales.Domain;
+using Hamgam.Sales.Contracts;
+using Hamgam.Party.Contracts;
+using Hamgam.Party.Domain;
+using Hamgam.Product.Contracts;
+using Hamgam.Product.Domain;
 using Xunit;
 
 public class SequentialDepartureTests
@@ -16,6 +21,25 @@ public class SequentialDepartureTests
     private sealed class Access : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("a"), new("c"))); }
     private sealed class Auth : IDepartureAuthorizer { public ValueTask<bool> CanDepartAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(true); }
     private sealed class PlanAuth : IPlanFulfillmentAuthorizer { public ValueTask<bool> CanPlanAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(true); }
+    private sealed class SalesAuth : IDerivedOrderAuthorizer, ICommitSalesOrderAuthorizer, ISalesCommitPrerequisites
+    {
+        public ValueTask<bool> CanDeriveAsync(IEffectiveContext c, CancellationToken ct) => ValueTask.FromResult(true);
+        public ValueTask<bool> CanCommitAsync(IEffectiveContext c, CancellationToken ct) => ValueTask.FromResult(true);
+        public ValueTask<bool> IsSatisfiedAsync(IEffectiveContext c, SalesOrderDraft d, CancellationToken ct) => ValueTask.FromResult(true);
+    }
+    private sealed class Parties : ICustomerRelationshipStore
+    {
+        public ValueTask<CustomerRelationship?> FindByIdAsync(CompanyId c, CustomerRelationshipId id, CancellationToken ct) => ValueTask.FromResult<CustomerRelationship?>(new(id, new PartyReference.Person(new("person")), c));
+        public ValueTask<CustomerRelationship?> FindByPartyAsync(CompanyId c, PartyReference p, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<IReadOnlyList<CustomerRelationship>> ListAsync(CompanyId c, CustomerRelationshipState? s, int l, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<CreateRelationshipStoreResult> TryCreateAsync(CustomerRelationship r, CancellationToken ct) => throw new NotSupportedException();
+    }
+    private sealed class Products : IProductStore
+    {
+        public ValueTask<Product?> FindAsync(CompanyId c, ProductId id, CancellationToken ct) => ValueTask.FromResult<Product?>(new(id, c, ProductKind.Good));
+        public ValueTask<bool> TryCreateAsync(Product p, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<IReadOnlyList<Product>> ListAsync(CompanyId c, ProductId? id, int n, CancellationToken ct) => throw new NotSupportedException();
+    }
     private sealed class Warehouses : IWarehouseStore
     {
         public ValueTask<Warehouse?> FindAsync(CompanyId c, WarehouseId id, CancellationToken ct) => ValueTask.FromResult<Warehouse?>(new(id, c));
@@ -28,10 +52,25 @@ public class SequentialDepartureTests
     private sealed class ReadAuth : IDeliveryHistoryAuthorizer { public ValueTask<bool> CanReadAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(true); }
     private sealed class ProgressAuth : IFulfillmentProgressAuthorizer { public ValueTask<bool> CanReadAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(true); }
     private sealed class Historical : IHistoricalDestinationAuthority { public ValueTask<HistoricalDestinationSnapshot?> ReadVerifiedAsync(CompanyId c, FulfillmentId f, CancellationToken ct) => ValueTask.FromResult<HistoricalDestinationSnapshot?>(new([1])); }
-    private sealed class Tx : IStockDepartureTransaction, IDeliveryTransaction, IPlanFulfillmentTransaction, IDeliveryHistoryReader, IFulfillmentProgressReader
+    private sealed class Tx : IStockDepartureTransaction, IDeliveryTransaction, IPlanFulfillmentTransaction, IDeliveryHistoryReader, IFulfillmentProgressReader, IDerivedOrderTransaction, ICommitSalesOrderTransaction, ICustomerOrderReader
     {
         public decimal Departed, OnHand = 12; public int Version = 1, Writes;
+        public CustomerOrder? CustomerSource;
         public PlannedFulfillment? Plan; public SalesOrderDraft? Source;
+        public ValueTask<CustomerOrder?> FindByIdAsync(CompanyId c, CustomerOrderId id, CancellationToken ct) => ValueTask.FromResult(CustomerSource?.Company == c && CustomerSource.Id == id ? CustomerSource : null);
+        public ValueTask<CustomerOrder?> FindByNumberAsync(CompanyId c, CustomerOrderBusinessNumber number, CancellationToken ct) => throw new NotSupportedException();
+        public ValueTask<IReadOnlyList<CustomerOrder>> ListAsync(CompanyId c, CustomerOrderId? id, int limit, CancellationToken ct) => throw new NotSupportedException();
+        public async ValueTask<DerivedOrderResult> ExecuteAsync(CompanyId c, ActorId a, CustomerOrderId id, CustomerOrderVersion v, string key, Func<CustomerOrder, DerivedOrderAllocation, CancellationToken, ValueTask<DerivedOrderResult>> decide, CancellationToken ct)
+        {
+            if (CustomerSource is null || v.OpaqueValue != "customer-v1") return new(DerivedOrderCode.StaleConflict);
+            var result = await decide(CustomerSource, new(new("so"), new("so-number"), new Dictionary<CustomerOrderLineId, SalesOrderLineId> { [new("co-line")] = new("sales-line") }), ct);
+            if (result.Code == DerivedOrderCode.Success) { Source = result.Order; return result with { Version = new("draft-v1") }; } return result;
+        }
+        public async ValueTask<CommitSalesOrderResult> ExecuteAsync(CompanyId c, ActorId a, SalesOrderId id, SalesOrderVersion v, string key, Func<SalesOrderDraft, CancellationToken, ValueTask<CommitSalesOrderResult>> decide, CancellationToken ct)
+        {
+            if (Source is null || v.OpaqueValue != "draft-v1") return new(CommitSalesOrderCode.StaleConflict);
+            var result = await decide(Source, ct); if (result.Code == CommitSalesOrderCode.Success) { Source = result.Order; return result with { Version = new("sales-v1") }; } return result;
+        }
         public async ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId c, ActorId a, SalesOrderId source, SalesOrderVersion v, Func<SalesOrderDraft, PlanAllocation, CancellationToken, ValueTask<PlanFulfillmentResult>> decide, CancellationToken ct)
         {
             if (Source is null || v.OpaqueValue != "sales-v1") return new(PlanFulfillmentCode.StaleConflict);
@@ -76,15 +115,18 @@ public class SequentialDepartureTests
     {
         var source = new CustomerOrder(new("co"), new("c"), new("rel"), new("co-number"))
             .AddLine(new(new("co-line"), new("product"), Q(10))).Accept(new("a"), DateTimeOffset.UnixEpoch);
-        var sales = SalesOrderDraft.Derive(new("so"), new("c"), new("so-number"), source, new Dictionary<CustomerOrderLineId, SalesOrderLineId> { [new("co-line")] = new("sales-line") })
-            .SetPrice(new("sales-line"), new(10, new("IRR")))
-            .Commit(new("a"), DateTimeOffset.UnixEpoch, new(new("c"), new("rel"), true, true, [new CustomerOrderProductReference("product")], new(CommittedPartyKind.Person, "person"), new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [new("product")] = CommittedProductKind.Good }));
-        var tx = new Tx { Source = sales }; var ct = TestContext.Current.CancellationToken; var time = DateTimeOffset.UtcNow;
+        var tx = new Tx { CustomerSource = source }; var ct = TestContext.Current.CancellationToken; var time = DateTimeOffset.UtcNow;
+        var auth = new SalesAuth(); var parties = new Parties(); var products = new Products();
+        var derived = await new DeriveSalesOrder(new Access(), auth, parties, products, tx).ExecuteAsync(source.Id, new("customer-v1"), "derive", ct);
+        Assert.Equal(DerivedOrderCode.Success, derived.Code); Assert.Null(derived.Order!.Commitment);
+        tx.Source = derived.Order.SetPrice(new("sales-line"), new(10, new("IRR")));
+        var committed = await new CommitSalesOrder(new Access(), auth, parties, products, auth, tx, TimeProvider.System, tx).ExecuteAsync(new("so"), derived.Version, "commit", ct);
+        Assert.Equal(CommitSalesOrderCode.Success, committed.Code); Assert.Equal("sales-v1", committed.Version!.OpaqueValue);
         var planning = new PlanFulfillment(new Access(), new PlanAuth(), new Warehouses(), tx);
         Assert.Equal(PlanFulfillmentCode.BusinessPrecondition, (await planning.ExecuteAsync(new("so"), new("sales-v1"), new("wh"), [new(new("l"), "sales-line", Q(11))], ct)).Code);
         Assert.Equal(PlanFulfillmentCode.BusinessPrecondition, (await planning.ExecuteAsync(new("so"), new("sales-v1"), new("wh"), [new(new("l"), "wrong-line", Q(1))], ct)).Code);
         Assert.Null(tx.Plan); Assert.Equal(12, tx.OnHand);
-        var plan = await planning.ExecuteAsync(new("so"), new("sales-v1"), new("wh"), [new(new("l"), "sales-line", Q(10))], ct);
+        var plan = await planning.ExecuteAsync(new("so"), committed.Version, new("wh"), [new(new("l"), "sales-line", Q(10))], ct);
         Assert.Equal(PlanFulfillmentCode.Success, plan.Code); Assert.Same(plan.Fulfillment, tx.Plan); Assert.Equal("v1", plan.Version!.OpaqueValue);
         var progress = new ReadFulfillmentProgress(new Access(), new ProgressAuth(), tx);
         var initial = await progress.ExecuteAsync("so", "sales-line", ct); Assert.Equal(FulfillmentProgressState.Planned, Assert.Single(initial.View!.Parts).State);
