@@ -1,0 +1,87 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Hamgam.Application.Fulfillment;
+using Hamgam.Application.Party;
+using Hamgam.Application.Security;
+using Hamgam.Foundation.Contracts;
+using Hamgam.Fulfillment.Domain;
+using Hamgam.Inventory.Domain;
+
+namespace Hamgam.Application.Inventory;
+
+public enum DepartureCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome }
+public enum ReservationPolicy { Required, Optional }
+public sealed record AvailableReservation(string Id, Quantity Remaining);
+public sealed record DepartureOwnerFacts(CompanyId Company, FulfillmentId Fulfillment, FulfillmentLineId Line, string GoodId,
+    string WarehouseId, bool Executable, Quantity Allocated, Quantity Departed, Quantity OnHand,
+    ReservationPolicy? Policy, IReadOnlyList<AvailableReservation>? Reservations, StockDepartureId NewId);
+public sealed record DepartureResult(DepartureCode Code, StockDeparture? Departure = null, FulfillmentVersion? Version = null, bool InProgress = false, bool Replayed = false);
+public interface IDepartureAuthorizer { ValueTask<bool> CanDepartAsync(IEffectiveContext context, CancellationToken ct); }
+// Attests the current stored complete snapshot, not a caller-provided destination flag.
+public interface IFulfillmentDestinationAuthority { ValueTask<bool?> HasCompleteSnapshotAsync(CompanyId company, FulfillmentId fulfillment, CancellationToken ct); }
+// Owner supplies the current same-company Good and Warehouse, and only reservations belonging
+// to this Fulfillment line and Warehouse. It revalidates facts/version inside its consistency boundary and atomically records
+// departure, stock deduction, reservation consumption, lifecycle and idempotency outcome.
+// Implementations must replay the original outcome or return conflict/in-progress/unknown.
+public interface IStockDepartureTransaction
+{
+    ValueTask<DepartureResult> ExecuteAsync(CompanyId company, ActorId actor, FulfillmentId fulfillment, FulfillmentLineId line,
+        FulfillmentVersion version, string key, string warehouse, Quantity quantity, DateTimeOffset occurrence,
+        IReadOnlyList<ReservationConsumption> mapping,
+        Func<DepartureOwnerFacts, CancellationToken, ValueTask<DepartureResult>> decide, CancellationToken ct);
+}
+public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, IDepartureAuthorizer? authorizer,
+    IFulfillmentDestinationAuthority? destination, IStockDepartureTransaction? transaction)
+{
+    public async ValueTask<DepartureResult> ExecuteAsync(FulfillmentId? fulfillment, FulfillmentLineId? line, FulfillmentVersion? version,
+        string? key, string? warehouse, Quantity? quantity, DateTimeOffset occurrence, IReadOnlyList<ReservationConsumption>? mapping, CancellationToken ct = default)
+    {
+        if (contexts is null) return new(DepartureCode.ContextUnavailable);
+        IEffectiveContext? context;
+        try { context = await contexts.GetAsync(ct); if (context?.Company is null || context.Actor is null) return new(DepartureCode.ContextUnavailable);
+            if (authorizer is null || !await authorizer.CanDepartAsync(context, ct)) return new(DepartureCode.Unauthorized); }
+        catch (OperationCanceledException) { throw; } catch (Exception) { return new(DepartureCode.TechnicalFailure); }
+        if (fulfillment is null || line is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) ||
+            string.IsNullOrWhiteSpace(warehouse) || quantity is null || quantity.Amount <= 0 || mapping is null) return new(DepartureCode.InvalidInput);
+        if (destination is null || transaction is null) return new(DepartureCode.TechnicalFailure);
+        var requested = mapping.ToArray();
+        try
+        {
+            StockDeparture? expected = null;
+            var result = await transaction.ExecuteAsync(context.Company, context.Actor, fulfillment, line, version, key, warehouse, quantity, occurrence, requested, async (facts, token) =>
+            {
+                if (facts is null || facts.Company != context.Company || facts.Fulfillment != fulfillment || facts.Line != line) return new(DepartureCode.NotFound);
+                if (!facts.Executable || facts.WarehouseId != warehouse) return new(DepartureCode.BusinessPrecondition);
+                var ready = await destination.HasCompleteSnapshotAsync(context.Company, fulfillment, token);
+                if (ready is null || facts.Policy is null || facts.Reservations is null) return new(DepartureCode.TechnicalFailure);
+                if (ready != true || facts.Policy is not ReservationPolicy.Required and not ReservationPolicy.Optional) return new(DepartureCode.BusinessPrecondition);
+                try
+                {
+                    _ = DepartureAmounts.Calculate(facts.Allocated, facts.Departed, facts.OnHand, quantity);
+                    expected = new(facts.NewId, context.Company, fulfillment.Value, line.Value, facts.GoodId, warehouse, quantity, context.Actor, occurrence, requested);
+                    if (facts.Reservations.Any(x => x is null || string.IsNullOrWhiteSpace(x.Id) || x.Remaining is null || x.Remaining.Amount <= 0) ||
+                        facts.Reservations.Select(x => x.Id).Distinct(StringComparer.Ordinal).Count() != facts.Reservations.Count ||
+                        requested.Any(x => !facts.Reservations.Any(r => r.Id == x.ReservationId && r.Remaining.Uom == x.Quantity.Uom && r.Remaining.Amount >= x.Quantity.Amount)) ||
+                        (facts.Policy == ReservationPolicy.Required && requested.Sum(x => x.Quantity.Amount) != quantity.Amount))
+                    { expected = null; return new(DepartureCode.BusinessPrecondition); }
+                    return new(DepartureCode.Success, expected, InProgress: true);
+                }
+                catch (ArgumentException) { expected = null; return new(DepartureCode.InvalidInput); }
+                catch (InvalidOperationException) { expected = null; return new(DepartureCode.BusinessPrecondition); }
+            }, ct);
+            if (result is null) return new(DepartureCode.UnknownOutcome);
+            if (result.Code != DepartureCode.Success) return new(result.Code);
+            var actual = result.Departure;
+            if (actual is null || actual.Company != context.Company || actual.FulfillmentId != fulfillment.Value || actual.LineId != line.Value ||
+                actual.WarehouseId != warehouse || actual.Quantity != quantity || actual.OccurredAt != occurrence || !actual.Consumption.SequenceEqual(requested) ||
+                !result.InProgress || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue)) return new(DepartureCode.UnknownOutcome);
+            if (result.Replayed ? expected is not null : expected is null || actual.Id != expected.Id || actual.GoodId != expected.GoodId || actual.Actor != expected.Actor)
+                return new(DepartureCode.UnknownOutcome);
+            return result;
+        }
+        catch (OperationCanceledException) { throw; } catch (Exception) { return new(DepartureCode.UnknownOutcome); }
+    }
+}
