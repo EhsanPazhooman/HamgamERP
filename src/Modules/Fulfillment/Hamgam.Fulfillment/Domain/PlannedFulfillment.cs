@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -65,4 +65,13 @@ public sealed class PlannedFulfillment
         }
         return new(id, number, company, salesOrderId, warehouseId, items);
     }
-}
+    // The owner action must establish Planned/no departure before calling this operation.
+    // Capacity must exclude this fulfillment's existing allocations and include all other open plans.
+    public PlannedFulfillment ReviseAllocations(IEnumerable<FulfillmentAllocation> proposed, IEnumerable<PlanningCapacity> capacity)
+    {
+        ArgumentNullException.ThrowIfNull(proposed);
+        var copy = proposed.ToArray();
+        if (copy.Any(x => x is not null && lines.Any(old => old.Id == x.Id && old.SalesOrderLineId != x.SalesOrderLineId)))
+            throw new ArgumentException("Existing line identity cannot be reassigned.", nameof(proposed));
+        return Create(Id, BusinessNumber, Company, SalesOrderId, WarehouseId, copy, capacity);
+    }}
