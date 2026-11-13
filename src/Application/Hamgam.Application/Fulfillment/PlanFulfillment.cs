@@ -66,7 +66,7 @@ public sealed class PlanFulfillment(IEffectiveContextAccessor? contexts, IPlanFu
             if (result.Code != PlanFulfillmentCode.Success) return new(result.Code);
             var actual = result.Fulfillment;
             if (expected is null || actual is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) ||
-                actual.Id != expected.Id || actual.Company != expected.Company || actual.BusinessNumber != expected.BusinessNumber || actual.SalesOrderId != expected.SalesOrderId || actual.WarehouseId != expected.WarehouseId || !actual.Lines.SequenceEqual(expected.Lines))
+                actual.Id != expected.Id || actual.Company != expected.Company || actual.BusinessNumber != expected.BusinessNumber || actual.SalesOrderId != expected.SalesOrderId || actual.WarehouseId != expected.WarehouseId || actual.Cancellation != expected.Cancellation || !actual.Lines.SequenceEqual(expected.Lines) || !actual.WarehouseHistory.SequenceEqual(expected.WarehouseHistory))
                 return new(PlanFulfillmentCode.UnknownOutcome);
             return result;
         }
