@@ -4,18 +4,29 @@ using Hamgam.ApiHost.G12;
 using Hamgam.Application.Sales;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Domain;
+using Hamgam.Sales.Contracts;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using System.Text.Json.Serialization;
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
 if (args.Length == 1 && args[0] == "--verify-disabled")
 {
     var manager=new ApplicationPartManager(); manager.ApplicationParts.Add(new AssemblyPart(typeof(CustomerOrderReadController).Assembly)); manager.FeatureProviders.Add(new ControllerFeatureProvider());
     var feature=new ControllerFeature(); manager.PopulateFeature(feature);
     if (feature.Controllers.Any(c=>c.AsType()==typeof(CustomerOrderReadController) || c.AsType()==typeof(SalesOrderReadController))) Environment.ExitCode=1;
+    return;
+}
+if (args.Length == 1 && args[0] == "--verify-jwt-settings")
+{
+    foreach (var settings in new[] { new KeycloakReadSettings("", "aud"), new KeycloakReadSettings("http://issuer", "aud"), new KeycloakReadSettings("https://issuer", "") }) {
+        try { new ServiceCollection().AddG12KeycloakRead(settings); Environment.ExitCode=1; } catch (ArgumentException) { }
+    }
     return;
 }
 if (args.Length == 1 && args[0] == "--verify-cancellation")
@@ -32,13 +43,33 @@ builder.Configuration.Sources.Clear();
 builder.WebHost.ConfigureKestrel(x=>x.Listen(IPAddress.Loopback,0));
 builder.Services.AddControllers().ConfigureApplicationPartManager(x=>x.FeatureProviders.Add(new ExplicitControllers())).AddJsonOptions(x=>x.JsonSerializerOptions.DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull);
 var mode=Environment.GetEnvironmentVariable("G12_READ_TEST_MODE") ?? "valid";
+var jwt=mode.StartsWith("jwt",StringComparison.Ordinal); var jwtKeys=jwt ? new TestJwtKeys() : null;
 builder.Services.AddSingleton(new TestOwner(mode));
-if (mode != "missing-identity") builder.Services.AddSingleton<IG12ValidatedPrincipalSource>(s=>s.GetRequiredService<TestOwner>());
-if (mode != "missing-mapper") builder.Services.AddSingleton<IG12IdentityMapper>(s=>s.GetRequiredService<TestOwner>());
+if(jwt) {
+    builder.Services.AddG12KeycloakRead(new(TestJwtKeys.Issuer,TestJwtKeys.Audience));
+    builder.Services.PostConfigure<JwtBearerOptions>(KeycloakReadAuthentication.Scheme,o=> {
+        var documents=new HttpDocumentRetriever(new HttpClient(new TestOidcHandler(jwtKeys!))) { RequireHttps=true };
+        o.ConfigurationManager=new ConfigurationManager<OpenIdConnectConfiguration>(TestJwtKeys.Issuer+"/.well-known/openid-configuration",new OpenIdConnectConfigurationRetriever(),documents);
+        o.Events.OnAuthenticationFailed=ctx=>{TestJwtDiagnostics.Failure=ctx.Exception.ToString();return Task.CompletedTask;};
+    });
+    builder.Services.AddHttpContextAccessor(); builder.Services.AddScoped<IG12ValidatedPrincipalSource,KeycloakPrincipalSource>();
+    if(mode!="jwt-no-actor-binding") builder.Services.AddSingleton<IExternalActorResolver>(s=>s.GetRequiredService<TestOwner>());
+    if(mode!="jwt-no-instance-binding") builder.Services.AddSingleton<IInstanceCompanyResolver>(s=>s.GetRequiredService<TestOwner>());
+    if(mode!="jwt-no-membership-binding") builder.Services.AddSingleton<IActorCompanyResolver>(s=>s.GetRequiredService<TestOwner>());
+    builder.Services.AddScoped<IG12IdentityMapper>(s=>new KeycloakIdentityMapper(s.GetService<IExternalActorResolver>(),s.GetService<IInstanceCompanyResolver>(),s.GetService<IActorCompanyResolver>()));
+    if(mode!="jwt-no-classifier") builder.Services.AddSingleton<IAccessTokenClassifier,TestTokenClassifier>();
+} else {
+    if (mode != "missing-identity") builder.Services.AddSingleton<IG12ValidatedPrincipalSource>(s=>s.GetRequiredService<TestOwner>());
+    if (mode != "missing-mapper") builder.Services.AddSingleton<IG12IdentityMapper>(s=>s.GetRequiredService<TestOwner>());
+}
 if (mode != "missing-authorizer") builder.Services.AddSingleton<IG12ReadPolicy>(s=>s.GetRequiredService<TestOwner>());
-if (mode != "missing-reader") { builder.Services.AddSingleton<IVersionedCustomerOrderReader>(s=>s.GetRequiredService<TestOwner>()); builder.Services.AddSingleton<ISalesOrderReader>(s=>s.GetRequiredService<TestOwner>()); }
+if (mode != "missing-reader" && mode != "jwt-missing-reader") {
+    if(mode.StartsWith("material",StringComparison.Ordinal)) { builder.Services.AddSingleton<ICustomerOrderReadMaterialSource>(s=>s.GetRequiredService<TestOwner>()); builder.Services.AddSingleton<IVersionedCustomerOrderReader,CustomerOrderMaterialReader>(); }
+    else builder.Services.AddSingleton<IVersionedCustomerOrderReader>(s=>s.GetRequiredService<TestOwner>());
+    builder.Services.AddSingleton<ISalesOrderReader>(s=>s.GetRequiredService<TestOwner>());
+}
 builder.Services.AddScoped(s=>G12ReadComposition.Create(s.GetService<IG12ValidatedPrincipalSource>(),s.GetService<IG12IdentityMapper>(),s.GetService<IG12ReadPolicy>(),s.GetService<IVersionedCustomerOrderReader>(),s.GetService<ISalesOrderReader>()));
-var app=builder.Build(); app.MapControllers();
+var app=builder.Build(); if(jwt) { app.UseAuthentication(); app.MapGet("/_test/token/{kind}",(string kind)=>Results.Text(jwtKeys!.Token(kind))); app.MapGet("/_test/auth-diagnostic",()=>Results.Text(TestJwtDiagnostics.Failure??"none")); } app.MapControllers();
 // Explicit test-only opt-in; the bundle is never registered in the production Host.
 var bundle=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../prototypes/g12-rtl/.test-build/test-order-read.js"));
 if (Environment.GetEnvironmentVariable("G12_READ_TEST_UI")=="1" && File.Exists(bundle)) {
@@ -54,7 +85,7 @@ sealed class ExplicitControllers : IApplicationFeatureProvider<ControllerFeature
 {
     public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) { feature.Controllers.Add(typeof(CustomerOrderReadController).GetTypeInfo()); feature.Controllers.Add(typeof(SalesOrderReadController).GetTypeInfo()); }
 }
-sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12IdentityMapper, IG12ReadPolicy, IVersionedCustomerOrderReader, ISalesOrderReader
+sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12IdentityMapper, IG12ReadPolicy, IVersionedCustomerOrderReader, ISalesOrderReader, IExternalActorResolver, IInstanceCompanyResolver, IActorCompanyResolver, ICustomerOrderReadMaterialSource
 {
     private readonly CompanyId company=new("company-a");
     public ValueTask<PrincipalResolution> ResolveAsync(CancellationToken ct) { ct.ThrowIfCancellationRequested(); if(mode=="identity-throw") throw new InvalidOperationException("private identity details"); return ValueTask.FromResult(mode switch {
@@ -65,12 +96,22 @@ sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12Identity
     public ValueTask<TrustedIdentity?> MapAsync(ClaimsPrincipal p, CancellationToken ct) => ValueTask.FromResult<TrustedIdentity?>(mode switch {
         "missing-actor" => new TrustedIdentity(null!,company), "missing-company" => new TrustedIdentity(new("actor"),null!),
         _ => new TrustedIdentity(new("actor"),company) });
-    public ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity c, G12ReadResource r, CancellationToken ct) => mode=="authorizer-throw" ? throw new InvalidOperationException("private authorization details") : ValueTask.FromResult(mode switch { "denied" => ReadPolicyDecision.Deny, "policy-unavailable" => ReadPolicyDecision.Unavailable, _ => ReadPolicyDecision.Allow });
-    private CustomerOrder Order() => new CustomerOrder(new(mode=="wrong-id" ? "other-co" : "co"),mode=="foreign" ? new("company-b") : company,new("relationship"),new("CO-1")).AddLine(new(new("line"),new("good"),new(2,new("kg"))));
+    public ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity c, G12ReadResource r, CancellationToken ct) => mode=="authorizer-throw" ? throw new InvalidOperationException("private authorization details") : ValueTask.FromResult(mode switch { "denied" or "jwt-denied" => ReadPolicyDecision.Deny, "policy-unavailable" => ReadPolicyDecision.Unavailable, _ => ReadPolicyDecision.Allow });
+    public ValueTask<ActorId?> ResolveAsync(string issuer,string subject,CancellationToken ct) => ValueTask.FromResult<ActorId?>(mode=="jwt-unknown-actor" ? null : new("actor"));
+    ValueTask<CompanyId?> IInstanceCompanyResolver.ResolveAsync(CancellationToken ct) => ValueTask.FromResult<CompanyId?>(mode=="jwt-no-company" ? null : company);
+    public ValueTask<CompanyId?> ResolveAsync(ActorId actor,CancellationToken ct) => ValueTask.FromResult<CompanyId?>(mode=="jwt-other-membership" ? new("company-b") : company);
+    private CustomerOrder Order() => new CustomerOrder(new(mode=="wrong-id" ? "other-co" : "co"),mode is "foreign" or "jwt-foreign" ? new("company-b") : company,new("relationship"),new("CO-1")).AddLine(new(new("line"),new("good"),new(2,new("kg"))));
     public ValueTask<VersionedCustomerOrder?> FindAsync(CompanyId c, CustomerOrderId id, CancellationToken ct)
     {
         if (mode=="throw") throw new InvalidOperationException("private provider details");
         return ValueTask.FromResult<VersionedCustomerOrder?>(id.Value=="co" ? new(mode=="null-order" ? null! : Order().Accept(new("actor"),DateTimeOffset.UnixEpoch),mode=="null-version" ? null! : new(mode=="bad-version" ? "" : "co-version")) : null);
+    }
+    ValueTask<CustomerOrderReadMaterial?> ICustomerOrderReadMaterialSource.FindAsync(CompanyId c, CustomerOrderId id, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested(); if(id.Value!="co") return ValueTask.FromResult<CustomerOrderReadMaterial?>(null);
+        var order=Order().Accept(new("actor"),DateTimeOffset.UnixEpoch);
+        return ValueTask.FromResult<CustomerOrderReadMaterial?>(new(order.Id,mode=="material-foreign" ? new("company-b") : order.Company,order.Relationship,order.BusinessNumber,
+            order.Lines,order.State,mode=="material-invalid" ? null : order.Acceptance,order.Rejection,new(mode=="material-version" ? "" : "co-version")));
     }
     public ValueTask<VersionedSalesOrder?> FindAsync(CompanyId c, SalesOrderId id, CancellationToken ct)
     {
