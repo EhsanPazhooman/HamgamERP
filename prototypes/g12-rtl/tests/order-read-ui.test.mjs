@@ -1,0 +1,30 @@
+import {test,afterEach} from 'node:test';
+import assert from 'node:assert/strict';
+import {JSDOM} from 'jsdom';
+const dom=new JSDOM('<!doctype html><html lang="fa" dir="rtl"><body></body></html>',{url:'http://localhost'});
+globalThis.window=dom.window;globalThis.document=dom.window.document;Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});globalThis.HTMLElement=dom.window.HTMLElement;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+const React=(await import('react')).default;const {render,screen,fireEvent,cleanup}=await import('@testing-library/react');const {App}=await import('../.test-build/App.mjs');
+afterEach(cleanup);
+const ref=(objectType,id)=>({companyId:'c',objectType,id});
+const customer={ref:ref('CustomerOrder','co'),version:'co-v',facts:{businessNumber:'CO',state:'Accepted',relationship:ref('CustomerRelationship','r'),lines:[]}};
+const sales={ref:ref('SalesOrder','so'),version:'so-v',facts:{businessNumber:'SO',state:'Draft',source:ref('CustomerOrder','co'),relationship:ref('CustomerRelationship','r'),lines:[]}};
+test('orders workspace renders only injected read facts and checks provenance',async()=>{
+  const calls=[];const reads={async customer(id){calls.push(id);return {kind:'success',value:customer};},async sales(id){calls.push(id);return {kind:'success',value:sales};}};
+  render(React.createElement(App,{orderReads:reads})); assert.ok(screen.getByText('شناسه‌ای برای نمایش انتخاب نشده است.'));
+  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش مشتری'),{target:{value:'co'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش مشتری'}));
+  await screen.findByText('co-v');assert.ok(screen.getByText('این سفارش خطی ندارد.'));
+  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش فروش مرتبط'),{target:{value:'so'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش فروش'}));
+  await screen.findByText('so-v');assert.deepEqual(calls,['co','so']);assert.equal(screen.queryByText('CO-1042'),null);
+});
+test('orders workspace displays forbidden read without fabricated records',async()=>{
+  render(React.createElement(App,{orderReads:{async customer(){return {kind:'failure',code:'Forbidden'};},async sales(){throw Error('unexpected');}}}));
+  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش مشتری'),{target:{value:'co'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش مشتری'}));
+  assert.match((await screen.findByRole('alert')).textContent,/مجاز نیست/);assert.equal(screen.queryByLabelText('نتیجهٔ سفارش مشتری'),null);
+});
+test('orders workspace reports loading and rejects unrelated Sales Order',async()=>{
+  let finish;const reads={customer(){return new Promise(resolve=>{finish=resolve;});},async sales(){return {kind:'success',value:{...sales,facts:{...sales.facts,source:ref('CustomerOrder','other')}}};}};
+  render(React.createElement(App,{orderReads:reads}));fireEvent.change(screen.getByLabelText('شناسهٔ سفارش مشتری'),{target:{value:'co'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش مشتری'}));
+  assert.match(screen.getByRole('status').textContent,/در حال خواندن/);finish({kind:'success',value:customer});await screen.findByText('co-v');
+  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش فروش مرتبط'),{target:{value:'so'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش فروش'}));
+  assert.match((await screen.findByRole('alert')).textContent,/در دسترس نیست/);assert.equal(screen.queryByLabelText('نتیجهٔ سفارش فروش'),null);
+});

@@ -1,0 +1,50 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { CustomerOrderFacts, OrderReadResult, OrderView, SalesOrderFacts } from './order-read-client';
+
+export interface OrderReadService {
+  customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
+  sales(id:string,signal?:AbortSignal):Promise<OrderReadResult<SalesOrderFacts>>;
+}
+type ErrorCode = 'Unauthorized'|'Forbidden'|'NotFound'|'InvalidInput'|'TechnicalFailure';
+const messages:Record<ErrorCode,string> = {Unauthorized:'هویت معتبر نیست.',Forbidden:'دسترسی به این سفارش مجاز نیست.',NotFound:'سفارش یافت نشد.',InvalidInput:'شناسهٔ سفارش را وارد کنید.',TechnicalFailure:'خواندن سفارش در حال حاضر در دسترس نیست.'};
+const code=(value:string)=><bdi dir="ltr" className="code">{value}</bdi>;
+
+// The existing orders workspace can be supplied with isolated read services. No operational fixture is consulted.
+export function OrderReadScreen({reads}:{reads:OrderReadService}) {
+  const [customerId,setCustomerId]=useState(''); const [salesId,setSalesId]=useState('');
+  const [customer,setCustomer]=useState<OrderView<CustomerOrderFacts>|null>(null);
+  const [sales,setSales]=useState<OrderView<SalesOrderFacts>|null>(null);
+  const [loading,setLoading]=useState(false); const [error,setError]=useState<ErrorCode|null>(null);
+  const request=useRef<AbortController|null>(null);
+  useEffect(()=>()=>request.current?.abort(),[]);
+  async function readCustomer(e:FormEvent) {
+    e.preventDefault(); request.current?.abort(); const current=new AbortController(); request.current=current;
+    setCustomer(null);setSales(null);setError(null);setLoading(true);
+    try { const result=await reads.customer(customerId.trim(),current.signal); if(current.signal.aborted)return;
+      if(result.kind==='failure')setError(result.code);else setCustomer(result.value);
+    } catch { if(!current.signal.aborted)setError('TechnicalFailure'); } finally { if(!current.signal.aborted)setLoading(false); }
+  }
+  async function readSales(e:FormEvent) {
+    e.preventDefault(); request.current?.abort(); const current=new AbortController(); request.current=current;
+    setSales(null);setError(null);setLoading(true);
+    try { const result=await reads.sales(salesId.trim(),current.signal); if(current.signal.aborted)return;
+      if(result.kind==='failure')setError(result.code);
+      else if(!customer || result.value.ref.companyId!==customer.ref.companyId || result.value.facts.source.id!==customer.ref.id || result.value.facts.source.companyId!==customer.ref.companyId || result.value.facts.relationship.id!==customer.facts.relationship.id || result.value.facts.relationship.companyId!==customer.ref.companyId) setError('TechnicalFailure');
+      else setSales(result.value);
+    } catch { if(!current.signal.aborted)setError('TechnicalFailure'); } finally { if(!current.signal.aborted)setLoading(false); }
+  }
+  return <div className="shell" dir="rtl"><aside className="sidebar" aria-label="ناوبری اصلی"><div className="brand"><span className="brand-mark">ه</span><div><strong>همگام</strong><small>سفارش‌ها</small></div></div></aside>
+    <div className="workspace"><header className="topbar">فضای عملیات / سفارش‌ها</header><main id="main">
+      <div className="prototype-banner"><strong>TEST-ONLY — دادهٔ کنترل‌شده، بدون اتصال عملیاتی.</strong></div>
+      <div className="heading"><div><p className="eyebrow">خواندن آزمایشی · فقط نمایش</p><h1>سفارش مشتری و فروش</h1></div></div>
+      <section className="card primary" aria-label="خواندن سفارش‌ها">
+        <form onSubmit={readCustomer}><label htmlFor="read-customer-id">شناسهٔ سفارش مشتری</label><div className="form-row"><input id="read-customer-id" dir="ltr" value={customerId} onChange={e=>setCustomerId(e.target.value)} /><button className="button" disabled={loading}>خواندن سفارش مشتری</button></div></form>
+        {loading && <p role="status">در حال خواندن اطلاعات…</p>}{error && <p role="alert">{messages[error]}</p>}
+        {!customer && !loading && !error && <p>شناسه‌ای برای نمایش انتخاب نشده است.</p>}
+        {customer && <section aria-label="نتیجهٔ سفارش مشتری"><h2>سفارش مشتری</h2><dl className="facts"><div><dt>شناسه</dt><dd>{code(customer.ref.id)}</dd></div><div><dt>شرکت</dt><dd>{code(customer.ref.companyId)}</dd></div><div><dt>نسخه</dt><dd>{code(customer.version)}</dd></div><div><dt>شماره</dt><dd>{code(customer.facts.businessNumber)}</dd></div><div><dt>وضعیت</dt><dd>{code(customer.facts.state)}</dd></div><div><dt>رابطهٔ مشتری</dt><dd>{code(customer.facts.relationship.id)}</dd></div></dl>
+          {customer.facts.lines.length===0 ? <p>این سفارش خطی ندارد.</p> : <ul>{customer.facts.lines.map(l=><li key={l.lineId}>{code(l.lineId)} · {code(l.productId)} · {code(l.quantity.amount)} {code(l.quantity.uom)}</li>)}</ul>}
+        </section>}
+        {customer && <form onSubmit={readSales}><label htmlFor="read-sales-id">شناسهٔ سفارش فروش مرتبط</label><div className="form-row"><input id="read-sales-id" dir="ltr" value={salesId} onChange={e=>setSalesId(e.target.value)} /><button className="button" disabled={loading}>خواندن سفارش فروش</button></div></form>}
+        {sales && <section aria-label="نتیجهٔ سفارش فروش"><h2>سفارش فروش</h2><dl className="facts"><div><dt>شناسه</dt><dd>{code(sales.ref.id)}</dd></div><div><dt>شرکت</dt><dd>{code(sales.ref.companyId)}</dd></div><div><dt>نسخه</dt><dd>{code(sales.version)}</dd></div><div><dt>شماره</dt><dd>{code(sales.facts.businessNumber)}</dd></div><div><dt>وضعیت</dt><dd>{code(sales.facts.state)}</dd></div><div><dt>منبع</dt><dd>{code(sales.facts.source.id)}</dd></div></dl><ul>{sales.facts.lines.map(l=><li key={l.lineId}>{code(l.lineId)} · {code(l.sourceLineId)} · {code(l.productId)} · {code(l.quantity.amount)} {code(l.quantity.uom)}{l.price && <> · {code(l.price.amount)} {code(l.price.currency)}</>}</li>)}</ul></section>}
+      </section></main></div></div>;
+}

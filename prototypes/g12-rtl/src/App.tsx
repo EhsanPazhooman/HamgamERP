@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createFixtureClient, type DemoControls } from './fixture-client';
 import type { DemoState, OperationalClient, OperationalView, PresentationAction } from './contracts';
+import { OrderReadScreen, type OrderReadService } from './OrderReadScreen';
 
 type Page = 'orders' | 'planning' | 'departure' | 'delivery' | 'document';
 const pages: { id: Page; label: string; number: string }[] = [
@@ -11,7 +12,10 @@ const labels: Record<DemoState, string> = {ready:'نمایش عادی',loading:'
 const phase = {unplanned:'بدون برنامه',planned:'برنامه‌ریزی‌شده','in-progress':'در حال اجرا',completed:'تکمیل‌شده'};
 const code = (text: string) => <bdi className="code" dir="ltr">{text}</bdi>;
 
-export function App({client: suppliedClient, demoControls, company = 'COMP-01', createIdempotencyKey}: {client?: OperationalClient; demoControls?: DemoControls; company?: string; createIdempotencyKey?: () => string} = {}) {
+export function App(props: {client?: OperationalClient; demoControls?: DemoControls; company?: string; createIdempotencyKey?: () => string; orderReads?: OrderReadService} = {}) {
+  return props.orderReads ? <OrderReadScreen reads={props.orderReads} /> : <OperationalApp {...props} />;
+}
+function OperationalApp({client: suppliedClient, demoControls, company = 'COMP-01', createIdempotencyKey}: {client?: OperationalClient; demoControls?: DemoControls; company?: string; createIdempotencyKey?: () => string}) {
   const fixture = useMemo(() => createFixtureClient(), []); const client = suppliedClient ?? fixture.client;
   const controls = suppliedClient ? demoControls : fixture.controls; const nextKey = useRef(0); const pendingRef = useRef(false);
   const [page,setPage] = useState<Page>('orders'); const [state,setState] = useState<DemoState>('ready');

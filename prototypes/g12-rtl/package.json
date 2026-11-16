@@ -9,6 +9,7 @@
     "test": "node build-test.mjs && node --test tests/*.test.mjs",
     "test:http": "node build-test.mjs && node --test tests/http.integration.mjs",
     "test:read-http": "dotnet build ../../tests/Hamgam.G12ReadHttp.Tests/Hamgam.G12ReadHttp.Tests.csproj --no-restore && node build-test.mjs && node --test tests/order-read-http.integration.mjs",
+    "test:read-browser": "node tests/order-read-browser.mjs",
     "test:http:browser": "node tests/http-browser-check.mjs"
   },
   "dependencies": {

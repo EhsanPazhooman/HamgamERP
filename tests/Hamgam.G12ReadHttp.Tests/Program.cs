@@ -36,7 +36,15 @@ if (mode != "missing-identity") builder.Services.AddSingleton<IG12TrustedIdentit
 if (mode != "missing-authorizer") builder.Services.AddSingleton<IG12ReadAuthorizer>(s=>s.GetRequiredService<TestOwner>());
 if (mode != "missing-reader") { builder.Services.AddSingleton<IVersionedCustomerOrderReader>(s=>s.GetRequiredService<TestOwner>()); builder.Services.AddSingleton<ISalesOrderReader>(s=>s.GetRequiredService<TestOwner>()); }
 builder.Services.AddScoped(s=>new G12OrderReads(s.GetService<IG12TrustedIdentityProvider>(),s.GetService<IG12ReadAuthorizer>(),s.GetService<IVersionedCustomerOrderReader>(),s.GetService<ISalesOrderReader>()));
-var app=builder.Build(); app.MapControllers(); await app.StartAsync();
+var app=builder.Build(); app.MapControllers();
+// Explicit test-only opt-in; the bundle is never registered in the production Host.
+var bundle=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../prototypes/g12-rtl/.test-build/test-order-read.js"));
+if (Environment.GetEnvironmentVariable("G12_READ_TEST_UI")=="1" && File.Exists(bundle)) {
+    app.MapGet("/_test/read-ui",()=>Results.Content("<!doctype html><html lang='fa' dir='rtl'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><div id='root'></div><link rel='stylesheet' href='/_test/read-ui.css'><script type='module' src='/_test/read-ui.js'></script></html>","text/html; charset=utf-8"));
+    app.MapGet("/_test/read-ui.js",()=>Results.File(bundle,"text/javascript; charset=utf-8"));
+    app.MapGet("/_test/read-ui.css",()=>Results.File(Path.ChangeExtension(bundle,".css"),"text/css; charset=utf-8"));
+}
+await app.StartAsync();
 Console.WriteLine("READ_TEST_URL="+app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
 await app.WaitForShutdownAsync();
 
@@ -56,7 +64,7 @@ sealed class TestOwner(string mode) : IG12TrustedIdentityProvider, IG12ReadAutho
     public ValueTask<VersionedCustomerOrder?> FindAsync(CompanyId c, CustomerOrderId id, CancellationToken ct)
     {
         if (mode=="throw") throw new InvalidOperationException("private provider details");
-        return ValueTask.FromResult<VersionedCustomerOrder?>(id.Value=="co" ? new(Order(),new(mode=="bad-version" ? "" : "co-version")) : null);
+        return ValueTask.FromResult<VersionedCustomerOrder?>(id.Value=="co" ? new(Order().Accept(new("actor"),DateTimeOffset.UnixEpoch),new(mode=="bad-version" ? "" : "co-version")) : null);
     }
     public ValueTask<VersionedSalesOrder?> FindAsync(CompanyId c, SalesOrderId id, CancellationToken ct)
     {
