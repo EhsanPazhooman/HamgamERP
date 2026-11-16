@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "npm run build && node serve.mjs",
     "build": "tsc --noEmit && node build.mjs",
-    "test": "node build-test.mjs && node --test tests/*.test.mjs"
+    "test": "node build-test.mjs && node --test tests/*.test.mjs",
+    "test:http": "node build-test.mjs && node --test tests/http.integration.mjs",
+    "test:http:browser": "node tests/http-browser-check.mjs"
   },
   "dependencies": {
     "react": "https://registry.npmjs.org/react/-/react-19.3.0.tgz",
