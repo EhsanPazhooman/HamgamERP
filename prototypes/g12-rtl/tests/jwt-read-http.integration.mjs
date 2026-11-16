@@ -16,11 +16,11 @@ test('real JwtBearer validates signed access tokens and rejects invalid tokens b
   assert.equal((await read()).status,401);
   const token=await (await fetch(`${base}/_test/token/valid`)).text();const ok=await read(token);assert.equal(ok.status,200,await (await fetch(`${base}/_test/auth-diagnostic`)).text());const body=await ok.json();assert.equal(body.ref.companyId,'company-a');assert.equal(body.version,'co-version');
   const sales=await fetch(`${base}/candidate/sales-orders/so`,{headers:{Authorization:`Bearer ${token}`}});assert.equal(sales.status,200);
-  for(const kind of ['wrong-issuer','wrong-audience','expired','modified-signature','unsigned','missing-sub','id-token']) {
+  for(const kind of ['wrong-issuer','wrong-audience','audience-trailing-slash','expired','modified-signature','unsigned','missing-sub','id-token','wrong-type','wrong-client','missing-azp','duplicate-azp']) {
     const candidate=await (await fetch(`${base}/_test/token/${kind}`)).text();assert.equal((await read(candidate)).status,401,kind);
   }
   assert.equal((await read('malformed.token')).status,401);
 });
-for(const [mode,status] of [['jwt-no-classifier',401],['jwt-no-actor-binding',503],['jwt-no-instance-binding',503],['jwt-no-membership-binding',503],['jwt-unknown-actor',401],['jwt-no-company',401],['jwt-other-membership',401],['jwt-denied',403],['jwt-foreign',404],['jwt-missing-reader',503]]) {
+for(const [mode,status] of [['jwt-no-actor-binding',503],['jwt-no-instance-binding',503],['jwt-no-membership-binding',503],['jwt-unknown-actor',401],['jwt-no-company',401],['jwt-other-membership',401],['jwt-denied',403],['jwt-foreign',404],['jwt-missing-reader',503]]) {
   test(`valid test token remains fail-closed: ${mode}`,async t=>{const base=await host(t,mode),token=await (await fetch(`${base}/_test/token/valid`)).text();const r=await fetch(`${base}/candidate/customer-orders/co`,{headers:{Authorization:`Bearer ${token}`}});assert.equal(r.status,status);});
 }

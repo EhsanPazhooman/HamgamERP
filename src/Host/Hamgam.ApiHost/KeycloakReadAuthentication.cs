@@ -1,17 +1,16 @@
 using System.Security.Claims;
+using System.IdentityModel.Tokens.Jwt;
 using Hamgam.Foundation.Contracts;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.IdentityModel.JsonWebTokens;
 using FoundationActor = Hamgam.Foundation.Contracts.ActorId;
 using FoundationCompany = Hamgam.Foundation.Contracts.CompanyId;
 
 namespace Hamgam.ApiHost.G12;
 
 public sealed record KeycloakReadSettings(string Authority, string Audience);
-// The approved integration must distinguish access tokens from ID tokens after signature validation.
-// Its exact token profile is not selected; absence or uncertainty must reject the token.
-public interface IAccessTokenClassifier { ValueTask<bool> IsAccessTokenAsync(ClaimsPrincipal principal, SecurityToken token, CancellationToken ct); }
 public interface IExternalActorResolver { ValueTask<FoundationActor?> ResolveAsync(string issuer, string subject, CancellationToken ct); }
 public interface IInstanceCompanyResolver { ValueTask<FoundationCompany?> ResolveAsync(CancellationToken ct); }
 public interface IActorCompanyResolver { ValueTask<FoundationCompany?> ResolveAsync(FoundationActor actor, CancellationToken ct); }
@@ -19,23 +18,26 @@ public interface IActorCompanyResolver { ValueTask<FoundationCompany?> ResolveAs
 public static class KeycloakReadAuthentication
 {
     public const string Scheme = "G12KeycloakRead";
+    public const string ApiAudience = "hamgam-api";
+    public const string AllowedClient = "hamgam-web";
     // Explicit opt-in only. Production startup never invokes this method.
     public static AuthenticationBuilder AddG12KeycloakRead(this IServiceCollection services, KeycloakReadSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (!Uri.TryCreate(settings.Authority,UriKind.Absolute,out var authority) || authority.Scheme != Uri.UriSchemeHttps ||
             !string.IsNullOrEmpty(authority.UserInfo) || !string.IsNullOrEmpty(authority.Query) || !string.IsNullOrEmpty(authority.Fragment) ||
-            string.IsNullOrWhiteSpace(settings.Audience)) throw new ArgumentException("A trusted HTTPS authority and audience are required.",nameof(settings));
+            settings.Audience != ApiAudience) throw new ArgumentException("A trusted HTTPS authority and approved API audience are required.",nameof(settings));
         return services.AddAuthentication().AddJwtBearer(Scheme, options => {
             options.Authority = settings.Authority; options.Audience = settings.Audience; options.RequireHttpsMetadata = true; options.MapInboundClaims = false;
             options.TokenValidationParameters = new TokenValidationParameters { ValidateIssuer = true, ValidIssuer = settings.Authority, ValidateAudience = true,
-                ValidAudience = settings.Audience, ValidateLifetime = true, RequireExpirationTime = true, ValidateIssuerSigningKey = true,
-                RequireSignedTokens = true, ClockSkew = TimeSpan.Zero };
-            options.Events = new JwtBearerEvents { OnTokenValidated = async context => {
-                var classifier = context.HttpContext.RequestServices.GetService<IAccessTokenClassifier>();
+                ValidAudience = settings.Audience, IgnoreTrailingSlashWhenValidatingAudience = false, ValidateLifetime = true, RequireExpirationTime = true, ValidateIssuerSigningKey = true,
+                RequireSignedTokens = true, ValidTypes = ["at+jwt"], ClockSkew = TimeSpan.Zero };
+            options.Events = new JwtBearerEvents { OnTokenValidated = context => {
                 var subjects = context.Principal?.FindAll("sub").Select(c=>c.Value).ToArray();
-                if (classifier is null || subjects is null || subjects.Length != 1 || string.IsNullOrWhiteSpace(subjects[0]) || context.SecurityToken is null ||
-                    !await classifier.IsAccessTokenAsync(context.Principal!,context.SecurityToken,context.HttpContext.RequestAborted)) context.Fail("Invalid access token.");
+                var clients = context.Principal?.FindAll("azp").Select(c=>c.Value).ToArray();
+                var tokenType = context.SecurityToken switch { JsonWebToken json => json.Typ, JwtSecurityToken jwt => jwt.Header.Typ, _ => null };
+                if (subjects is null || subjects.Length != 1 || string.IsNullOrWhiteSpace(subjects[0]) || clients is null || clients.Length != 1 || clients[0] != AllowedClient || tokenType != "at+jwt") context.Fail("Invalid access token.");
+                return Task.CompletedTask;
             }};
         });
     }

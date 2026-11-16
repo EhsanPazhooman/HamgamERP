@@ -24,7 +24,7 @@ if (args.Length == 1 && args[0] == "--verify-disabled")
 }
 if (args.Length == 1 && args[0] == "--verify-jwt-settings")
 {
-    foreach (var settings in new[] { new KeycloakReadSettings("", "aud"), new KeycloakReadSettings("http://issuer", "aud"), new KeycloakReadSettings("https://issuer", "") }) {
+    foreach (var settings in new[] { new KeycloakReadSettings("", "hamgam-api"), new KeycloakReadSettings("http://issuer", "hamgam-api"), new KeycloakReadSettings("https://issuer", ""), new KeycloakReadSettings("https://issuer", "other-api") }) {
         try { new ServiceCollection().AddG12KeycloakRead(settings); Environment.ExitCode=1; } catch (ArgumentException) { }
     }
     return;
@@ -57,7 +57,6 @@ if(jwt) {
     if(mode!="jwt-no-instance-binding") builder.Services.AddSingleton<IInstanceCompanyResolver>(s=>s.GetRequiredService<TestOwner>());
     if(mode!="jwt-no-membership-binding") builder.Services.AddSingleton<IActorCompanyResolver>(s=>s.GetRequiredService<TestOwner>());
     builder.Services.AddScoped<IG12IdentityMapper>(s=>new KeycloakIdentityMapper(s.GetService<IExternalActorResolver>(),s.GetService<IInstanceCompanyResolver>(),s.GetService<IActorCompanyResolver>()));
-    if(mode!="jwt-no-classifier") builder.Services.AddSingleton<IAccessTokenClassifier,TestTokenClassifier>();
 } else {
     if (mode != "missing-identity") builder.Services.AddSingleton<IG12ValidatedPrincipalSource>(s=>s.GetRequiredService<TestOwner>());
     if (mode != "missing-mapper") builder.Services.AddSingleton<IG12IdentityMapper>(s=>s.GetRequiredService<TestOwner>());

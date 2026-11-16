@@ -12,17 +12,19 @@ using Microsoft.IdentityModel.Tokens;
 sealed class TestJwtKeys
 {
     public const string Issuer="https://test-issuer.example";
-    public const string Audience="test-api";
+    public const string Audience="hamgam-api";
     private readonly RSA rsa=RSA.Create(2048), other=RSA.Create(2048);
     public string Jwks { get { var p=rsa.ExportParameters(false);return JsonSerializer.Serialize(new { keys=new[] { new { kty="RSA",kid="test-key",use="sig",alg="RS256",n=Base64UrlEncoder.Encode(p.Modulus),e=Base64UrlEncoder.Encode(p.Exponent) } } }); } }
     public string Token(string kind)
     {
         var claims=new List<Claim>(); if(kind!="missing-sub") claims.Add(new("sub","external-test-subject"));
-        claims.Add(new("test_token_kind",kind=="id-token" ? "id" : "access"));
+        if(kind!="missing-azp") claims.Add(new("azp",kind=="wrong-client" ? "other-client" : "hamgam-web"));
+        if(kind=="duplicate-azp") claims.Add(new("azp","hamgam-web"));
         var key=new RsaSecurityKey(kind=="modified-signature" ? other : rsa) { KeyId="test-key" };
-        var token=new JwtSecurityToken(kind=="wrong-issuer" ? "https://wrong.example" : Issuer,kind=="wrong-audience" ? "other-api" : Audience,
+        var token=new JwtSecurityToken(kind=="wrong-issuer" ? "https://wrong.example" : Issuer,kind=="wrong-audience" ? "other-api" : kind=="audience-trailing-slash" ? Audience+"/" : Audience,
             claims,DateTime.UtcNow.AddMinutes(-10),kind=="expired" ? DateTime.UtcNow.AddMinutes(-5) : DateTime.UtcNow.AddMinutes(5),
             kind=="unsigned" ? null : new SigningCredentials(key,SecurityAlgorithms.RsaSha256));
+        token.Header["typ"]=kind is "wrong-type" or "id-token" ? "JWT" : "at+jwt";
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 }
@@ -36,9 +38,5 @@ sealed class TestOidcHandler(TestJwtKeys keys) : HttpMessageHandler
             TestJwtKeys.Issuer+"/jwks" => keys.Jwks, _ => null };
         return Task.FromResult(body is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : new HttpResponseMessage(HttpStatusCode.OK) { Content=new StringContent(body,Encoding.UTF8,"application/json") });
     }
-}
-sealed class TestTokenClassifier : IAccessTokenClassifier
-{
-    public ValueTask<bool> IsAccessTokenAsync(ClaimsPrincipal principal,SecurityToken token,CancellationToken ct) => ValueTask.FromResult(principal.FindFirst("test_token_kind")?.Value=="access");
 }
 static class TestJwtDiagnostics { public static string? Failure; }
