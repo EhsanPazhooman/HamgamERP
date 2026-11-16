@@ -23,6 +23,8 @@ const schemas={
   ResourceView:property({ref:ref('ResourceRef'),version:string,facts:{type:'object',description:'Operation-specific authoritative facts; see x-result-schema.'}}),
   CommandResult:property({resource:ref('ResourceView'),replayed:{type:'boolean',description:'Original recorded outcome, including original owner-issued version.'}}),
   DecisionRequest:property({reason:{type:'string'}},[]),
+  CreateCustomerRequest:property({relationshipId:string}),
+  AddCustomerLineRequest:property({lineId:string,productId:string,quantity:ref('Quantity')}),
   PriceRequest:property({lineId:string,amount:string,currency:string}),
   PlanRequest:property({salesOrderId:string,warehouseId:string,lines:{type:'array',minItems:1,items:ref('FulfillmentLine')}}),
   MaintainRequest:property({lines:{type:'array',minItems:1,items:ref('FulfillmentLine')}}),
@@ -30,6 +32,8 @@ const schemas={
   DeliveryRequest:property({receiver:string,occurredAt:{type:'string',format:'date-time'}}),
 };
 const operations=[
+  ['post','/candidate/customer-orders','SAL-01','CustomerOrder','CreateCustomerRequest',false,false],
+  ['patch','/candidate/customer-orders/{id}','SAL-03','CustomerOrder','AddCustomerLineRequest',true,false],
   ['get','/candidate/customer-orders/{id}','SAL-02','CustomerOrder',null,false,false],
   ['post','/candidate/customer-orders/{id}/actions/accept','SAL-04','CustomerOrder','DecisionRequest',true,true],
   ['post','/candidate/customer-orders/{id}/actions/reject','SAL-05','CustomerOrder','DecisionRequest',true,true],
@@ -57,7 +61,7 @@ for(const [method,path,id,result,body,version,key] of operations){
   const errors={}; for(const status of ['400','401','403','404','409','500','503']) errors[status]=response(status==='503'?'Technical failure or unknown outcome, distinguished by error code.':'Typed semantic failure; proposed mapping only.',ref('Error'));
   const view=property({ref:ref('ResourceRef'),version:string,facts:ref(result)});
   const outcome=key?property({resource:view,replayed:{type:'boolean',description:'Original outcome replay.'}}):view;
-  const op={operationId:id,summary:`${id} — PROPOSED ONLY`,description:'Company and Actor come exclusively from trusted server context; caller Company is never authoritative.', 'x-semantic-id':id.startsWith('DOC-01')?'DOC-01':id,'x-result-schema':result,'x-result-matches-target':!['SAL-08','FUL-01','INV-04','INV-05','FUL-10','FUL-11','DOC-01-by-delivery','DOC-01-by-number'].includes(id),'x-operation-kind':key?'material-command':method==='get'?'query':'resource-command',parameters:[{name:'id',in:'path',required:true,schema:string},...headers],responses:{'200':response('Candidate owner result; replay returns original recorded facts and version.',outcome),...errors}};
+  const op={operationId:id,summary:`${id} — PROPOSED ONLY`,description:'Company and Actor come exclusively from trusted server context; caller Company is never authoritative.', 'x-semantic-id':id.startsWith('DOC-01')?'DOC-01':id,'x-result-schema':result,'x-result-matches-target':!['SAL-01','SAL-08','FUL-01','INV-04','INV-05','FUL-10','FUL-11','DOC-01-by-delivery','DOC-01-by-number'].includes(id),'x-operation-kind':key?'material-command':method==='get'?'query':'resource-command',parameters:[...(path.includes('{id}')?[{name:'id',in:'path',required:true,schema:string}]:[]),...headers],responses:{'200':response('Candidate owner result; replay returns original recorded facts and version.',outcome),...errors}};
   if(body) op.requestBody={required:true,content:{'application/json':{schema:ref(body)}}};
   (paths[path]??={})[method]=op;
 }

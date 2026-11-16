@@ -8,7 +8,7 @@ if (args.Length != 1 || args[0] != "--fixture-only") { Console.Error.WriteLine("
 var builder = WebApplication.CreateBuilder(Array.Empty<string>());
 builder.Configuration.Sources.Clear();
 builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
-builder.Services.AddControllers().AddJsonOptions(options => options.JsonSerializerOptions.UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow);
+builder.Services.AddControllers().AddJsonOptions(options => { options.JsonSerializerOptions.UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow; options.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull; });
 builder.Services.AddSingleton<FixtureOwner>();
 var app = builder.Build();
 app.Use(async (context, next) => { context.Response.Headers["X-Hamgam-Fixture"] = "TEST-ONLY-NON-AUTHORITATIVE"; await next(); });

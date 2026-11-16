@@ -15,6 +15,9 @@ public sealed record PlanInput(string? SalesOrderId, string? WarehouseId, PlanLi
 public sealed record ReservationInput(string? ReservationId, QuantityInput? Quantity);
 public sealed record DepartureInput(string? LineId, string? WarehouseId, QuantityInput? Quantity, DateTimeOffset? OccurredAt, ReservationInput[]? Reservations);
 public sealed record DeliveryInput(string? Receiver, DateTimeOffset? OccurredAt);
+public sealed record PriceInput(string? LineId, string? Amount, string? Currency);
+public sealed record CreateCustomerInput(string? RelationshipId);
+public sealed record AddCustomerLineInput(string? LineId, string? ProductId, QuantityInput? Quantity);
 
 // Candidate wire adapter only. All business validation remains in PlanFulfillment and owners.
 [Route("candidate")]
@@ -32,24 +35,80 @@ public sealed class CandidateController(FixtureOwner owner) : ControllerBase
     [HttpGet("/_fixture/state")]
     public IActionResult FixtureState() => Ok(new { companyId = FixtureOwner.Company.Value, onHand = owner.OnHand.ToString(CultureInfo.InvariantCulture), departed = owner.Departed.ToString(CultureInfo.InvariantCulture), destinationReady = true,
         hasPlan = owner.Plan is not null, deliveryCount = owner.Delivered is null ? 0 : 1, documentCount = owner.Delivered?.Document is null ? 0 : 1 });
+    private static object CustomerView(Hamgam.Sales.Domain.CustomerOrder c, string version) => new { @ref=Ref("CustomerOrder", c.Id.Value), version, facts=new { businessNumber=c.BusinessNumber.Value, relationship=Ref("CustomerRelationship", c.Relationship.Value), state=c.State.ToString(), lines=c.Lines.Select(l=>new { lineId=l.Id.Value, productId=l.Product.Value, quantity=Quantity(l.Quantity) }).ToArray() } };
+    [HttpPost("customer-orders")]
+    public async Task<IActionResult> CreateCustomer([FromBody] CreateCustomerInput? input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input?.RelationshipId)) return Failure(400, "InvalidInput");
+        var r = await new CreateEmptyCustomerOrder(owner, owner, owner, owner, owner, owner, owner).ExecuteAsync(new(input.RelationshipId), ct);
+        return r.Code == CreateCustomerOrderCode.Success && r.Order is not null && owner.VersionOf(r.Order) is { } version ? Ok(CustomerView(r.Order, version)) : SalesFailure(r.Code.ToString());
+    }
+    [HttpPatch("customer-orders/{id}")]
+    public async Task<IActionResult> AddLine(string id, [FromBody] AddCustomerLineInput? input, CancellationToken ct)
+    {
+        var v = Request.Headers.IfMatch.ToString();
+        if (string.IsNullOrWhiteSpace(v) || string.IsNullOrWhiteSpace(input?.LineId) || string.IsNullOrWhiteSpace(input.ProductId) || string.IsNullOrWhiteSpace(input.Quantity?.Uom) || !decimal.TryParse(input.Quantity.Amount, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount)) return Failure(400, "InvalidInput");
+        try {
+            var line = new Hamgam.Sales.Domain.CustomerOrderLine(new(input.LineId), new(input.ProductId), new(amount, new(input.Quantity.Uom)));
+            var r = await new CustomerOrderActions(owner, owner, owner, owner, owner, owner, owner, TimeProvider.System).MaintainAsync(new(id), new(v), new(CustomerOrderEditKind.AddLine, Line: line), ct);
+            return r.Code == CustomerOrderActionCode.Success && r.Order is not null && owner.VersionOf(r.Order) is { } version ? Ok(CustomerView(r.Order, version)) : SalesFailure(r.Code.ToString());
+        } catch (ArgumentException) { return Failure(400, "InvalidInput"); }
+    }
+    [HttpPost("customer-orders/{id}/actions/accept")]
+    public async Task<IActionResult> Accept(string id, CancellationToken ct)
+    {
+        var v = Request.Headers.IfMatch.ToString(); var key = Request.Headers["Idempotency-Key"].ToString();
+        if (string.IsNullOrWhiteSpace(v) || string.IsNullOrWhiteSpace(key)) return Failure(400, "InvalidInput");
+        var r = await new CustomerOrderActions(owner, owner, owner, owner, owner, owner, owner, TimeProvider.System).AcceptAsync(new(id), new(v), key, ct);
+        var resultVersion = owner.AcceptedOutcomeVersion(key);
+        return r.Code == CustomerOrderActionCode.Success && r.Order is not null && resultVersion is not null ? Ok(new { resource = CustomerView(r.Order, resultVersion), replayed = r.Replayed }) : SalesFailure(r.Code.ToString());
+    }
     [HttpGet("customer-orders/{id}")]
     public IActionResult Customer(string id)
     {
-        var c=owner.Customer; if(id!=c.Id.Value) return Failure(404, "NotFound");
-        return Ok(new { @ref=Ref("CustomerOrder", c.Id.Value), version="customer-v1", facts=new { businessNumber=c.BusinessNumber.Value, relationship=Ref("CustomerRelationship", c.Relationship.Value),
-            state="Accepted", lines=c.Lines.Select(l=>new { lineId=l.Id.Value, productId=l.Product.Value, quantity=Quantity(l.Quantity) }).ToArray() } });
+        var c=owner.Customer; if(c is null || id!=c.Id.Value) return Failure(404, "NotFound");
+        return Ok(CustomerView(c, owner.CustomerVersion));
     }
+    private static object SalesView(Hamgam.Sales.Domain.SalesOrderDraft s, string version) => new { @ref = Ref("SalesOrder", s.Id.Value), version, facts = new {
+        businessNumber = s.BusinessNumber.Value, relationship = Ref("CustomerRelationship", s.Relationship.Value), state = s.Commitment is null ? "Draft" : "Committed", source = Ref("CustomerOrder", s.Source.Value),
+        lines = s.Lines.Select(l => new { lineId = l.Id.Value, sourceLineId = l.SourceLineId.Value, productId = l.Product.Value, quantity = Quantity(l.Quantity),
+            price = l.Price is null ? null : new { amount = l.Price.Amount.ToString(CultureInfo.InvariantCulture), currency = l.Price.Currency.Value } }).ToArray() } };
     [HttpGet("sales-orders/{id}")]
     public IActionResult Sales(string id)
     {
         var s = owner.Sales;
-        if (id != s.Id.Value) return Failure(404, "NotFound");
-        return Ok(new { @ref = Ref("SalesOrder", s.Id.Value), version = "sales-v1", facts = new
-        {
-            businessNumber = s.BusinessNumber.Value, relationship = Ref("CustomerRelationship", s.Relationship.Value), state = "Committed", source = Ref("CustomerOrder", s.Source.Value),
-            lines = s.Lines.Select(l => new { lineId = l.Id.Value, sourceLineId = l.SourceLineId.Value, productId = l.Product.Value, quantity = Quantity(l.Quantity),
-                price = new { amount = l.Price!.Amount.ToString(CultureInfo.InvariantCulture), currency = l.Price.Currency.Value } }).ToArray()
-        }});
+        if (s is null || id != s.Id.Value) return Failure(404, "NotFound");
+        return Ok(SalesView(s, owner.SalesVersion));
+    }
+    [HttpPost("customer-orders/{id}/actions/derive-sales-order")]
+    public async Task<IActionResult> Derive(string id, CancellationToken ct)
+    {
+        var v = Request.Headers.IfMatch.ToString(); var key = Request.Headers["Idempotency-Key"].ToString();
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(v) || string.IsNullOrWhiteSpace(key)) return Failure(400, "InvalidInput");
+        var r = await new DeriveSalesOrder(owner, owner, owner, owner, owner).ExecuteAsync(new(id), new(v), key, ct);
+        return r.Code == DerivedOrderCode.Success && r.Order is not null && r.Version is not null ? Ok(new { resource = SalesView(r.Order, r.Version.OpaqueValue), replayed = r.Replayed }) : SalesFailure(r.Code.ToString());
+    }
+    [HttpPatch("sales-orders/{id}/draft")]
+    public async Task<IActionResult> Price(string id, [FromBody] PriceInput? input, CancellationToken ct)
+    {
+        var v = Request.Headers.IfMatch.ToString();
+        if (string.IsNullOrWhiteSpace(v) || string.IsNullOrWhiteSpace(input?.LineId) || string.IsNullOrWhiteSpace(input.Currency) || !decimal.TryParse(input.Amount, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount)) return Failure(400, "InvalidInput");
+        try {
+            var r = await new SalesDraftAccess(owner, owner, owner, null).SetPriceAsync(new(id), new(v), new(input.LineId), new(amount, new(input.Currency)), ct);
+            return r.Code == SalesOrderAccessCode.Success && r.Order is not null && r.Version is not null ? Ok(SalesView(r.Order, r.Version.OpaqueValue)) : SalesFailure(r.Code.ToString());
+        } catch (ArgumentException) { return Failure(400, "InvalidInput"); }
+    }
+    [HttpPost("sales-orders/{id}/actions/commit")]
+    public async Task<IActionResult> Commit(string id, CancellationToken ct)
+    {
+        var v = Request.Headers.IfMatch.ToString(); var key = Request.Headers["Idempotency-Key"].ToString();
+        if (string.IsNullOrWhiteSpace(v) || string.IsNullOrWhiteSpace(key)) return Failure(400, "InvalidInput");
+        var r = await new CommitSalesOrder(owner, owner, owner, owner, owner, owner, TimeProvider.System, owner).ExecuteAsync(new(id), new(v), key, ct);
+        return r.Code == CommitSalesOrderCode.Success && r.Order is not null && r.Version is not null ? Ok(new { resource = SalesView(r.Order, r.Version.OpaqueValue), replayed = r.Replayed }) : SalesFailure(r.Code.ToString());
+    }
+    private ObjectResult SalesFailure(string code) {
+        code = code switch { "DuplicateSource" or "DuplicateNumber" or "IdentityConflict" => "BusinessPrecondition", "RelationshipNotFound" => "NotFound", "PersistenceOutcomeUnknown" => "UnknownOutcome", "InvalidInput" or "NotFound" or "Unauthorized" or "UnknownOutcome" or "StaleConflict" or "IdempotencyConflict" or "BusinessPrecondition" or "InProgress" => code, _ => "TechnicalFailure" };
+        return Failure(code switch { "InvalidInput" => 400, "NotFound" => 404, "Unauthorized" => 403, "UnknownOutcome" => 503, "StaleConflict" or "IdempotencyConflict" or "BusinessPrecondition" or "InProgress" => 409, _ => 500 }, code);
     }
     [HttpGet("fulfillments/{id}")]
     public IActionResult Fulfillment(string id) => owner.Plan is { } plan && owner.PlanVersion is { } version && plan.Id.Value == id ? Ok(PlanView(plan, version, owner.Delivered is not null ? "Completed" : owner.Departed > 0 ? "InProgress" : "Planned")) : Failure(404, "NotFound");

@@ -6,7 +6,269 @@
     "description": "TEST-ONLY semantic mapping proposal. No production service, authentication scheme, durable scope or recovery policy is approved."
   },
   "paths": {
+    "/candidate/customer-orders": {
+      "post": {
+        "operationId": "SAL-01",
+        "summary": "SAL-01 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "SAL-01",
+        "x-result-schema": "CustomerOrder",
+        "x-result-matches-target": false,
+        "x-operation-kind": "resource-command",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/CustomerOrder"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCustomerRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/candidate/customer-orders/{id}": {
+      "patch": {
+        "operationId": "SAL-03",
+        "summary": "SAL-03 — PROPOSED ONLY",
+        "description": "Company and Actor come exclusively from trusted server context; caller Company is never authoritative.",
+        "x-semantic-id": "SAL-03",
+        "x-result-schema": "CustomerOrder",
+        "x-result-matches-target": true,
+        "x-operation-kind": "resource-command",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "CANDIDATE opaque expected version; exact encoding pending."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candidate owner result; replay returns original recorded facts and version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ref",
+                    "version",
+                    "facts"
+                  ],
+                  "properties": {
+                    "ref": {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    },
+                    "version": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "facts": {
+                      "$ref": "#/components/schemas/CustomerOrder"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Typed semantic failure; proposed mapping only.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Technical failure or unknown outcome, distinguished by error code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddCustomerLineRequest"
+              }
+            }
+          }
+        }
+      },
       "get": {
         "operationId": "SAL-02",
         "summary": "SAL-02 — PROPOSED ONLY",
@@ -3106,6 +3368,41 @@
         "properties": {
           "reason": {
             "type": "string"
+          }
+        }
+      },
+      "CreateCustomerRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "relationshipId"
+        ],
+        "properties": {
+          "relationshipId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "AddCustomerLineRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lineId",
+          "productId",
+          "quantity"
+        ],
+        "properties": {
+          "lineId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "productId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/Quantity"
           }
         }
       },

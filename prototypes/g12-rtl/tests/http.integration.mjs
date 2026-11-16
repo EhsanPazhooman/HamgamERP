@@ -17,8 +17,8 @@ function check(schema,value) {
   return false;
 }
 const schema=(path,method,status)=>openapi.paths[path][method].responses[String(status)].content['application/json'].schema;
-async function startHost(t,onHand='10') {
-  const child=spawn('dotnet',[dll,'--fixture-only'],{stdio:['ignore','pipe','pipe'],env:{...process.env,HAMGAM_FIXTURE_ONHAND:onHand}});
+async function startHost(t,onHand='10',upstream=false,inactive=false) {
+  const child=spawn('dotnet',[dll,'--fixture-only'],{stdio:['ignore','pipe','pipe'],env:{...process.env,HAMGAM_FIXTURE_ONHAND:onHand,HAMGAM_FIXTURE_UPSTREAM:upstream?'1':'0',HAMGAM_FIXTURE_INACTIVE:inactive?'1':'0'}});
   t.after(()=>child.kill()); let output=''; let error=''; child.stderr.on('data',x=>{error+=x.toString();});
   return await new Promise((resolve,reject)=>{
     const timeout=setTimeout(()=>reject(new Error(`host did not start: ${error}`)),12000);
@@ -26,6 +26,57 @@ async function startHost(t,onHand='10') {
     child.on('exit',code=>{clearTimeout(timeout);reject(new Error(`host exited ${code}: ${error}`));});
   });
 }
+test('customer creation through delivery document uses real coordinators over HTTP',async t=>{
+  const base=await startHost(t,'10',true);
+  const c=new TestHttpPlanClient({kind:'test-only',baseUrl:base,expectedCompany:'fixture-company'});
+  const created=await c.createCustomer('rel-1'); assert.equal(created.kind,'success'); assert.equal(created.value.facts.state,'Open'); assert.ok(check(schema('/candidate/customer-orders','post',200),created.value));
+  assert.equal((await c.acceptCustomer('co-1',created.value.version,'empty')).code,'BusinessPrecondition');
+  const line=await c.addCustomerLine('co-1',created.value.version,'co-line','good-1',{amount:'10',uom:'kg'}); assert.equal(line.kind,'success'); assert.ok(check(schema('/candidate/customer-orders/{id}','patch',200),line.value));
+  assert.ok(check(schema('/candidate/customer-orders/{id}','get',200),await (await fetch(`${base}/candidate/customer-orders/co-1`)).json()));
+  assert.equal((await c.acceptCustomer('co-1',created.value.version,'stale')).code,'StaleConflict');
+  const accepted=await c.acceptCustomer('co-1',line.value.version,'accept'); assert.equal(accepted.kind,'success'); assert.equal(accepted.value.facts.state,'Accepted');
+  assert.equal((await c.acceptCustomer('co-1',line.value.version,'accept')).replayed,true);
+  assert.equal((await c.acceptCustomer('co-1','different','accept')).code,'IdempotencyConflict');
+  assert.equal((await fetch(`${base}/candidate/sales-orders/so-1`)).status,404);
+  const draft=await c.deriveSales('co-1',accepted.value.version,'derive'); assert.equal(draft.kind,'success'); assert.equal(draft.value.facts.state,'Draft');
+  const rawDraft=await fetch(`${base}/candidate/customer-orders/co-1/actions/derive-sales-order`,{method:'POST',headers:{'If-Match':accepted.value.version,'Idempotency-Key':'derive'}});
+  assert.ok(check(schema('/candidate/customer-orders/{id}/actions/derive-sales-order','post',200),await rawDraft.json()));
+  assert.equal((await c.deriveSales('co-1',accepted.value.version,'derive')).replayed,true);
+  assert.equal((await c.deriveSales('co-1',accepted.value.version,'another')).code,'BusinessPrecondition');
+  assert.equal((await c.commitSales('so-1',draft.value.version,'unpriced')).code,'BusinessPrecondition');
+  const priced=await c.priceSales('so-1',draft.value.version,'so-line','10','IRR'); assert.equal(priced.kind,'success'); assert.ok(check(schema('/candidate/sales-orders/{id}/draft','patch',200),priced.value));
+  const committed=await c.commitSales('so-1',priced.value.version,'commit'); assert.equal(committed.kind,'success'); assert.equal(committed.value.facts.state,'Committed');
+  const replay=await c.commitSales('so-1',priced.value.version,'commit'); assert.equal(replay.replayed,true); assert.equal(replay.value.version,committed.value.version);
+  const rawCommit=await fetch(`${base}/candidate/sales-orders/so-1/actions/commit`,{method:'POST',headers:{'If-Match':priced.value.version,'Idempotency-Key':'commit'}});
+  assert.ok(check(schema('/candidate/sales-orders/{id}/actions/commit','post',200),await rawCommit.json()));
+  assert.equal((await c.deriveSales('co-1',accepted.value.version,'derive')).value.version,draft.value.version);
+  assert.equal((await c.commitSales('so-1','different','commit')).code,'IdempotencyConflict');
+  const p=await c.planFulfillment('so-1',committed.value.version,{salesOrderId:'so-1',warehouseId:'wh-1',lines:[{lineId:'line-1',salesOrderLineId:'so-line',quantity:{amount:'10',uom:'kg'}}]}); assert.equal(p.kind,'success');
+  const time='2026-01-01T00:00:00Z', req={lineId:'line-1',warehouseId:'wh-1',quantity:{amount:'4',uom:'kg'},occurredAt:time,reservations:[]};
+  const first=await c.depart('ful-1',p.value.version,'first',req); assert.equal(first.kind,'success');
+  assert.equal((await c.deliver('ful-1',first.value.version,'early','receiver',time)).code,'BusinessPrecondition');
+  const second=await c.depart('ful-1',first.value.version,'second',{...req,quantity:{amount:'6',uom:'kg'}}); assert.equal(second.kind,'success');
+  assert.equal((await c.readFulfillment('ful-1')).value.facts.state,'InProgress');
+  const delivery=await c.deliver('ful-1',second.value.version,'delivery','receiver',time); assert.equal(delivery.kind,'success');
+  assert.equal((await c.readFulfillment('ful-1')).value.facts.state,'Completed');
+  const document=await c.readDocument(delivery.value.facts.document.id); assert.equal(document.kind,'success'); assert.equal(document.value.facts.delivery.id,delivery.value.ref.id);
+  assert.equal((await c.deliver('ful-1',second.value.version,'delivery','receiver',time)).replayed,true);
+  const state=await (await fetch(`${base}/_fixture/state`)).json(); assert.equal(state.onHand,'0'); assert.equal(state.deliveryCount,1); assert.equal(state.documentCount,1);
+});
+test('inactive relationship blocks acceptance without changing the open order',async t=>{
+  const base=await startHost(t,'10',true,true), c=new TestHttpPlanClient({kind:'test-only',baseUrl:base,expectedCompany:'fixture-company'});
+  const created=await c.createCustomer('rel-1'); const line=await c.addCustomerLine('co-1',created.value.version,'co-line','good-1',{amount:'10',uom:'kg'});
+  assert.equal((await c.acceptCustomer('co-1',line.value.version,'accept')).code,'BusinessPrecondition');
+  const read=await (await fetch(`${base}/candidate/customer-orders/co-1`)).json(); assert.equal(read.facts.state,'Open'); assert.equal(read.version,line.value.version);
+  assert.equal((await fetch(`${base}/candidate/sales-orders/so-1`)).status,404);
+});
+test('unknown upstream outcome locks subsequent client mutations',async t=>{
+  const base=await startHost(t,'10',true), c=new TestHttpPlanClient({kind:'test-only',baseUrl:base,expectedCompany:'fixture-company'});
+  const created=await c.createCustomer('rel-1'), line=await c.addCustomerLine('co-1',created.value.version,'co-line','good-1',{amount:'10',uom:'kg'}), accepted=await c.acceptCustomer('co-1',line.value.version,'accept');
+  assert.equal((await c.deriveSales('co-1',accepted.value.version,'fixture-unknown')).code,'UnknownOutcome');
+  assert.equal((await c.deriveSales('co-1',accepted.value.version,'fresh')).code,'UnknownOutcome');
+  assert.equal((await fetch(`${base}/candidate/sales-orders/so-1`)).status,404);
+});
 test('test-only host requires explicit opt-in',()=>{
   const child=spawnSync('dotnet',[dll],{encoding:'utf8',timeout:8000}); assert.equal(child.status,0); assert.match(child.stderr,/requires --fixture-only/);
 });

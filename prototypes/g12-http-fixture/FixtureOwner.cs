@@ -13,14 +13,14 @@ namespace Hamgam.G12HttpFixture;
 
 // Controlled owner for this executable only. Its behavior is not a persistence, security,
 // concurrency or idempotency implementation and does not approve any policy.
-public sealed class FixtureOwner : IEffectiveContextAccessor, IPlanFulfillmentAuthorizer, IWarehouseStore, IPlanFulfillmentTransaction,
+public sealed partial class FixtureOwner : IEffectiveContextAccessor, IPlanFulfillmentAuthorizer, IWarehouseStore, IPlanFulfillmentTransaction,
     IDepartureAuthorizer, IFulfillmentDestinationAuthority, IStockDepartureTransaction, IFulfillmentProgressAuthorizer, IFulfillmentProgressReader,
     IDeliveryAuthorizer, IHistoricalDestinationAuthority, IDeliveryTransaction, IDeliveryHistoryAuthorizer, IDeliveryHistoryReader
 {
     private sealed record Context(ActorId Actor, CompanyId Company) : IEffectiveContext;
     public static readonly CompanyId Company = new("fixture-company");
-    public SalesOrderDraft Sales { get; }
-    public CustomerOrder Customer { get; }
+    public SalesOrderDraft? Sales { get; private set; }
+    public CustomerOrder? Customer { get; private set; }
     public PlannedFulfillment? Plan { get; private set; }
     public FulfillmentVersion? PlanVersion { get; private set; }
     public decimal Departed { get; private set; }
@@ -37,15 +37,15 @@ public sealed class FixtureOwner : IEffectiveContextAccessor, IPlanFulfillmentAu
         if (!decimal.TryParse(fixtureOnHand, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var onHand) || onHand < 0)
             throw new InvalidOperationException("Invalid test fixture on-hand value.");
         OnHand = onHand;
-        var co = new CustomerOrder(new("co-1"), Company, new("rel-1"), new("CO-1"))
-            .AddLine(new(new("co-line"), new("good-1"), new(10, new("kg")))).Accept(new("fixture-actor"), DateTimeOffset.UnixEpoch);
-        Customer = co;
-        Sales = SalesOrderDraft.Derive(new("so-1"), Company, new("SO-1"), co,
+        if (Environment.GetEnvironmentVariable("HAMGAM_FIXTURE_UPSTREAM") != "1") {
+            var co = new CustomerOrder(new("co-1"), Company, new("rel-1"), new("CO-1"))
+                .AddLine(new(new("co-line"), new("good-1"), new(10, new("kg")))).Accept(new("fixture-actor"), DateTimeOffset.UnixEpoch);
+            Customer = co; Sales = SalesOrderDraft.Derive(new("so-1"), Company, new("SO-1"), co,
             new Dictionary<CustomerOrderLineId, SalesOrderLineId> { [new("co-line")] = new("so-line") })
             .SetPrice(new("so-line"), new(10, new("IRR")))
             .Commit(new("fixture-actor"), DateTimeOffset.UnixEpoch,
                 new(Company, new("rel-1"), true, true, [new CustomerOrderProductReference("good-1")],
-                    new(CommittedPartyKind.Person, "fixture-person"), new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [new("good-1")] = CommittedProductKind.Good }));
+                    new(CommittedPartyKind.Person, "fixture-person"), new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [new("good-1")] = CommittedProductKind.Good })); }
     }
     public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("fixture-actor"), Company));
     public ValueTask<bool> CanPlanAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(context.Company == Company);
@@ -58,10 +58,12 @@ public sealed class FixtureOwner : IEffectiveContextAccessor, IPlanFulfillmentAu
         await gate.WaitAsync(ct);
         try
         {
-            if (company != Company || source != Sales.Id) return new(PlanFulfillmentCode.NotFound);
-            if (version.OpaqueValue != "sales-v1") return new(PlanFulfillmentCode.StaleConflict);
+            if (company != Company || Sales is null || source != Sales.Id) return new(PlanFulfillmentCode.NotFound);
+            if (version.OpaqueValue != SalesVersion) return new(PlanFulfillmentCode.StaleConflict);
             if (Plan is not null) return new(PlanFulfillmentCode.BusinessPrecondition); // single-plan fixture, not a business policy
-            var cap = new PlanningCapacity(Sales.Id.Value, "so-line", Company, true, true, new(10, new("kg")), new(Plan?.Lines.Sum(x => x.Quantity.Amount) ?? 0, new("kg")));
+            if (Sales.Commitment is null || Sales.Lines.Count != 1) return new(PlanFulfillmentCode.BusinessPrecondition);
+            var committedLine = Sales.Lines[0];
+            var cap = new PlanningCapacity(Sales.Id.Value, committedLine.Id.Value, Company, true, true, committedLine.Quantity, new(Plan?.Lines.Sum(x => x.Quantity.Amount) ?? 0, committedLine.Quantity.Uom));
             var decision = await decide(Sales, new(new("ful-1"), new("FUL-1"), [cap]), ct);
             if (decision.Code != PlanFulfillmentCode.Success) return decision;
             Plan = decision.Fulfillment;
@@ -75,9 +77,9 @@ public sealed class FixtureOwner : IEffectiveContextAccessor, IPlanFulfillmentAu
     public ValueTask<bool?> HasCompleteSnapshotAsync(CompanyId company, FulfillmentId fulfillment, CancellationToken ct) => ValueTask.FromResult<bool?>(company == Company && Plan?.Id == fulfillment ? true : null);
     public ValueTask<FulfillmentProgressFacts?> ReadAsync(CompanyId company, string salesOrderId, string salesOrderLineId, CancellationToken ct)
     {
-        if (company != Company || Plan is null || salesOrderId != Sales.Id.Value || salesOrderLineId != "so-line") return ValueTask.FromResult<FulfillmentProgressFacts?>(null);
+        if (company != Company || Sales is null || Plan is null || salesOrderId != Sales.Id.Value || salesOrderLineId != "so-line") return ValueTask.FromResult<FulfillmentProgressFacts?>(null);
         var q = new UomId("kg");
-        return ValueTask.FromResult<FulfillmentProgressFacts?>(new(Company, salesOrderId, salesOrderLineId, new(10,q), new(Delivered is null ? 0 : Plan.Lines[0].Quantity.Amount,q), new(0,q),
+        return ValueTask.FromResult<FulfillmentProgressFacts?>(new(Company, salesOrderId, salesOrderLineId, Sales.Lines[0].Quantity, new(Delivered is null ? 0 : Plan.Lines[0].Quantity.Amount,q), new(0,q),
             [new(Plan.Id, Plan.Lines[0].Id, Delivered is not null ? FulfillmentProgressState.Completed : Departed > 0 ? FulfillmentProgressState.InProgress : FulfillmentProgressState.Planned, Plan.Lines[0].Quantity, new(Departed,q))]));
     }
     public async ValueTask<DepartureResult> ExecuteAsync(CompanyId company, ActorId actor, FulfillmentId fulfillment, FulfillmentLineId line,

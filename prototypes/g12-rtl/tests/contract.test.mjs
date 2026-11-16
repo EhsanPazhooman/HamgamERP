@@ -21,14 +21,14 @@ function valid(schema,value){
   return true;
 }
 test('candidate has valid scoped paths, resolved schema references and explicit semantic obligations',()=>{
-  assert.equal(spec.openapi,'3.0.3'); assert.match(spec.info.title,/NOT APPROVED FOR PRODUCTION/); assert.equal(operations.length,18);
+  assert.equal(spec.openapi,'3.0.3'); assert.match(spec.info.title,/NOT APPROVED FOR PRODUCTION/); assert.equal(operations.length,20);
   assert.equal(new Set(operations.map(x=>x.op.operationId)).size,operations.length);
   for(const {path,method,op} of operations){
     assert.match(path,/^\/candidate\//); assert.ok(['get','post','patch'].includes(method));
-    assert.ok(op.parameters.some(p=>p.in==='path' && p.name==='id' && p.required)); assert.ok(op.responses['200']);
+    if(op.operationId!=='SAL-01') assert.ok(op.parameters.some(p=>p.in==='path' && p.name==='id' && p.required)); assert.ok(op.responses['200']);
     assert.ok(op.responses['503']); assert.match(op.description,/trusted server context/); assert.ok(resolve(op['x-result-schema']));
     if(op['x-operation-kind']==='material-command') assert.ok(op.parameters.some(p=>p.in==='header' && p.name==='Idempotency-Key' && p.required));
-    if(method!=='get') assert.ok(op.parameters.some(p=>p.in==='header' && p.name==='If-Match' && p.required));
+    if(method!=='get' && op.operationId!=='SAL-01') assert.ok(op.parameters.some(p=>p.in==='header' && p.name==='If-Match' && p.required));
   }
   const walk=x=>{if(!x || typeof x!=='object')return; if(x.$ref)assert.ok(resolve(x.$ref.split('/').at(-1)),x.$ref); for(const v of Object.values(x))walk(v);}; walk(spec);
 });
