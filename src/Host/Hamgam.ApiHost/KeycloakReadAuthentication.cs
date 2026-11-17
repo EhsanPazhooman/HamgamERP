@@ -11,8 +11,32 @@ using FoundationCompany = Hamgam.Foundation.Contracts.CompanyId;
 namespace Hamgam.ApiHost.G12;
 
 public sealed record KeycloakReadSettings(string Authority, string Audience);
+// A successful result certifies exactly one active Actor for the complete (issuer, subject) key.
+// Implementations must reject absent, inactive, ambiguous and inconsistent mappings.
 public interface IExternalActorResolver { ValueTask<FoundationActor?> ResolveAsync(string issuer, string subject, CancellationToken ct); }
+// The authoritative source returns every mapping for the exact external identity,
+// including inactive records; filtering before uniqueness checks is unsafe.
+public sealed record ExternalActorMapping(string Issuer, string Subject, FoundationActor Actor, bool Active);
+public interface IExternalActorDirectory { ValueTask<IReadOnlyList<ExternalActorMapping>> FindAsync(string issuer, string subject, CancellationToken ct); }
+public sealed class AuthoritativeActorResolver(IExternalActorDirectory? directory) : IExternalActorResolver
+{
+    public async ValueTask<FoundationActor?> ResolveAsync(string issuer, string subject, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (directory is null) throw new InvalidOperationException("Actor directory is unavailable.");
+        if (string.IsNullOrWhiteSpace(issuer) || string.IsNullOrWhiteSpace(subject)) return null;
+        var matches = await directory.FindAsync(issuer, subject, ct);
+        if (matches is null) throw new InvalidOperationException("Actor directory returned no decision.");
+        if (matches.Count != 1) return null;
+        var match = matches[0];
+        if (match is null || match.Actor is null || !match.Active ||
+            !StringComparer.Ordinal.Equals(match.Issuer, issuer) || !StringComparer.Ordinal.Equals(match.Subject, subject)) return null;
+        return match.Actor;
+    }
+}
 public interface IInstanceCompanyResolver { ValueTask<FoundationCompany?> ResolveAsync(CancellationToken ct); }
+// Return the single authorized instance Company only on a positive authoritative access decision;
+// absent, ambiguous, inconsistent or undecidable access must not return a Company.
 public interface IActorCompanyResolver { ValueTask<FoundationCompany?> ResolveAsync(FoundationActor actor, CancellationToken ct); }
 
 public static class KeycloakReadAuthentication

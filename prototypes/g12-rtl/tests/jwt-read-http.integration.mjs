@@ -21,6 +21,9 @@ test('real JwtBearer validates signed access tokens and rejects invalid tokens b
   }
   assert.equal((await read('malformed.token')).status,401);
 });
-for(const [mode,status] of [['jwt-no-actor-binding',503],['jwt-no-instance-binding',503],['jwt-no-membership-binding',503],['jwt-unknown-actor',401],['jwt-no-company',401],['jwt-other-membership',401],['jwt-denied',403],['jwt-foreign',404],['jwt-missing-reader',503]]) {
-  test(`valid test token remains fail-closed: ${mode}`,async t=>{const base=await host(t,mode),token=await (await fetch(`${base}/_test/token/valid`)).text();const r=await fetch(`${base}/candidate/customer-orders/co`,{headers:{Authorization:`Bearer ${token}`}});assert.equal(r.status,status);});
+for(const [mode,status] of [['jwt-no-actor-binding',503],['jwt-no-instance-binding',503],['jwt-no-membership-binding',503],['jwt-no-policy',503],['jwt-unknown-actor',401],['jwt-inactive-actor',401],['jwt-ambiguous-actor',401],['jwt-inconsistent-actor',401],['jwt-directory-failure',503],['jwt-no-company',401],['jwt-other-membership',401],['jwt-denied',403],['jwt-foreign',404],['jwt-bad-version',503],['jwt-missing-reader',503]]) {
+  test(`valid test token remains fail-closed: ${mode}`,async t=>{const base=await host(t,mode),token=await (await fetch(`${base}/_test/token/valid`)).text();const r=await fetch(`${base}/candidate/customer-orders/co`,{headers:{Authorization:`Bearer ${token}`}});assert.equal(r.status,status);assert.doesNotMatch(await r.text(),/company-b|CO-1|private directory/);});
+}
+for(const [mode,customer,sales] of [['jwt-co-only',200,403],['jwt-so-only',403,200]]) {
+  test(`operation permissions are independent: ${mode}`,async t=>{const base=await host(t,mode),token=await (await fetch(`${base}/_test/token/valid`)).text();for(const [path,status] of [['customer-orders/co',customer],['sales-orders/so',sales]]){const r=await fetch(`${base}/candidate/${path}`,{headers:{Authorization:`Bearer ${token}`}});assert.equal(r.status,status);if(status!==200)assert.doesNotMatch(await r.text(),/CO-1|SO-1|company-b/);}});
 }

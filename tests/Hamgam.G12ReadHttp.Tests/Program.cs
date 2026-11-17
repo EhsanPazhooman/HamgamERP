@@ -35,6 +35,7 @@ if (args.Length == 1 && args[0] == "--verify-cancellation")
     var owner = new TestOwner("valid"); var reads = G12ReadComposition.Create(owner,owner,owner,owner,owner);
     try { await reads.CustomerAsync("co",cancellation.Token); Environment.ExitCode=1; } catch (OperationCanceledException) { }
     try { await reads.SalesAsync("so",cancellation.Token); Environment.ExitCode=1; } catch (OperationCanceledException) { }
+    try { await new AuthoritativeActorResolver(owner).ResolveAsync("issuer","subject",cancellation.Token); Environment.ExitCode=1; } catch (OperationCanceledException) { }
     return;
 }
 if (args.Length != 1 || args[0] != "--isolated-read-tests") return;
@@ -53,7 +54,7 @@ if(jwt) {
         o.Events.OnAuthenticationFailed=ctx=>{TestJwtDiagnostics.Failure=ctx.Exception.ToString();return Task.CompletedTask;};
     });
     builder.Services.AddHttpContextAccessor(); builder.Services.AddScoped<IG12ValidatedPrincipalSource,KeycloakPrincipalSource>();
-    if(mode!="jwt-no-actor-binding") builder.Services.AddSingleton<IExternalActorResolver>(s=>s.GetRequiredService<TestOwner>());
+    if(mode!="jwt-no-actor-binding") { builder.Services.AddSingleton<IExternalActorDirectory>(s=>s.GetRequiredService<TestOwner>()); builder.Services.AddScoped<IExternalActorResolver>(s=>new AuthoritativeActorResolver(s.GetService<IExternalActorDirectory>())); }
     if(mode!="jwt-no-instance-binding") builder.Services.AddSingleton<IInstanceCompanyResolver>(s=>s.GetRequiredService<TestOwner>());
     if(mode!="jwt-no-membership-binding") builder.Services.AddSingleton<IActorCompanyResolver>(s=>s.GetRequiredService<TestOwner>());
     builder.Services.AddScoped<IG12IdentityMapper>(s=>new KeycloakIdentityMapper(s.GetService<IExternalActorResolver>(),s.GetService<IInstanceCompanyResolver>(),s.GetService<IActorCompanyResolver>()));
@@ -61,7 +62,7 @@ if(jwt) {
     if (mode != "missing-identity") builder.Services.AddSingleton<IG12ValidatedPrincipalSource>(s=>s.GetRequiredService<TestOwner>());
     if (mode != "missing-mapper") builder.Services.AddSingleton<IG12IdentityMapper>(s=>s.GetRequiredService<TestOwner>());
 }
-if (mode != "missing-authorizer") builder.Services.AddSingleton<IG12ReadPolicy>(s=>s.GetRequiredService<TestOwner>());
+if (mode != "missing-authorizer" && mode != "jwt-no-policy") builder.Services.AddSingleton<IG12ReadPolicy>(s=>s.GetRequiredService<TestOwner>());
 if (mode != "missing-reader" && mode != "jwt-missing-reader") {
     if(mode.StartsWith("material",StringComparison.Ordinal)) { builder.Services.AddSingleton<ICustomerOrderReadMaterialSource>(s=>s.GetRequiredService<TestOwner>()); builder.Services.AddSingleton<IVersionedCustomerOrderReader,CustomerOrderMaterialReader>(); }
     else builder.Services.AddSingleton<IVersionedCustomerOrderReader>(s=>s.GetRequiredService<TestOwner>());
@@ -84,7 +85,7 @@ sealed class ExplicitControllers : IApplicationFeatureProvider<ControllerFeature
 {
     public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) { feature.Controllers.Add(typeof(CustomerOrderReadController).GetTypeInfo()); feature.Controllers.Add(typeof(SalesOrderReadController).GetTypeInfo()); }
 }
-sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12IdentityMapper, IG12ReadPolicy, IVersionedCustomerOrderReader, ISalesOrderReader, IExternalActorResolver, IInstanceCompanyResolver, IActorCompanyResolver, ICustomerOrderReadMaterialSource
+sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12IdentityMapper, IG12ReadPolicy, IVersionedCustomerOrderReader, ISalesOrderReader, IExternalActorDirectory, IInstanceCompanyResolver, IActorCompanyResolver, ICustomerOrderReadMaterialSource
 {
     private readonly CompanyId company=new("company-a");
     public ValueTask<PrincipalResolution> ResolveAsync(CancellationToken ct) { ct.ThrowIfCancellationRequested(); if(mode=="identity-throw") throw new InvalidOperationException("private identity details"); return ValueTask.FromResult(mode switch {
@@ -95,15 +96,25 @@ sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12Identity
     public ValueTask<TrustedIdentity?> MapAsync(ClaimsPrincipal p, CancellationToken ct) => ValueTask.FromResult<TrustedIdentity?>(mode switch {
         "missing-actor" => new TrustedIdentity(null!,company), "missing-company" => new TrustedIdentity(new("actor"),null!),
         _ => new TrustedIdentity(new("actor"),company) });
-    public ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity c, G12ReadResource r, CancellationToken ct) => mode=="authorizer-throw" ? throw new InvalidOperationException("private authorization details") : ValueTask.FromResult(mode switch { "denied" or "jwt-denied" => ReadPolicyDecision.Deny, "policy-unavailable" => ReadPolicyDecision.Unavailable, _ => ReadPolicyDecision.Allow });
-    public ValueTask<ActorId?> ResolveAsync(string issuer,string subject,CancellationToken ct) => ValueTask.FromResult<ActorId?>(mode=="jwt-unknown-actor" ? null : new("actor"));
+    public ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity c, G12ReadResource r, CancellationToken ct) => mode=="authorizer-throw" ? throw new InvalidOperationException("private authorization details") : ValueTask.FromResult(mode switch { "denied" or "jwt-denied" => ReadPolicyDecision.Deny, "jwt-co-only" when r==G12ReadResource.SalesOrder => ReadPolicyDecision.Deny, "jwt-so-only" when r==G12ReadResource.CustomerOrder => ReadPolicyDecision.Deny, "policy-unavailable" => ReadPolicyDecision.Unavailable, _ => ReadPolicyDecision.Allow });
+    public ValueTask<IReadOnlyList<ExternalActorMapping>> FindAsync(string issuer,string subject,CancellationToken ct) {
+        ct.ThrowIfCancellationRequested();
+        if(mode=="jwt-directory-failure") throw new InvalidOperationException("private directory failure");
+        IReadOnlyList<ExternalActorMapping> rows=mode switch {
+            "jwt-unknown-actor" => [],
+            "jwt-inactive-actor" => [new(issuer,subject,new("actor"),false)],
+            "jwt-ambiguous-actor" => [new(issuer,subject,new("actor"),true),new(issuer,subject,new("actor-2"),false)],
+            "jwt-inconsistent-actor" => [new(issuer,"different-subject",new("actor"),true)],
+            _ => [new(issuer,subject,new("actor"),true)] };
+        return ValueTask.FromResult(rows);
+    }
     ValueTask<CompanyId?> IInstanceCompanyResolver.ResolveAsync(CancellationToken ct) => ValueTask.FromResult<CompanyId?>(mode=="jwt-no-company" ? null : company);
     public ValueTask<CompanyId?> ResolveAsync(ActorId actor,CancellationToken ct) => ValueTask.FromResult<CompanyId?>(mode=="jwt-other-membership" ? new("company-b") : company);
     private CustomerOrder Order() => new CustomerOrder(new(mode=="wrong-id" ? "other-co" : "co"),mode is "foreign" or "jwt-foreign" ? new("company-b") : company,new("relationship"),new("CO-1")).AddLine(new(new("line"),new("good"),new(2,new("kg"))));
     public ValueTask<VersionedCustomerOrder?> FindAsync(CompanyId c, CustomerOrderId id, CancellationToken ct)
     {
         if (mode=="throw") throw new InvalidOperationException("private provider details");
-        return ValueTask.FromResult<VersionedCustomerOrder?>(id.Value=="co" ? new(mode=="null-order" ? null! : Order().Accept(new("actor"),DateTimeOffset.UnixEpoch),mode=="null-version" ? null! : new(mode=="bad-version" ? "" : "co-version")) : null);
+        return ValueTask.FromResult<VersionedCustomerOrder?>(id.Value=="co" ? new(mode=="null-order" ? null! : Order().Accept(new("actor"),DateTimeOffset.UnixEpoch),mode=="null-version" ? null! : new(mode is "bad-version" or "jwt-bad-version" ? "" : "co-version")) : null);
     }
     ValueTask<CustomerOrderReadMaterial?> ICustomerOrderReadMaterialSource.FindAsync(CompanyId c, CustomerOrderId id, CancellationToken ct)
     {
