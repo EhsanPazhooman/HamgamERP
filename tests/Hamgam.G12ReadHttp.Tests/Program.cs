@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using System.Text.Json.Serialization;
 using System.Security.Claims;
+using Hamgam.ApiHost.G12.SecurityPersistence;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -20,6 +22,17 @@ if (args.Length == 1 && args[0] == "--verify-disabled")
     var manager=new ApplicationPartManager(); manager.ApplicationParts.Add(new AssemblyPart(typeof(CustomerOrderReadController).Assembly)); manager.FeatureProviders.Add(new ControllerFeatureProvider());
     var feature=new ControllerFeature(); manager.PopulateFeature(feature);
     if (feature.Controllers.Any(c=>c.AsType()==typeof(CustomerOrderReadController) || c.AsType()==typeof(SalesOrderReadController))) Environment.ExitCode=1;
+    return;
+}
+if (args.Length == 1 && args[0] == "--verify-security-models")
+{
+    using var security=new SecurityReadContext(new DbContextOptionsBuilder<SecurityReadContext>().UseSqlServer().Options);
+    using var instance=new InstanceReadContext(new DbContextOptionsBuilder<InstanceReadContext>().UseSqlServer().Options);
+    if (security.Model.FindEntityType(typeof(ActorRow)) is null || security.Model.FindEntityType(typeof(ExternalIdentityRow)) is null || security.Model.FindEntityType(typeof(ActorAccessRow)) is null || instance.Model.FindEntityType(typeof(InstanceCompanyRow)) is null) Environment.ExitCode=1;
+    try { security.SaveChanges(); Environment.ExitCode=1; } catch (InvalidOperationException) { }
+    using var cancellation=new CancellationTokenSource(); cancellation.Cancel();
+    try { await new SecurityActorDirectory(security).FindAsync("issuer","subject",cancellation.Token); Environment.ExitCode=1; } catch (OperationCanceledException) { }
+    try { await new InstanceCompanyReader(instance,"instance").ResolveAsync(cancellation.Token); Environment.ExitCode=1; } catch (OperationCanceledException) { }
     return;
 }
 if (args.Length == 1 && args[0] == "--verify-jwt-settings")

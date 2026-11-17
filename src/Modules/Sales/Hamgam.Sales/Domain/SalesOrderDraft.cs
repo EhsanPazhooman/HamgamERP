@@ -42,6 +42,31 @@ public sealed class SalesOrderDraft
     public IReadOnlyList<DerivedSalesOrderLine> Lines => lines;
     public SalesCommitment? Commitment { get; }
 
+    // Historical rehydration validates stored facts without asking today's master data to
+    // recreate an earlier authorization or inventing an Accepted Customer Order.
+    public static SalesOrderDraft Restore(SalesOrderId id, CompanyId company, SalesOrderBusinessNumber number,
+        CustomerOrderId source, CustomerRelationshipReference relationship, IEnumerable<DerivedSalesOrderLine> material,
+        ActorId? actor = null, DateTimeOffset? at = null, CommittedPartyReference? party = null,
+        IEnumerable<CommittedSalesLine>? committedMaterial = null)
+    {
+        ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(number);
+        ArgumentNullException.ThrowIfNull(source); ArgumentNullException.ThrowIfNull(relationship); ArgumentNullException.ThrowIfNull(material);
+        var copy = material.ToArray();
+        if (copy.Length == 0 || copy.Any(l => l is null || l.Id is null || l.SourceLineId is null || l.Product is null || l.Quantity is null || l.Quantity.Amount <= 0) ||
+            copy.Select(l => l.Id).Distinct().Count() != copy.Length || copy.Select(l => l.SourceLineId).Distinct().Count() != copy.Length)
+            throw new ArgumentException("Invalid Sales Order material.", nameof(material));
+        if (actor is null && at is null && party is null && committedMaterial is null) return new(id, company, number, source, relationship, copy);
+        if (actor is null || at is null || party is null || string.IsNullOrWhiteSpace(party.Id) ||
+            party.Kind is not CommittedPartyKind.Person and not CommittedPartyKind.Company || committedMaterial is null)
+            throw new ArgumentException("Incomplete historical commitment.");
+        var historical = committedMaterial.ToArray();
+        if (historical.Length != copy.Length || historical.Any(l => l is null || l.Id is null || l.SourceLineId is null || l.Product is null || l.Quantity is null || l.Price is null || l.ProductKind is not CommittedProductKind.Good and not CommittedProductKind.Service) ||
+            historical.Select(l => l.Id).Distinct().Count() != historical.Length || historical.Select(l => l.SourceLineId).Distinct().Count() != historical.Length ||
+            historical.Select(l => l.Price.Currency).Distinct().Count() != 1 || copy.Any(l => l.Price is null || !historical.Any(h => h.Id == l.Id && h.SourceLineId == l.SourceLineId && h.Product == l.Product && h.Quantity == l.Quantity && h.Price == l.Price)))
+            throw new ArgumentException("Inconsistent historical commitment.", nameof(committedMaterial));
+        return new(id, company, number, source, relationship, copy, new SalesCommitment(actor, at.Value, party, historical));
+    }
+
     public static SalesOrderDraft Derive(SalesOrderId id, CompanyId company, SalesOrderBusinessNumber number,
         CustomerOrder source, IReadOnlyDictionary<CustomerOrderLineId, SalesOrderLineId> lineIds)
     {

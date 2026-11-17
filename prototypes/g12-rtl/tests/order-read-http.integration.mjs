@@ -8,6 +8,7 @@ const dll=fileURLToPath(new URL('../../../tests/Hamgam.G12ReadHttp.Tests/bin/Deb
 const openapi=JSON.parse(await readFile(new URL('../contract/candidate.openapi.json',import.meta.url),'utf8'));
 test('both Application read adapters propagate cancellation',()=>{const p=spawnSync('dotnet',[dll,'--verify-cancellation'],{encoding:'utf8',timeout:10000});assert.equal(p.status,0,p.stderr);});
 test('default MVC discovery does not expose these controllers',()=>{const p=spawnSync('dotnet',[dll,'--verify-disabled'],{encoding:'utf8',timeout:10000});assert.equal(p.status,0,p.stderr);});
+test('security and instance EF metadata and cancellation require no database',()=>{const p=spawnSync('dotnet',[dll,'--verify-security-models'],{encoding:'utf8',timeout:10000});assert.equal(p.status,0,p.stderr);});
 for(const [mode,status] of [['material',200],['material-foreign',404],['material-invalid',503],['material-version',503]]) {
   test(`Customer owner material restoration: ${mode}`,async t=>{const base=await host(t,mode);const r=await fetch(`${base}/candidate/customer-orders/co`);assert.equal(r.status,status);if(status===200){const v=await r.json();assert.equal(v.version,'co-version');assert.equal(v.facts.state,'Accepted');assert.equal(v.facts.lines[0].lineId,'line');}});
 }
