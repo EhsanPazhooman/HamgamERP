@@ -47,6 +47,30 @@ public sealed class PlannedFulfillment
     public IReadOnlyList<WarehouseChange> WarehouseHistory => warehouseHistory;
     public FulfillmentCancellation? Cancellation { get; }
 
+    // Restore only stored historical facts; current capacity and lifecycle authority remain
+    // the responsibility of their owners and cannot be reconstructed from today's values.
+    public static PlannedFulfillment Restore(FulfillmentId id, FulfillmentBusinessNumber number, CompanyId company,
+        string salesOrderId, string warehouseId, IEnumerable<FulfillmentAllocation> allocations,
+        IEnumerable<WarehouseChange> history, FulfillmentCancellation? cancellation)
+    {
+        ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(number); ArgumentNullException.ThrowIfNull(company);
+        ArgumentNullException.ThrowIfNull(allocations); ArgumentNullException.ThrowIfNull(history);
+        InternalIdentityKeyV1.Validate(salesOrderId); InternalIdentityKeyV1.Validate(warehouseId);
+        var lines=allocations.ToArray(); var changes=history.ToArray();
+        if(lines.Length==0 || lines.Any(l=>l is null || l.Id is null || l.Quantity is null || l.Quantity.Amount<=0) ||
+            lines.Select(l=>l.Id).Distinct().Count()!=lines.Length || lines.Select(l=>l.SalesOrderLineId).Distinct(StringComparer.Ordinal).Count()!=lines.Length)
+            throw new ArgumentException("Invalid stored allocations.",nameof(allocations));
+        foreach(var line in lines) InternalIdentityKeyV1.Validate(line.SalesOrderLineId);
+        foreach(var change in changes) {
+            if(change is null || change.Actor is null) throw new ArgumentException("Invalid warehouse history.",nameof(history));
+            InternalIdentityKeyV1.Validate(change.Previous); InternalIdentityKeyV1.Validate(change.Current);
+            if(change.Previous==change.Current) throw new ArgumentException("Invalid warehouse history.",nameof(history));
+        }
+        if(changes.Where((change,index)=>index>0 && changes[index-1].Current!=change.Previous).Any() || (changes.Length>0 && changes[^1].Current!=warehouseId)) throw new ArgumentException("Inconsistent warehouse history.",nameof(history));
+        if(cancellation is not null && (cancellation.Actor is null || string.IsNullOrWhiteSpace(cancellation.Reason))) throw new ArgumentException("Incomplete cancellation.",nameof(cancellation));
+        return new(id,number,company,salesOrderId,warehouseId,lines,changes,cancellation);
+    }
+
     public static PlannedFulfillment Create(FulfillmentId id, FulfillmentBusinessNumber number, CompanyId company,
         string salesOrderId, string warehouseId, IEnumerable<FulfillmentAllocation> allocations, IEnumerable<PlanningCapacity> capacity)
     {

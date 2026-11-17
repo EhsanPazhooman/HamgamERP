@@ -37,6 +37,18 @@
 
 **Subsequent Owner authorization — persistence code design only:** Security/Identity, ERP Instance and Sales read representations, EF mappings and readers may be implemented and tested without a database. Proposed read models and adapters are unregistered; they neither apply nor approve a physical schema. Opaque version issuance, cross-owner consistency, exact identity comparisons/collation, decimal precision, durable constraints and migration/recovery policy remain open. No SQL, database connection, migrations, DDL, production registration, RG-06 or Gate acceptance is authorized by this decision.
 
+**G12 pre-SQL design — PENDING:** Fulfillment plan/warehouse history and Delivery/Document, and Inventory departure/consumption and on-hand read representations are code-only and unregistered. Planned-destination completeness/history, lifecycle persistence and atomic outcomes remain unbound. Security/Instance read models remain in the Host assembly behind separate contexts: ADR-005's approved project graph does not establish a Security persistence module. An owner-approved module placement is required before treating this as the durable boundary.
+
+| Physical choice still pending | Supported alternatives and recommendation for review |
+|---|---|
+| Owner schema and identity constraints | Module-owned tables or another owner-controlled representation; recommend owner-scoped models with independently verified constraints. Physical names and isolation are not approved. |
+| Business Number and identifier equality | Exact binary-compatible comparison or an explicitly reviewed normalization/collation policy; historical collisions remain unknown. Decide only after authorized inventory. |
+| Quantity and money precision | Fixed decimal precision/scale per approved business range or a separately approved exact representation; select only after range and compatibility evidence. Current EF defaults are not an approved storage policy. |
+| Versions and replay | Owner-managed opaque version and recorded original outcome, with an owner-approved token/retention/recovery mechanism; alternatives require transaction and compatibility review. |
+| Cross-owner transactions and migration | A reviewed single atomic transaction boundary or another demonstrably equivalent coordinated design; recommend selecting only after the required owner spike. Reviewed migrations and rollback need separate authorization and RG-06 evidence. |
+
+These are alternatives, not approvals. A future database environment requires explicit Owner authorization, an isolated disposable target, access and cleanup/rollback plan, and approved test scope; no SQL verification is authorized here.
+
 This is one request for decisions, not approval to activate production. The HTTP fixture is test-only; no production route, security provider, persistence or Gate is approved.
 
 | Decision | Recommendation for Owner review | Unknown / impact / required approval |
