@@ -42,20 +42,27 @@ public sealed class RecordSuccessfulDelivery(IEffectiveContextAccessor? contexts
         if (destinations is null || transaction is null) return new(DeliveryCode.TechnicalFailure);
         try
         {
-            SuccessfulDelivery? expected = null; DeliveryDocument? expectedDocument = null;
+            SuccessfulDelivery? expected = null; DeliveryDocument? expectedDocument = null; var invocations = 0;
             var result = await transaction.ExecuteAsync(context.Company, context.Actor, fulfillment, version, key, receiver, occurrence, async (facts, token) =>
             {
+                Interlocked.Increment(ref invocations);
                 token.ThrowIfCancellationRequested();
                 if (facts is null || facts.Company != context.Company || facts.Fulfillment != fulfillment) return new(DeliveryCode.NotFound);
                 if (!facts.InProgress || facts.HasDelivery) return new(DeliveryCode.BusinessPrecondition);
                 if (facts.Lines is null) return new(DeliveryCode.TechnicalFailure);
+                IReadOnlyList<DeliveredLine> lines; DeliverySourceLine[] source;
                 try
                 {
-                    var source = facts.Lines.ToArray();
+                    source = facts.Lines.ToArray();
                     if (source.Any(x => x is null || string.IsNullOrWhiteSpace(x.SalesOrderLineId))) return new(DeliveryCode.BusinessPrecondition);
-                    var lines = DeliveryEligibility.Calculate(receiver, source.Select(x => new DeliveryLineInput(x.Id, x.Allocated, x.Departed)));
-                    var destination = await destinations.ReadVerifiedAsync(context.Company, fulfillment, token);
-                    if (destination is null) return new(DeliveryCode.TechnicalFailure);
+                    lines = DeliveryEligibility.Calculate(receiver, source.Select(x => new DeliveryLineInput(x.Id, x.Allocated, x.Departed)));
+                }
+                catch (ArgumentException) { return new(DeliveryCode.BusinessPrecondition); }
+                catch (InvalidOperationException) { return new(DeliveryCode.BusinessPrecondition); }
+                var destination = await destinations.ReadVerifiedAsync(context.Company, fulfillment, token);
+                if (destination is null) return new(DeliveryCode.TechnicalFailure);
+                try
+                {
                     expected = new(facts.NewDeliveryId, context.Company, fulfillment, receiver, destination, context.Actor, occurrence,
                         lines.Select((x, i) => new DeliveryMaterialLine(x.LineId, source[i].SalesOrderLineId, x.Quantity)));
                     expectedDocument = new(facts.NewDocumentId, facts.NewDocumentNumber, expected);
@@ -69,7 +76,7 @@ public sealed class RecordSuccessfulDelivery(IEffectiveContextAccessor? contexts
             var actual = result.Delivery;
             if (actual is null || actual.Company != context.Company || actual.Fulfillment != fulfillment || actual.Receiver != receiver || actual.Occurrence != occurrence ||
                 result.Document is null || !SameDelivery(actual, result.Document.Delivery) || !result.Completed || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue)) return new(DeliveryCode.UnknownOutcome);
-            if (result.Replayed ? expected is not null : expected is null || expectedDocument is null || !SameDelivery(actual, expected) || result.Document.Id != expectedDocument.Id || result.Document.Number != expectedDocument.Number)
+            if (result.Replayed ? invocations != 0 : invocations != 1 || expected is null || expectedDocument is null || !SameDelivery(actual, expected) || result.Document.Id != expectedDocument.Id || result.Document.Number != expectedDocument.Number)
                 return new(DeliveryCode.UnknownOutcome);
             return result;
         }

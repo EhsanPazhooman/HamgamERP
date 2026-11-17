@@ -50,9 +50,10 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
         var requested = mapping.ToArray();
         try
         {
-            StockDeparture? expected = null;
+            StockDeparture? expected = null; var invocations = 0;
             var result = await transaction.ExecuteAsync(context.Company, context.Actor, fulfillment, line, version, key, warehouse, quantity, occurrence, requested, async (facts, token) =>
             {
+                Interlocked.Increment(ref invocations);
                 if (facts is null || facts.Company != context.Company || facts.Fulfillment != fulfillment || facts.Line != line) return new(DepartureCode.NotFound);
                 if (!facts.Executable || facts.WarehouseId != warehouse) return new(DepartureCode.BusinessPrecondition);
                 var ready = await destination.HasCompleteSnapshotAsync(context.Company, fulfillment, token);
@@ -78,7 +79,7 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
             if (actual is null || actual.Company != context.Company || actual.FulfillmentId != fulfillment.Value || actual.LineId != line.Value ||
                 actual.WarehouseId != warehouse || actual.Quantity != quantity || actual.OccurredAt != occurrence || !actual.Consumption.SequenceEqual(requested) ||
                 !result.InProgress || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue)) return new(DepartureCode.UnknownOutcome);
-            if (result.Replayed ? expected is not null : expected is null || actual.Id != expected.Id || actual.GoodId != expected.GoodId || actual.Actor != expected.Actor)
+            if (result.Replayed ? invocations != 0 : invocations != 1 || expected is null || actual.Id != expected.Id || actual.GoodId != expected.GoodId || actual.Actor != expected.Actor)
                 return new(DepartureCode.UnknownOutcome);
             return result;
         }

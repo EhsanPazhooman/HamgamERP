@@ -17,18 +17,33 @@ public class RecordStockDepartureTests
     private sealed class Tx : IStockDepartureTransaction
     {
         public DepartureOwnerFacts Facts = new(new("c"), new("f"), new("l"), "good", "wh", true, Q(10), Q(0), Q(20), ReservationPolicy.Optional, [], new("d"));
-        public bool Unknown; public int Calls;
+        public bool Unknown, InvokeBeforeReplay, RepeatDecision; public int Calls;
         // This partition is a controlled test assumption, not an approved key-scope policy.
         private readonly Dictionary<string, (string Company, string Actor, string Fulfillment, string Line, string Version, string Warehouse, Quantity Quantity, DateTimeOffset Occurrence, ReservationConsumption[] Mapping, DepartureResult Result)> saved = new();
         public async ValueTask<DepartureResult> ExecuteAsync(CompanyId c, ActorId a, FulfillmentId f, FulfillmentLineId l, FulfillmentVersion v, string key, string wh, Quantity q, DateTimeOffset when, IReadOnlyList<ReservationConsumption> mapping, Func<DepartureOwnerFacts, CancellationToken, ValueTask<DepartureResult>> decide, CancellationToken ct)
         {
             if (Unknown) throw new InvalidOperationException();
-            if (saved.TryGetValue(key, out var prior)) return prior.Company == c.Value && prior.Actor == a.Value && prior.Fulfillment == f.Value && prior.Line == l.Value && prior.Version == v.OpaqueValue && prior.Warehouse == wh && prior.Quantity == q && prior.Occurrence == when && prior.Mapping.SequenceEqual(mapping) ? prior.Result with { Replayed = true } : new(DepartureCode.IdempotencyConflict);
+            if (saved.TryGetValue(key, out var prior)) {
+                if (InvokeBeforeReplay) await decide(Facts with { Executable = false },ct);
+                return prior.Company == c.Value && prior.Actor == a.Value && prior.Fulfillment == f.Value && prior.Line == l.Value && prior.Version == v.OpaqueValue && prior.Warehouse == wh && prior.Quantity == q && prior.Occurrence == when && prior.Mapping.SequenceEqual(mapping) ? prior.Result with { Replayed = true } : new(DepartureCode.IdempotencyConflict);
+            }
             if (v.OpaqueValue != "v1") return new(DepartureCode.StaleConflict);
-            Calls++; var r = await decide(Facts, ct);
+            Calls++; var r = await decide(Facts, ct); if (RepeatDecision) r = await decide(Facts, ct);
             if (r.Code == DepartureCode.Success) { var outcome = r with { Version = new("v2") }; saved.Add(key, (c.Value, a.Value, f.Value, l.Value, v.OpaqueValue, wh, q, when, mapping.ToArray(), outcome)); return outcome; }
             return r;
         }
+    }
+    [Fact] public async Task Replay_after_invoked_rejected_callback_is_unknown()
+    {
+        var tx=new Tx();var service=Service(tx);var time=DateTimeOffset.UtcNow;var ct=TestContext.Current.CancellationToken;
+        Assert.Equal(DepartureCode.Success,(await service.ExecuteAsync(new("f"),new("l"),new("v1"),"key","wh",Q(1),time,[],ct)).Code);
+        tx.InvokeBeforeReplay=true;
+        Assert.Equal(DepartureCode.UnknownOutcome,(await service.ExecuteAsync(new("f"),new("l"),new("v1"),"key","wh",Q(1),time,[],ct)).Code);
+    }
+    [Fact] public async Task Fresh_result_after_repeated_callback_is_unknown()
+    {
+        var tx=new Tx { RepeatDecision=true };
+        Assert.Equal(DepartureCode.UnknownOutcome,(await Service(tx).ExecuteAsync(new("f"),new("l"),new("v1"),"key","wh",Q(1),DateTimeOffset.UtcNow,[],TestContext.Current.CancellationToken)).Code);
     }
     private static RecordStockDeparture Service(Tx tx, IFulfillmentDestinationAuthority? destination = null, bool allow = true) => new(new Access(), new Auth(allow), destination ?? new Destination(), tx);
     [Fact] public async Task Valid_partial_departure_replays_original_and_never_reexecutes()

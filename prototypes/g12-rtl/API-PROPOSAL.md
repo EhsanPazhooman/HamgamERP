@@ -39,6 +39,8 @@
 
 **G12 pre-SQL design — PENDING:** Fulfillment plan/warehouse history and Delivery/Document, and Inventory departure/consumption and on-hand read representations are code-only and unregistered. Planned-destination completeness/history, lifecycle persistence and atomic outcomes remain unbound. Security/Instance read models remain in the Host assembly behind separate contexts: ADR-005's approved project graph does not establish a Security persistence module. An owner-approved module placement is required before treating this as the durable boundary.
 
+**Pre-SQL coordination correction:** Departure and Delivery now reject as unknown a transaction result that reports replay after invoking the decision callback, or a fresh success after invoking it more than once. A destination-owner exception is not classified as a business rejection. Controlled provider-free tests verify these paths; durable idempotency, rollback and transaction atomicity remain unverified. Material HTTP endpoints and production React transport remain unbound pending the operation-specific physical API and security approvals; the existing test-only chain is not production integration.
+
 | Physical choice still pending | Supported alternatives and recommendation for review |
 |---|---|
 | Owner schema and identity constraints | Module-owned tables or another owner-controlled representation; recommend owner-scoped models with independently verified constraints. Physical names and isolation are not approved. |

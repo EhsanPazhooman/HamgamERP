@@ -11,22 +11,40 @@ public class RecordSuccessfulDeliveryTests
     private sealed class Access : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("a"), new("c"))); }
     private sealed class Auth(bool allow = true) : IDeliveryAuthorizer { public ValueTask<bool> CanDeliverAsync(IEffectiveContext c, CancellationToken ct) => ValueTask.FromResult(allow); }
     private sealed class Destination(byte[]? content) : IHistoricalDestinationAuthority { public ValueTask<HistoricalDestinationSnapshot?> ReadVerifiedAsync(CompanyId c, FulfillmentId f, CancellationToken ct) => ValueTask.FromResult(content is null ? null : new HistoricalDestinationSnapshot(content)); }
+    private sealed class ThrowingDestination : IHistoricalDestinationAuthority { public ValueTask<HistoricalDestinationSnapshot?> ReadVerifiedAsync(CompanyId c, FulfillmentId f, CancellationToken ct) => throw new InvalidOperationException("provider unavailable"); }
     private static Quantity Q(decimal n) => new(n, new("kg"));
     private sealed class Tx : IDeliveryTransaction
     {
         public DeliveryOwnerFacts Facts = new(new("c"), new("f"), true, false, [new(new("l"), "sl", Q(10), Q(10))], new("delivery"), new("document"), new("number"));
-        public bool Unknown, MissingVersion, Mismatch; public int Calls; private DeliveryResult? saved; private string? request;
+        public bool Unknown, MissingVersion, Mismatch, InvokeBeforeReplay, RepeatDecision; public int Calls; private DeliveryResult? saved; private string? request;
         public async ValueTask<DeliveryResult> ExecuteAsync(CompanyId c, ActorId a, FulfillmentId f, FulfillmentVersion v, string key, string receiver, DateTimeOffset occurrence, Func<DeliveryOwnerFacts, CancellationToken, ValueTask<DeliveryResult>> decide, CancellationToken ct)
         {
             if (Unknown) throw new InvalidOperationException();
             var canonical = $"{c.Value}|{a.Value}|{f.Value}|{v.OpaqueValue}|{key}|{receiver}|{occurrence:O}";
-            if (saved is not null) return canonical == request ? saved with { Replayed = true } : new(DeliveryCode.IdempotencyConflict);
+            if (saved is not null) { if (InvokeBeforeReplay) await decide(Facts with { InProgress = false },ct); return canonical == request ? saved with { Replayed = true } : new(DeliveryCode.IdempotencyConflict); }
             if (v.OpaqueValue != "v1") return new(DeliveryCode.StaleConflict);
-            Calls++; var result = await decide(Facts, ct);
+            Calls++; var result = await decide(Facts, ct); if (RepeatDecision) result = await decide(Facts, ct);
             if (result.Code != DeliveryCode.Success) return result;
             if (Mismatch) return result with { Document = new(new("wrong"), new("number"), new SuccessfulDelivery(new("other"), c, f, receiver, result.Delivery!.Destination, a, occurrence, result.Delivery.Lines)) };
             saved = result with { Version = MissingVersion ? null : new("v2") }; request = canonical; return saved;
         }
+    }
+    [Fact] public async Task Replay_after_invoked_rejected_callback_is_unknown()
+    {
+        var tx=new Tx();var service=Service(tx);var time=DateTimeOffset.UtcNow;var ct=TestContext.Current.CancellationToken;
+        Assert.Equal(DeliveryCode.Success,(await service.ExecuteAsync(new("f"),new("v1"),"key","receiver",time,ct)).Code);
+        tx.InvokeBeforeReplay=true;
+        Assert.Equal(DeliveryCode.UnknownOutcome,(await service.ExecuteAsync(new("f"),new("v1"),"key","receiver",time,ct)).Code);
+    }
+    [Fact] public async Task Fresh_result_after_repeated_callback_is_unknown()
+    {
+        var tx=new Tx { RepeatDecision=true };
+        Assert.Equal(DeliveryCode.UnknownOutcome,(await Service(tx).ExecuteAsync(new("f"),new("v1"),"key","receiver",DateTimeOffset.UtcNow,TestContext.Current.CancellationToken)).Code);
+    }
+    [Fact] public async Task Destination_provider_failure_is_not_a_business_rejection()
+    {
+        var tx=new Tx();var service=new RecordSuccessfulDelivery(new Access(),new Auth(),new ThrowingDestination(),tx);
+        Assert.Equal(DeliveryCode.UnknownOutcome,(await service.ExecuteAsync(new("f"),new("v1"),"key","receiver",DateTimeOffset.UtcNow,TestContext.Current.CancellationToken)).Code);
     }
     private static RecordSuccessfulDelivery Service(Tx tx, byte[]? address = null, bool allow = true) => new(new Access(), new Auth(allow), new Destination(address ?? [1, 2]), tx);
     [Fact] public async Task Fully_departed_creates_matching_document_and_replays_original_outcome()
