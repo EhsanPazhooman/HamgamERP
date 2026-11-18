@@ -24,9 +24,9 @@ public class LifecycleTests
         private readonly object gate = new();
         private VersionedRelationship row = new(new CustomerRelationship(Id, Party, Company), new("0"));
         private readonly Dictionary<(CompanyId, string), (LifecycleRequest Request, LifecycleOutcome? Outcome)> keys = [];
-        public bool FailBeforeCommit; public bool FailAfterCommit;
+        public bool FailBeforeCommit; public bool FailAfterCommit; public bool ReturnWrongId;
         public void Start(string key, LifecycleRequest request) { lock (gate) keys.Add((Company, key), (request, null)); }
-        public ValueTask<VersionedRelationship?> ReadAsync(CompanyId c, CustomerRelationshipId id, CancellationToken ct) { lock (gate) return ValueTask.FromResult<VersionedRelationship?>(row.Relationship.Company == c && row.Relationship.Id == id ? row : null); }
+        public ValueTask<VersionedRelationship?> ReadAsync(CompanyId c, CustomerRelationshipId id, CancellationToken ct) { lock (gate) return ValueTask.FromResult<VersionedRelationship?>(row.Relationship.Company == c && (ReturnWrongId || row.Relationship.Id == id) ? row : null); }
         public ValueTask<LifecycleOutcome> ExecuteAsync(CompanyId c, ActorId actor, string key, LifecycleRequest request, TimeProvider clock, CancellationToken ct)
         {
             lock (gate)
@@ -54,6 +54,12 @@ public class LifecycleTests
     {
         public Fake Store = new();
         public PartyLifecycleService Service(CompanyId? c = null, bool allowed = true, bool context = true) => new(new Accessor(context ? new Context(Actor, c ?? Company) : null), new Authorizer(allowed), Store, new Clock());
+    }
+    [Fact] public async Task EligibilityRejectsAnotherRelationshipReturnedByStore()
+    {
+        var f = new Fixture(); f.Store.ReturnWrongId = true;
+        var result = await f.Service().EligibilityAsync(new("other"), TestContext.Current.CancellationToken);
+        Assert.Equal(LifecycleResultCode.NotFound, result.Code); Assert.Null(result.Value);
     }
     [Fact] public async Task L01_L02_L03_L04_L19_L23_TransitionsPreserveIdentityParticipantsAndAttributedHistory()
     {

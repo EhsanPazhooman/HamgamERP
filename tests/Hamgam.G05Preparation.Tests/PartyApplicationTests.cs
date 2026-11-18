@@ -26,10 +26,10 @@ public class PartyApplicationTests
     {
         private readonly object gate = new();
         private readonly List<CustomerRelationship> rows = [];
-        public int Calls;
+        public int Calls; public bool ReturnWrongId;
         public int Count { get { lock (gate) return rows.Count; } }
         public void Seed(CustomerRelationship row) { lock (gate) rows.Add(row); }
-        public ValueTask<CustomerRelationship?> FindByIdAsync(CompanyId c, CustomerRelationshipId id, CancellationToken ct) { lock (gate) { Calls++; return ValueTask.FromResult(rows.SingleOrDefault(x => x.Company == c && x.Id == id)); } }
+        public ValueTask<CustomerRelationship?> FindByIdAsync(CompanyId c, CustomerRelationshipId id, CancellationToken ct) { lock (gate) { Calls++; return ValueTask.FromResult(rows.SingleOrDefault(x => x.Company == c && (ReturnWrongId || x.Id == id))); } }
         public ValueTask<CustomerRelationship?> FindByPartyAsync(CompanyId c, PartyReference p, CancellationToken ct) { lock (gate) { Calls++; return ValueTask.FromResult(rows.SingleOrDefault(x => x.Company == c && x.Party == p)); } }
         public ValueTask<IReadOnlyList<CustomerRelationship>> ListAsync(CompanyId c, CustomerRelationshipState? state, int limit, CancellationToken ct) { lock (gate) { Calls++; return ValueTask.FromResult<IReadOnlyList<CustomerRelationship>>(rows.Where(x => x.Company == c && (state is null || x.State == state)).OrderBy(x => x.Id.Value, StringComparer.Ordinal).Take(limit).ToArray()); } }
         public ValueTask<CreateRelationshipStoreResult> TryCreateAsync(CustomerRelationship row, CancellationToken ct) { lock (gate) { Calls++; if (rows.Any(x => x.Company == row.Company && x.Party == row.Party)) return ValueTask.FromResult(CreateRelationshipStoreResult.DuplicatePair); if (rows.Any(x => x.Id == row.Id)) return ValueTask.FromResult(CreateRelationshipStoreResult.DuplicateId); rows.Add(row); return ValueTask.FromResult(CreateRelationshipStoreResult.Created); } }
@@ -38,6 +38,12 @@ public class PartyApplicationTests
     {
         public Store Store = new(); public References References = new(); public Ids Ids = new();
         public PartyApplicationService Service(CompanyId? company = null, bool allowed = true) => new(new Accessor(new Context(new ActorId("actor"), company ?? A)), new Authorizer(allowed), References, Store, Ids);
+    }
+    [Fact] public async Task ReadRejectsAnotherRelationshipReturnedByStore()
+    {
+        var f = new Fixture(); f.Store.Seed(new(new("actual"), Person, A)); f.Store.ReturnWrongId = true;
+        var result = await f.Service().ReadAsync(new("requested"), TestContext.Current.CancellationToken);
+        Assert.Equal(PartyResultCode.NotFound, result.Code); Assert.Null(result.Value);
     }
     [Fact] public async Task A01_A02_MissingContextPreventsAccess() { var f = new Fixture(); var s = new PartyApplicationService(new Accessor(null), new Authorizer(true), f.References, f.Store, f.Ids); Assert.Equal(PartyResultCode.ContextUnavailable, (await s.CreateAsync(Person, ct: TestContext.Current.CancellationToken)).Code); Assert.Equal(PartyResultCode.ContextUnavailable, (await s.ListAsync(1, ct: TestContext.Current.CancellationToken)).Code); Assert.Equal(0, f.Store.Calls); Assert.Equal(0, f.References.Calls); }
     [Fact] public async Task A03_DeniedOrMissingAuthorizerPreventsMutation() { var f = new Fixture(); Assert.Equal(PartyResultCode.Forbidden, (await f.Service(allowed:false).CreateAsync(Person, ct: TestContext.Current.CancellationToken)).Code); var s = new PartyApplicationService(new Accessor(new Context(new ActorId("a"), A)), null, f.References, f.Store, f.Ids); Assert.Equal(PartyResultCode.Forbidden, (await s.CreateAsync(Person, ct: TestContext.Current.CancellationToken)).Code); Assert.Equal(0, f.Store.Calls); Assert.Equal(0, f.References.Calls); }

@@ -53,7 +53,7 @@ public sealed class PartyApplicationService(IEffectiveContextAccessor? contexts,
         var (context, error) = await Access(PartyOperation.ReadRelationships, ct);
         if (context is null) return new(error);
         var found = await store.FindByIdAsync(context.Company, id, ct);
-        return found is null || found.Company != context.Company ? new(PartyResultCode.NotFound) : new(PartyResultCode.Success, View(found));
+        return found is null || found.Company != context.Company || found.Id != id ? new(PartyResultCode.NotFound) : new(PartyResultCode.Success, View(found));
     }
     public async ValueTask<PartyResult<IReadOnlyList<RelationshipView>>> ListAsync(int limit, CustomerRelationshipState? state = null, CancellationToken ct = default)
     {

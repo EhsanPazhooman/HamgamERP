@@ -45,7 +45,7 @@ public sealed class PartyLifecycleService(IEffectiveContextAccessor? contexts, I
         try
         {
             var row = await transactions.ReadAsync(context.Company, id, ct);
-            if (row is null || row.Relationship.Company != context.Company) return new(LifecycleResultCode.NotFound);
+            if (row is null || row.Relationship.Company != context.Company || row.Relationship.Id != id) return new(LifecycleResultCode.NotFound);
             var r = row.Relationship;
             return new(LifecycleResultCode.Success, new(row, r.CanCaptureOpenOrder, r.CanAcceptNewOrder, r.CanCreateEffectiveCommitment, true, r.History, "Unavailable: Sales and Fulfillment operational history requires owner-module integration."));
         }
