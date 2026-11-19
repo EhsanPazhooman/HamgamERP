@@ -43,8 +43,10 @@ builder.Services.AddScoped(services => {
     var reservationAuthority=services.GetService<IFulfillmentInventoryReservationAuthority>();
     var cancellation=replay is not null && reservationAuthority is not null
         ? new SqlFulfillmentCancellationCoordinator(replay,reservationAuthority,services.GetService<TimeProvider>() ?? TimeProvider.System) : null;
+    var deliveryOwner=services.GetService<IFulfillmentDeliveryCoordinator>();
+    var delivery=deliveryOwner is null ? null : new SqlFulfillmentDeliveryCoordinator(deliveryOwner);
     return new SqlFulfillmentPlanBinding(services.GetRequiredService<SqlFulfillmentPlanStore>(),
-        services.GetService<IFulfillmentPlanningOwnerCoordinator>(),services.GetService<IFulfillmentWarehouseChangeGuard>(),cancellation,services.GetService<IFulfillmentDeliveryCoordinator>());
+        services.GetService<IFulfillmentPlanningOwnerCoordinator>(),services.GetService<IFulfillmentWarehouseChangeGuard>(),cancellation,delivery);
 });
 builder.Services.AddScoped<IFulfillmentPlanReader>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
 builder.Services.AddScoped<IDeliveryHistoryReader>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());

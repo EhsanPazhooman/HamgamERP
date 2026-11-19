@@ -39,6 +39,8 @@ public interface IFulfillmentCancellationCoordinator
     Task CompleteAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string reason,PlannedFulfillment outcome,FulfillmentVersion resultVersion,CancellationToken ct);
 }
 // All facts, replay and number ownership must be established in the supplied transaction.
+// ValidateAsync must verify the destination snapshot, Product provenance, and that
+// Inventory departure storage is complete and authoritative for this Fulfillment.
 public sealed record FulfillmentDeliveryOwnerMaterial(DeliveryOwnerFacts Facts,byte[] NumberKeyHash);
 public interface IFulfillmentDeliveryCoordinator
 {

@@ -5,6 +5,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Hamgam.G09Foundation.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\Foundation\Hamgam.Foundation.Contracts\Hamgam.Foundation.Contracts.csproj" />
     <ProjectReference Include="..\..\Modules\Party\Hamgam.Party\Hamgam.Party.csproj" />
     <ProjectReference Include="..\..\Modules\Product\Hamgam.Product\Hamgam.Product.csproj" />

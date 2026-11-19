@@ -199,6 +199,21 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
             result.Add(await ReadInsideAsync(company,new(Unkey(row.Id)),ct) ?? throw new InvalidOperationException("Departure history changed within transaction."));
         await tx.CommitAsync(ct); return result.AsReadOnly();
     }
+    // The Fulfillment owner must hold its header lock before calling this method.
+    // Serializable range locks protect the complete set of Inventory departure facts
+    // until the shared material transaction commits or rolls back.
+    public async Task<IReadOnlyList<StockDeparture>> ReadFulfillmentHistoryAsync(DbTransaction transaction,CompanyId company,string fulfillment,CancellationToken ct=default)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable)
+            throw new InvalidOperationException("The shared Inventory serializable transaction is required.");
+        var owner=Key(company.Value); var source=Key(fulfillment);
+        var rows=await db.Departures.AsNoTracking().Where(x=>x.Company==owner && x.Fulfillment==source).ToArrayAsync(ct);
+        var result=new List<StockDeparture>(rows.Length);
+        foreach(var row in rows.OrderBy(x=>x.OccurredAt).ThenBy(x=>Convert.ToBase64String(x.Id),StringComparer.Ordinal))
+            result.Add(await ReadInsideAsync(company,new(Unkey(row.Id)),ct) ?? throw new InvalidOperationException("Departure history changed within transaction."));
+        return result.AsReadOnly();
+    }
     private async Task<StockDeparture?> ReadInsideAsync(CompanyId company,StockDepartureId id,CancellationToken ct)
     {
         var owner=Key(company.Value); var key=Key(id.Value);

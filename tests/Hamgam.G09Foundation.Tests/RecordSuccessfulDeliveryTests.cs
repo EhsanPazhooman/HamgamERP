@@ -3,10 +3,26 @@ using Hamgam.Application.Party;
 using Hamgam.Application.Security;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Domain;
+using Hamgam.Inventory.Domain;
 using Xunit;
 
 public class RecordSuccessfulDeliveryTests
 {
+    [Fact] public void Transaction_departure_material_is_scoped_and_summed_per_line()
+    {
+        var company=new CompanyId("c");
+        var plan=PlannedFulfillment.Restore(new("f"),new("n"),company,"so","wh",
+            [new(new("l1"),"sl1",Q(2)),new(new("l2"),"sl2",Q(3))],[],null);
+        StockDeparture D(string id,string line,decimal amount,string warehouse="wh",string owner="c") =>
+            new(new(id),new(owner),"f",line,"good",warehouse,Q(amount),new("a"),DateTimeOffset.UnixEpoch,[]);
+        var facts=SqlFulfillmentDeliveryCoordinator.MapDepartureFacts(company,plan,[D("d1","l1",2),D("d2","l2",2)]);
+        Assert.Equal(2,facts[0].Departed.Amount); Assert.Equal(2,facts[1].Departed.Amount);
+        Assert.Throws<InvalidOperationException>(()=>DeliveryEligibility.Calculate("receiver",facts.Select(x=>new DeliveryLineInput(x.Id,x.Allocated,x.Departed))));
+        Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentDeliveryCoordinator.MapDepartureFacts(company,plan,[D("d3","l1",1,"other")]));
+        Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentDeliveryCoordinator.MapDepartureFacts(company,plan,[D("d4","l1",1,owner:"foreign")]));
+        var differentGood=new StockDeparture(new("d5"),company,"f","l1","other-good","wh",Q(1),new("a"),DateTimeOffset.UnixEpoch,[]);
+        Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentDeliveryCoordinator.MapDepartureFacts(company,plan,[D("d6","l1",1),differentGood]));
+    }
     private sealed record Context(ActorId Actor, CompanyId Company) : IEffectiveContext;
     private sealed class Access : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("a"), new("c"))); }
     private sealed class Auth(bool allow = true) : IDeliveryAuthorizer { public ValueTask<bool> CanDeliverAsync(IEffectiveContext c, CancellationToken ct) => ValueTask.FromResult(allow); }
