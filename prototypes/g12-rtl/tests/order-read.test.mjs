@@ -10,6 +10,9 @@ test('read client validates scoped typed identities, facts and owner versions',a
   assert.deepEqual(seen.map(x=>x[0]),['/candidate/customer-orders/co','/candidate/sales-orders/so']); assert.equal(seen[0][1].headers,undefined);
   const foreign=new OrderReadClient(async()=>Response.json({...customer,ref:{...customer.ref,companyId:'other'}}),'c'); assert.equal((await foreign.customer('co')).code,'TechnicalFailure');
   const missing=new OrderReadClient(async()=>Response.json({...customer,version:''}),'c'); assert.equal((await missing.customer('co')).code,'TechnicalFailure');
+  const noNumber=new OrderReadClient(async()=>Response.json({...customer,facts:{...customer.facts,businessNumber:' '}}),'c'); assert.equal((await noNumber.customer('co')).code,'TechnicalFailure');
+  const line={lineId:'l',productId:'p',quantity:{amount:'1',uom:'kg'}};
+  const duplicate=new OrderReadClient(async()=>Response.json({...customer,facts:{...customer.facts,lines:[line,line]}}),'c'); assert.equal((await duplicate.customer('co')).code,'TechnicalFailure');
   const unpriced=new OrderReadClient(async()=>Response.json({...sales,facts:{...sales.facts,state:'Committed'}}),'c'); assert.equal((await unpriced.sales('so')).code,'TechnicalFailure');
 });
 test('read client distinguishes unauthenticated, forbidden, missing and unavailable',async()=>{

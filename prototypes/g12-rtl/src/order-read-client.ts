@@ -23,14 +23,14 @@ export class OrderReadClient {
   }
   async customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>> {
     const r=await this.get<CustomerOrderFacts>(`/candidate/customer-orders/${encodeURIComponent(id)}`,id,'CustomerOrder',signal);
-    if(r.kind==='success' && (!['Open','Accepted','Rejected'].includes(r.value.facts.state) || !this.ref(r.value.facts.relationship,'CustomerRelationship') || !this.lines(r.value.facts.lines))) return {kind:'failure',code:'TechnicalFailure'};
+    if(r.kind==='success' && (!['Open','Accepted','Rejected'].includes(r.value.facts.state) || typeof r.value.facts.businessNumber!=='string' || !r.value.facts.businessNumber.trim() || !this.ref(r.value.facts.relationship,'CustomerRelationship') || !this.lines(r.value.facts.lines) || new Set(r.value.facts.lines.map(l=>l.lineId)).size!==r.value.facts.lines.length)) return {kind:'failure',code:'TechnicalFailure'};
     return r;
   }
   async sales(id:string,signal?:AbortSignal):Promise<OrderReadResult<SalesOrderFacts>> {
     const r=await this.get<SalesOrderFacts>(`/candidate/sales-orders/${encodeURIComponent(id)}`,id,'SalesOrder',signal);
     if(r.kind==='success') {
       const f=r.value.facts; const derived=f.source!=null;
-      if(!['Draft','Committed'].includes(f.state) || !f.businessNumber || !this.ref(f.relationship,'CustomerRelationship') ||
+      if(!['Draft','Committed'].includes(f.state) || typeof f.businessNumber!=='string' || !f.businessNumber.trim() || !this.ref(f.relationship,'CustomerRelationship') ||
         (derived && !this.ref(f.source!,'CustomerOrder')) || !this.lines(f.lines) || (derived && f.lines.length===0) ||
         (f.state==='Committed' && f.lines.length===0) || new Set(f.lines.map(l=>l.lineId)).size!==f.lines.length ||
         (derived && new Set(f.lines.map(l=>l.sourceLineId)).size!==f.lines.length) ||
@@ -46,6 +46,6 @@ export class OrderReadClient {
     }
     return r;
   }
-  private ref(r:OrderReadRef,type:OrderReadRef['objectType']):boolean { return !!r && r.companyId===this.expectedCompany && r.objectType===type && !!r.id; }
+  private ref(r:OrderReadRef,type:OrderReadRef['objectType']):boolean { return !!r && r.companyId===this.expectedCompany && r.objectType===type && typeof r.id==='string' && !!r.id.trim(); }
   private lines(lines:ReadonlyArray<{lineId:string;productId:string;quantity:OrderQuantity}>):boolean { return Array.isArray(lines) && lines.every(l=>!!l && !!l.lineId && !!l.productId && !!l.quantity && typeof l.quantity.amount==='string' && /^(0|[1-9]\d*)(\.\d+)?$/.test(l.quantity.amount) && !!l.quantity.uom); }
 }
