@@ -13,13 +13,62 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace Hamgam.Sales.Persistence;
 
 public enum SqlMaintenanceStatus { Committed, NotFound, Stale, Rejected, InvalidReference, TechnicalFailure, UnknownOutcome }
-public sealed record SqlMaintenanceResult(SqlMaintenanceStatus Status, CustomerOrder? Order = null);
+public sealed record SqlMaintenanceResult(SqlMaintenanceStatus Status, CustomerOrder? Order = null, CustomerOrderVersion? Version = null);
 
 // Unregistered candidate: reference validation must use the supplied transaction,
 // including Party, Product and any required UoM facts. The caller must authorize
 // Company and Actor independently. This class owns and commits its transaction.
 public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
 {
+    // Replay, eligibility and result retention are supplied by approved owner
+    // bindings and must use this transaction. This writer never chooses their policy.
+    public async Task<SqlMaintenanceResult> AcceptAsync(CompanyId company, CustomerOrderId id, CustomerOrderVersion version,
+        Func<DbTransaction,CancellationToken,Task<bool>> begin,
+        Func<CustomerOrder,CancellationToken,Task<CustomerOrder?>> decide,
+        Func<DbTransaction,CustomerOrder,CancellationToken,Task<bool>> validate,
+        Func<DbTransaction,CustomerOrder,CustomerOrderVersion,CancellationToken,Task> complete,CancellationToken ct=default)
+    {
+        ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(version);
+        ArgumentNullException.ThrowIfNull(begin); ArgumentNullException.ThrowIfNull(decide); ArgumentNullException.ThrowIfNull(validate); ArgumentNullException.ThrowIfNull(complete);
+        if(string.IsNullOrWhiteSpace(version.OpaqueValue)) throw new ArgumentException("Version is required.",nameof(version));
+        if(db.Database.CurrentTransaction is not null || db.ChangeTracker.Entries().Any()) throw new InvalidOperationException("An empty context without an active transaction is required.");
+        var committing=false;
+        try
+        {
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct); var sql=tx.GetDbTransaction();
+            if(!await begin(sql,ct)) return new(SqlMaintenanceStatus.Rejected);
+            var owner=InternalIdentityKeyV1.Encode(company.Value); var key=InternalIdentityKeyV1.Encode(id.Value);
+            var header=await db.Headers.SingleOrDefaultAsync(x=>x.Company==owner && x.Id==key,ct);
+            if(header is null) return new(SqlMaintenanceStatus.NotFound);
+            var lines=await db.Lines.Where(x=>x.OrderId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
+            var facts=await db.Facts.AsNoTracking().Where(x=>x.OrderId==key).ToArrayAsync(ct);
+            var current=CustomerOrderReadMaterialMapper.Restore(SqlCustomerOrderReader.RestoreMaterial(header,lines,facts));
+            if(!StringComparer.Ordinal.Equals(current.Version.OpaqueValue,version.OpaqueValue)) return new(SqlMaintenanceStatus.Stale);
+            if(current.Order.State!=CustomerOrderState.Open) return new(SqlMaintenanceStatus.Rejected);
+            var accepted=await decide(current.Order,ct); if(accepted is null) return new(SqlMaintenanceStatus.Rejected);
+            if(accepted.Company!=company || accepted.Id!=id || accepted.State!=CustomerOrderState.Accepted || accepted.Acceptance is null ||
+                accepted.Relationship!=current.Order.Relationship || accepted.BusinessNumber!=current.Order.BusinessNumber || !accepted.Lines.SequenceEqual(current.Order.Lines))
+                throw new InvalidOperationException("Acceptance must preserve source material and record the decision.");
+            if(!await validate(sql,accepted,ct)) return new(SqlMaintenanceStatus.InvalidReference);
+            CustomerOrderWritePreparation.Stage(db,header,lines,facts,company,id,version,accepted);
+            await db.SaveChangesAsync(ct);
+            var savedHeader=await db.Headers.AsNoTracking().SingleAsync(x=>x.Company==owner && x.Id==key,ct);
+            var savedLines=await db.Lines.AsNoTracking().Where(x=>x.OrderId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
+            var savedFacts=await db.Facts.AsNoTracking().Where(x=>x.OrderId==key).ToArrayAsync(ct);
+            var saved=CustomerOrderReadMaterialMapper.Restore(SqlCustomerOrderReader.RestoreMaterial(savedHeader,savedLines,savedFacts));
+            if(saved.Order.Id!=accepted.Id || saved.Order.Company!=company || saved.Order.State!=CustomerOrderState.Accepted || saved.Order.Acceptance!=accepted.Acceptance ||
+                saved.Order.BusinessNumber!=accepted.BusinessNumber || saved.Order.Relationship!=accepted.Relationship || !saved.Order.Lines.SequenceEqual(accepted.Lines) || string.IsNullOrWhiteSpace(saved.Version.OpaqueValue))
+                throw new InvalidOperationException("Acceptance readback differs from the decision.");
+            await complete(sql,saved.Order,saved.Version,ct);
+            await db.SaveChangesAsync(ct);
+            committing=true; await tx.CommitAsync(ct);
+            return new(SqlMaintenanceStatus.Committed,saved.Order,saved.Version);
+        }
+        catch(DbUpdateConcurrencyException) when(!committing) { return new(SqlMaintenanceStatus.Stale); }
+        catch(OperationCanceledException) when(!committing) { throw; }
+        catch(Exception) { return new(committing?SqlMaintenanceStatus.UnknownOutcome:SqlMaintenanceStatus.TechnicalFailure); }
+        finally { db.ChangeTracker.Clear(); }
+    }
     public async Task<SqlMaintenanceResult> ExecuteAsync(CompanyId company, CustomerOrderId id,
         CustomerOrderVersion version, Func<CustomerOrder, CancellationToken, Task<CustomerOrder?>> change,
         Func<DbTransaction, CustomerOrder, CancellationToken, Task<bool>> validateReferences, CancellationToken ct = default)

@@ -25,12 +25,24 @@ builder.Services.AddScoped<IWarehouseStore,EfWarehouseStore>();
 // Concrete services are available for controlled composition only; no writer contract or route is bound.
 builder.Services.AddScoped<SqlCustomerOrderCreator>();
 builder.Services.AddScoped<CoordinatedCustomerOrderCreator>();
+builder.Services.AddSingleton<ICustomerOrderIdGenerator,CustomerOrderIdGenerator>();
+builder.Services.AddScoped(services => new CreateEmptyCustomerOrder(services.GetService<IEffectiveContextAccessor>(),services.GetService<ISalesCreateAuthorizer>(),
+    services.GetRequiredService<ICustomerRelationshipStore>(),services.GetService<ICustomerOrderNumberIssuer>(),services.GetRequiredService<ICustomerOrderIdGenerator>(),services.GetService<ICustomerOrderStore>(),services.GetRequiredService<IProductStore>()));
 builder.Services.AddScoped<SqlCustomerOrderReader>();
 builder.Services.AddScoped<ICustomerOrderReader>(services => services.GetRequiredService<SqlCustomerOrderReader>());
 builder.Services.AddScoped<ICustomerOrderReadMaterialSource>(services => services.GetRequiredService<SqlCustomerOrderReader>());
 // These components are resolvable for controlled composition. No route is mapped;
 // absent identity, operation authorization, number issuance and UoM remain fail-closed.
 builder.Services.AddScoped(services => new SqlCustomerOrderMaintenanceReferenceValidator(services.GetService<ICustomerOrderUnitReferenceValidator>()));
+builder.Services.AddScoped<SqlCustomerOrderMaintenance>();
+builder.Services.AddScoped<ICustomerOrderMaintenanceTransaction>(services => new SqlCustomerOrderMaintenanceAdapter(services.GetRequiredService<SqlCustomerOrderMaintenance>(),services.GetRequiredService<SqlCustomerOrderMaintenanceReferenceValidator>()));
+builder.Services.AddScoped<CustomerOrderActions>(services => {
+    var context=services.GetService<IEffectiveContextAccessor>(); var coordinator=services.GetService<ICustomerOrderAcceptanceCoordinator>();
+    if(context is null || coordinator is null) return null!;
+    var acceptance=new SqlCustomerOrderAcceptanceAdapter(services.GetRequiredService<SqlCustomerOrderMaintenance>(),context,coordinator);
+    return new CustomerOrderActions(context,services.GetService<ISalesOrderActionAuthorizer>(),services.GetRequiredService<ICustomerRelationshipStore>(),services.GetRequiredService<IProductStore>(),
+        services.GetService<ICustomerOrderAcceptancePrerequisites>(),services.GetRequiredService<ICustomerOrderMaintenanceTransaction>(),acceptance,services.GetService<TimeProvider>() ?? TimeProvider.System);
+});
 builder.Services.AddScoped<ISalesDraftReferenceValidator, SqlSalesDraftReferenceValidator>();
 builder.Services.AddScoped<SqlSalesDraftStore>();
 builder.Services.AddScoped<SqlSalesDraftBinding>();
@@ -42,7 +54,8 @@ builder.Services.AddScoped(services => new CreateDirectSalesDraft(services.GetSe
     services.GetRequiredService<SqlSalesDraftStore>(), services.GetService<ISalesDraftNumberIssuer>() ??
         (services.GetService<ISalesDraftNumberPolicy>() is { } policy ? new SqlSalesDraftNumberIssuer(services.GetRequiredService<SalesOrderPersistenceContext>(), policy) : null)));
 builder.Services.AddScoped(services => {
-    var issuer=services.GetService<ISalesDraftNumberIssuer>(); var replay=services.GetService<ISalesMaterialReplayStore>(); var guard=services.GetService<ISalesMaterialTransactionGuard>();
+    var issuer=services.GetService<ISalesDraftNumberIssuer>() ?? (services.GetService<ISalesDraftNumberPolicy>() is { } policy ? new SqlSalesDraftNumberIssuer(services.GetRequiredService<SalesOrderPersistenceContext>(),policy) : null);
+    var replay=services.GetService<ISalesMaterialReplayStore>(); var guard=services.GetService<ISalesMaterialTransactionGuard>();
     IDerivedOrderTransaction? tx=issuer is not null && replay is not null && guard is not null ? new SqlDeriveSalesOrderTransaction(services.GetRequiredService<SalesOrderPersistenceContext>(),services.GetRequiredService<SqlSalesDraftStore>(),issuer,replay,guard) : null;
     return new DeriveSalesOrder(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDerivedOrderAuthorizer>(),services.GetRequiredService<ICustomerRelationshipStore>(),services.GetRequiredService<IProductStore>(),tx);
 });
@@ -112,3 +125,8 @@ app.Run(context =>
 });
 
 app.Run();
+
+internal sealed class CustomerOrderIdGenerator : ICustomerOrderIdGenerator
+{
+    public Hamgam.Sales.Domain.CustomerOrderId NewId() => new(Guid.NewGuid().ToString("N"));
+}

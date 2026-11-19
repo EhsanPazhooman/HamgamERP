@@ -62,7 +62,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     public async Task<IActionResult> Accept(string id,VersionedCommand request,CancellationToken ct)
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<CustomerOrderActions>(); if(service is null) return Result("TechnicalFailure");
-        try { var r=await service.AcceptAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null?null:new { id=r.Order.Id.Value,replayed=r.Replayed }); }
+        try { var r=await service.AcceptAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("customer-orders/{id}/derive-sales-order")]

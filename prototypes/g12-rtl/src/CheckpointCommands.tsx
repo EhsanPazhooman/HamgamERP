@@ -31,7 +31,7 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
       const [path,body]=routes[action]; const response=await this.send(`/candidate/checkpoint/${path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const value=await response.json().catch(()=>null) as Record<string,unknown>|null;
       if(response.ok && value && typeof value==='object') {
-        const required=action==='deliver'?['deliveryId','documentId','number','version']:action==='create'?['id','number']:action==='accept'?['id']:action==='derive' || action==='plan'?['id','number','version']:['id','version'];
+        const required=action==='deliver'?['deliveryId','documentId','number','version']:action==='create'?['id','number']:action==='derive' || action==='plan'?['id','number','version']:['id','version'];
         if(required.every(name=>typeof value[name]==='string' && (value[name] as string).trim())) return {kind:'success',body:value};
         return {kind:'failure',code:'UnknownOutcome'};
       }

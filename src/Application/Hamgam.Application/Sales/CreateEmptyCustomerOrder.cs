@@ -24,7 +24,7 @@ public sealed record CreateCustomerOrderResult(CreateCustomerOrderCode Code, Cus
 
 // SAL-01 candidate. No production authorization, issuer or storage binding is supplied.
 public sealed class CreateEmptyCustomerOrder(IEffectiveContextAccessor? contexts, ISalesCreateAuthorizer? authorizer,
-    ICustomerRelationshipStore relationships, ICustomerOrderNumberIssuer issuer, ICustomerOrderIdGenerator ids, ICustomerOrderStore store, IProductStore? products = null)
+    ICustomerRelationshipStore relationships, ICustomerOrderNumberIssuer? issuer, ICustomerOrderIdGenerator ids, ICustomerOrderStore? store, IProductStore? products = null)
 {
     // Separate, unbound candidate; the host remains deny-all. SQL integration and
     // transaction-consistent owner contracts must be verified before registration.
@@ -87,6 +87,7 @@ public sealed class CreateEmptyCustomerOrder(IEffectiveContextAccessor? contexts
         if (context?.Actor is null || context.Company is null) return new(CreateCustomerOrderCode.ContextUnavailable);
         if (authorizer is null || !await authorizer.CanCreateCustomerOrderAsync(context, ct)) return new(CreateCustomerOrderCode.Unauthorized);
         if (relationshipId is null || initialLines is null) return new(CreateCustomerOrderCode.InvalidInput);
+        if (issuer is null || store is null) return new(CreateCustomerOrderCode.TechnicalFailure);
         try
         {
             var lines = initialLines.ToArray();

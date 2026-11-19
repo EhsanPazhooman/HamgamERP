@@ -113,9 +113,17 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
         }
         db.Requests.Add(new SalesCreateRequest { Company = companyKey, KeyHash = hash, KeyBytes = keyBytes, RequestBytes = requestBytes, OrderId = idBytes, CommittedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync(ct);
+        // Read the owner's rows within the same transaction before committing.
+        // This establishes that the staged header and complete line set agree with
+        // the decided result; it is not evidence that the later commit succeeded.
+        var expected=Construct(orderId.Value, company, relationship, number, snapshot);
+        var saved=await FindOpenByIdAsync(company,orderId,ct);
+        if(saved is null || saved.Id!=expected.Id || saved.Company!=expected.Company || saved.Relationship!=expected.Relationship ||
+            saved.BusinessNumber!=expected.BusinessNumber || saved.State!=CustomerOrderState.Open || !saved.Lines.SequenceEqual(expected.Lines))
+            throw new InvalidOperationException("Customer Order owner readback differs from the creation result.");
         if (owned is null) return new(AtomicOrderCreateStatus.PendingCommit);
         await owned.CommitAsync(ct);
-        return new(AtomicOrderCreateStatus.Created, Construct(orderId.Value, company, relationship, number, snapshot));
+        return new(AtomicOrderCreateStatus.Created, saved);
     }
 
     private static CustomerOrder Construct(string id, CompanyId company, CustomerRelationshipReference relationship, long number, CustomerOrderLine[] lines)

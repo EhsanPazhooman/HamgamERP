@@ -26,7 +26,7 @@ public interface ICustomerOrderAcceptancePrerequisites
     ValueTask<bool> IsSatisfiedAsync(IEffectiveContext context, CustomerOrder order, CancellationToken ct);
 }
 public enum CustomerOrderActionCode { Success, ContextUnavailable, Unauthorized, InvalidInput, NotFound, BusinessPrecondition, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome }
-public sealed record CustomerOrderActionResult(CustomerOrderActionCode Code, CustomerOrder? Order = null, bool Replayed = false);
+public sealed record CustomerOrderActionResult(CustomerOrderActionCode Code, CustomerOrder? Order = null, bool Replayed = false, CustomerOrderVersion? Version = null);
 public enum CustomerOrderEditKind { ChangeRelationship, AddLine, EditLine, DeleteLine }
 public sealed record CustomerOrderEdit(CustomerOrderEditKind Kind, CustomerRelationshipReference? Relationship = null, CustomerOrderLine? Line = null, CustomerOrderLineId? LineId = null);
 

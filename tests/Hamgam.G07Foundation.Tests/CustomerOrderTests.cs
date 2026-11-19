@@ -80,6 +80,13 @@ public sealed class CustomerOrderTests
         var failed = await f.Service().ExecuteAtomicAsync(new("relationship"), [], "another-key", atomic, TestContext.Current.CancellationToken);
         Assert.Equal(CreateCustomerOrderCode.RelationshipNotFound, failed.Code);
     }
+    [Fact] public async Task Atomic_create_does_not_require_the_non_atomic_writer_or_issuer()
+    {
+        var f=new Fixture(); var atomic=new AtomicCandidate();
+        var service=new CreateEmptyCustomerOrder(new Access(new Context(new("actor"),A)),new Auth(true),f.Relationships,null,f.Ids,null);
+        Assert.Equal(CreateCustomerOrderCode.Success,(await service.ExecuteAtomicAsync(new("relationship"),[],"key",atomic,TestContext.Current.CancellationToken)).Code);
+        Assert.Equal(CreateCustomerOrderCode.TechnicalFailure,(await service.ExecuteAsync(new("relationship"),TestContext.Current.CancellationToken)).Code);
+    }
     [Fact] public async Task Atomic_create_does_not_report_success_before_caller_commit()
     {
         var f = new Fixture(); var atomic = new AtomicCandidate { Pending = true };

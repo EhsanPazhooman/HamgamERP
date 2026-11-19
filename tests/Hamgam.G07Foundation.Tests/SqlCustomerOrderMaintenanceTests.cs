@@ -1,6 +1,9 @@
 using Hamgam.Foundation.Contracts;
 using Hamgam.Application.Sales;
+using Hamgam.Application.Party;
+using Hamgam.Application.Security;
 using Hamgam.Sales.Contracts;
+using Hamgam.Sales.Domain;
 using Hamgam.Sales.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -9,6 +12,14 @@ using Xunit;
 
 public sealed class SqlCustomerOrderMaintenanceTests
 {
+    private sealed record Context(ActorId Actor,CompanyId Company) : IEffectiveContext;
+    private sealed class ForeignContext : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct)=>ValueTask.FromResult<IEffectiveContext?>(new Context(new("actor"),new("other"))); }
+    private sealed class UnusedAcceptance : ICustomerOrderAcceptanceCoordinator
+    {
+        public Task<CustomerOrderActionResult?> BeginAsync(DbTransaction tx,CompanyId c,ActorId a,CustomerOrderId id,CustomerOrderVersion v,string key,CancellationToken ct)=>throw new InvalidOperationException("must not run");
+        public Task<bool> ValidateAsync(DbTransaction tx,CompanyId c,CustomerOrder order,CancellationToken ct)=>throw new InvalidOperationException("must not run");
+        public Task CompleteAsync(DbTransaction tx,CompanyId c,ActorId a,CustomerOrderId id,CustomerOrderVersion v,string key,CustomerOrder order,CustomerOrderVersion result,CancellationToken ct)=>throw new InvalidOperationException("must not run");
+    }
     private sealed class RefuseConnection : DbConnectionInterceptor
     {
         public override ValueTask<InterceptionResult> ConnectionOpeningAsync(DbConnection connection, ConnectionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
@@ -47,5 +58,24 @@ public sealed class SqlCustomerOrderMaintenanceTests
         var result = await adapter.ExecuteAsync(new("company"), new("order"), new("version"),
             (order, ct) => throw new InvalidOperationException("must not run"), TestContext.Current.CancellationToken);
         Assert.Equal(CustomerOrderActionCode.TechnicalFailure, result.Code); Assert.Null(result.Order);
+    }
+    [Fact] public async Task Acceptance_fails_before_any_decision_when_transaction_cannot_start()
+    {
+        var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer("Server=unused;Database=unused").AddInterceptors(new RefuseConnection()).Options;
+        await using var db=new SalesOrderPersistenceContext(options); var called=false;
+        var result=await new SqlCustomerOrderMaintenance(db).AcceptAsync(new("company"),new("order"),new("version"),
+            (tx,ct)=>{ called=true; return Task.FromResult(true); },
+            (order,ct)=>{ called=true; return Task.FromResult<Hamgam.Sales.Domain.CustomerOrder?>(order); },
+            (tx,order,ct)=>{ called=true; return Task.FromResult(true); },
+            (tx,order,version,ct)=>{ called=true; return Task.CompletedTask; },TestContext.Current.CancellationToken);
+        Assert.Equal(SqlMaintenanceStatus.TechnicalFailure,result.Status); Assert.False(called);
+    }
+    [Fact] public async Task Acceptance_binding_rejects_foreign_context_before_database_access()
+    {
+        await using var db=new SalesOrderPersistenceDesignTimeFactory().CreateDbContext([]);
+        var binding=new SqlCustomerOrderAcceptanceAdapter(new SqlCustomerOrderMaintenance(db),new ForeignContext(),new UnusedAcceptance());
+        var result=await binding.ExecuteAsync(new("company"),new("order"),new("version"),"key",(order,ct)=>throw new InvalidOperationException("must not run"),TestContext.Current.CancellationToken);
+        Assert.Equal(CustomerOrderActionCode.ContextUnavailable,result.Code);
+        Assert.Equal(System.Data.ConnectionState.Closed,db.Database.GetDbConnection().State);
     }
 }
