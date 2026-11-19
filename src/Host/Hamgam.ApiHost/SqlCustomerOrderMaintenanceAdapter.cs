@@ -23,7 +23,7 @@ public interface ICustomerOrderAcceptanceCoordinator
     Task CompleteAsync(DbTransaction transaction,CompanyId company,ActorId actor,CustomerOrderId id,CustomerOrderVersion version,string key,CustomerOrder accepted,CustomerOrderVersion resultVersion,CancellationToken ct);
 }
 
-public sealed class SqlCustomerOrderAcceptanceAdapter(SqlCustomerOrderMaintenance writer,IEffectiveContextAccessor contexts,ICustomerOrderAcceptanceCoordinator coordinator,SqlCustomerOrderMaintenanceReferenceValidator references) : ICustomerOrderAcceptanceTransaction
+public sealed class SqlCustomerOrderAcceptanceAdapter(SqlCustomerOrderMaintenance writer,IEffectiveContextAccessor contexts,ICustomerOrderAcceptanceCoordinator coordinator,SqlCustomerOrderMaintenanceReferenceValidator references,bool checkpointGoodOnly=false) : ICustomerOrderAcceptanceTransaction
 {
     public async ValueTask<CustomerOrderActionResult> ExecuteAsync(CompanyId company,CustomerOrderId id,CustomerOrderVersion version,string key,
         Func<CustomerOrder,CancellationToken,ValueTask<CustomerOrderActionResult>> decide,CancellationToken ct)
@@ -34,7 +34,7 @@ public sealed class SqlCustomerOrderAcceptanceAdapter(SqlCustomerOrderMaintenanc
         var result=await writer.AcceptAsync(company,id,version,
             async (tx,token)=> { rejected=await coordinator.BeginAsync(tx,company,actor,id,version,key,token); return rejected is null; },
             async (order,token)=> { var outcome=await decide(order,token); if(outcome.Code!=CustomerOrderActionCode.Success || outcome.Order?.Acceptance?.Actor!=actor) { rejected=outcome.Code==CustomerOrderActionCode.Success?new(CustomerOrderActionCode.UnknownOutcome):new(outcome.Code); return null; } return outcome.Order; },
-            async (tx,order,token)=>await references.ValidateAcceptanceAsync(tx,order,token) && await coordinator.ValidateAsync(tx,company,order,token),
+            async (tx,order,token)=>await references.ValidateAcceptanceAsync(tx,order,token,requireGood:checkpointGoodOnly) && await coordinator.ValidateAsync(tx,company,order,token),
             (tx,order,resultVersion,token)=>coordinator.CompleteAsync(tx,company,actor,id,version,key,order,resultVersion,token),ct);
         return result.Status switch {
             SqlMaintenanceStatus.Committed when result.Order is not null && result.Version is not null=>new(CustomerOrderActionCode.Success,result.Order,Version:result.Version),

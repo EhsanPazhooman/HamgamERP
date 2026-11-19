@@ -46,7 +46,8 @@ builder.Services.AddScoped<ICustomerOrderMaintenanceTransaction>(services => new
 builder.Services.AddScoped<CustomerOrderActions>(services => {
     var context=services.GetService<IEffectiveContextAccessor>(); var coordinator=services.GetService<ICustomerOrderAcceptanceCoordinator>();
     if(context is null || coordinator is null) return null!;
-    var acceptance=new SqlCustomerOrderAcceptanceAdapter(services.GetRequiredService<SqlCustomerOrderMaintenance>(),context,coordinator,services.GetRequiredService<SqlCustomerOrderMaintenanceReferenceValidator>());
+    var acceptance=new SqlCustomerOrderAcceptanceAdapter(services.GetRequiredService<SqlCustomerOrderMaintenance>(),context,coordinator,services.GetRequiredService<SqlCustomerOrderMaintenanceReferenceValidator>(),
+        checkpointGoodOnly:builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var requested) && requested);
     return new CustomerOrderActions(context,services.GetService<ISalesOrderActionAuthorizer>(),services.GetRequiredService<ICustomerRelationshipStore>(),services.GetRequiredService<IProductStore>(),
         services.GetService<ICustomerOrderAcceptancePrerequisites>(),services.GetRequiredService<ICustomerOrderMaintenanceTransaction>(),acceptance,services.GetService<TimeProvider>() ?? TimeProvider.System);
 });

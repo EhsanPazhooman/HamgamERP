@@ -97,7 +97,8 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
             var original = await db.Headers.SingleAsync(x => x.Id == previous.OrderId && x.Company == companyKey, ct);
             var replay = Construct(InternalIdentityKeyV1.Decode(original.Id), company, relationship, original.NumberSequence, snapshot);
             if (owned is null) return new(AtomicOrderCreateStatus.PendingCommit);
-            await owned.CommitAsync(ct);
+            try { await owned.CommitAsync(ct); }
+            catch(OperationCanceledException) { return new(AtomicOrderCreateStatus.PendingCommit); }
             return new(AtomicOrderCreateStatus.Replayed, replay,new(Convert.ToBase64String(previous.OriginalVersion)));
         }
         if (!await validateOwnerReferences(ct)) return new(AtomicOrderCreateStatus.ReferenceUnavailable);
@@ -128,7 +129,10 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
         db.Requests.Add(new SalesCreateRequest { Company=companyKey,KeyHash=hash,KeyBytes=keyBytes,RequestBytes=requestBytes,OrderId=idBytes,OriginalVersion=originalVersion,CommittedAt=DateTimeOffset.UtcNow });
         await db.SaveChangesAsync(ct);
         if (owned is null) return new(AtomicOrderCreateStatus.PendingCommit);
-        await owned.CommitAsync(ct);
+        // Cancellation during Commit cannot distinguish a rollback from a commit
+        // acknowledged too late; force recovery with the original key.
+        try { await owned.CommitAsync(ct); }
+        catch(OperationCanceledException) { return new(AtomicOrderCreateStatus.PendingCommit); }
         return new(AtomicOrderCreateStatus.Created, saved,new(Convert.ToBase64String(originalVersion)));
     }
 

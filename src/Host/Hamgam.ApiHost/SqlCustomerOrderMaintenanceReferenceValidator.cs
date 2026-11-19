@@ -63,10 +63,10 @@ public sealed class SqlCustomerOrderMaintenanceReferenceValidator(ICustomerOrder
         ArgumentNullException.ThrowIfNull(order);
         return await ValidateReferencesAsync(transaction, order.Company, order.Relationship, order.Lines, ct);
     }
-    public Task<bool> ValidateAcceptanceAsync(DbTransaction transaction,CustomerOrder order,CancellationToken ct)
+    public Task<bool> ValidateAcceptanceAsync(DbTransaction transaction,CustomerOrder order,CancellationToken ct,bool requireGood=false)
     {
         ArgumentNullException.ThrowIfNull(order);
-        return ValidateReferencesAsync(transaction,order.Company,order.Relationship,order.Lines,ct,requireActive:true);
+        return ValidateReferencesAsync(transaction,order.Company,order.Relationship,order.Lines,ct,requireActive:true,requireGood:requireGood);
     }
 
     public async Task<bool> ValidateReferencesAsync(DbTransaction transaction, CompanyId company,
