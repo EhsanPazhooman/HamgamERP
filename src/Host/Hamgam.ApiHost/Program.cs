@@ -81,7 +81,7 @@ builder.Services.AddScoped(services => {
     var cancellation=replay is not null && reservationAuthority is not null
         ? new SqlFulfillmentCancellationCoordinator(replay,reservationAuthority,services.GetService<TimeProvider>() ?? TimeProvider.System) : null;
     var deliveryOwner=services.GetService<IFulfillmentDeliveryCoordinator>();
-    var delivery=deliveryOwner is null ? null : new SqlFulfillmentDeliveryCoordinator(deliveryOwner);
+    var delivery=deliveryOwner is null ? null : new SqlFulfillmentDeliveryCoordinator(deliveryOwner,services.GetRequiredService<ISalesDraftReferenceValidator>());
     return new SqlFulfillmentPlanBinding(services.GetRequiredService<SqlFulfillmentPlanStore>(),
         services.GetService<IFulfillmentPlanningOwnerCoordinator>(),services.GetService<IFulfillmentWarehouseChangeGuard>(),cancellation,delivery);
 });
@@ -98,7 +98,7 @@ builder.Services.AddScoped(services => new StoredFulfillmentDestinationAuthority
     services.GetService<IFulfillmentDestinationCompleteness>()));
 builder.Services.AddScoped(services => {
     var owner=services.GetService<IStockDepartureOwnerCoordinator>(); var completeness=services.GetService<IFulfillmentDestinationCompleteness>();
-    IStockDepartureTransaction? tx=owner is not null && completeness is not null ? new SqlStockDepartureBinding(services.GetRequiredService<SqlStockDepartureStore>(),new SqlFulfillmentDepartureCoordinator(owner,completeness)) : null;
+    IStockDepartureTransaction? tx=owner is not null && completeness is not null ? new SqlStockDepartureBinding(services.GetRequiredService<SqlStockDepartureStore>(),new SqlFulfillmentDepartureCoordinator(owner,completeness,services.GetRequiredService<ISalesDraftReferenceValidator>())) : null;
     return new RecordStockDeparture(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDepartureAuthorizer>(),services.GetRequiredService<StoredFulfillmentDestinationAuthority>(),tx);
 });
 builder.Services.AddScoped(services => new ReadFulfillmentPlan(services.GetService<IEffectiveContextAccessor>(),

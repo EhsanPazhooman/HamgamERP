@@ -10,6 +10,8 @@ using Hamgam.Fulfillment.Domain;
 using Hamgam.Fulfillment.Persistence;
 using Hamgam.Inventory.Persistence;
 using Hamgam.Inventory.Domain;
+using Hamgam.Sales.Domain;
+using Hamgam.Sales.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -19,7 +21,7 @@ namespace Hamgam.Application.Fulfillment;
 // The delegated owner still establishes replay, numbering, destination, Product and
 // Inventory history completeness. This coordinator obtains actual departure facts
 // from Inventory under the Fulfillment transaction; it does not commit either owner.
-public sealed class SqlFulfillmentDeliveryCoordinator(IFulfillmentDeliveryCoordinator owner) : IFulfillmentDeliveryCoordinator
+public sealed class SqlFulfillmentDeliveryCoordinator(IFulfillmentDeliveryCoordinator owner,ISalesDraftReferenceValidator salesReferences) : IFulfillmentDeliveryCoordinator
 {
     public Task<DeliveryResult?> BeginAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence,CancellationToken ct)
         =>owner.BeginAsync(tx,company,actor,id,version,key,receiver,occurrence,ct);
@@ -28,6 +30,15 @@ public sealed class SqlFulfillmentDeliveryCoordinator(IFulfillmentDeliveryCoordi
     {
         if(plan.Company!=company || tx.Connection is not SqlConnection connection || connection.State!=ConnectionState.Open || tx.IsolationLevel!=IsolationLevel.Serializable)
             throw new InvalidOperationException("An open same-company serializable transaction is required.");
+        // Sales owns the immutable commitment snapshot. Enlist its context in
+        // the same transaction rather than trusting current Product master data.
+        await using var sales=new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options);
+        await sales.Database.UseTransactionAsync(tx,ct);
+        if(!ReferenceEquals(sales.Database.GetDbConnection(),connection) || !ReferenceEquals(sales.Database.CurrentTransaction?.GetDbTransaction(),tx))
+            throw new InvalidOperationException("Sales failed to enlist in the Fulfillment transaction.");
+        var source=await new SqlSalesDraftStore(sales,salesReferences).ReadSavedAsync(company,new SalesOrderId(plan.SalesOrderId),ct);
+        if(source.Order?.Commitment is null || source.Order.Company!=company || source.Order.Id.Value!=plan.SalesOrderId)
+            throw new InvalidOperationException("Authoritative Sales commitment is unavailable.");
         var supplied=await owner.LoadAsync(tx,company,actor,plan,ct);
         if(supplied is null) return null;
         if(supplied.Facts.Company!=company || supplied.Facts.Fulfillment!=plan.Id || !supplied.Facts.InProgress || supplied.Facts.HasDelivery)
@@ -37,8 +48,20 @@ public sealed class SqlFulfillmentDeliveryCoordinator(IFulfillmentDeliveryCoordi
         if(!ReferenceEquals(inventory.Database.GetDbConnection(),connection) || !ReferenceEquals(inventory.Database.CurrentTransaction?.GetDbTransaction(),tx))
             throw new InvalidOperationException("Inventory failed to enlist in the Fulfillment transaction.");
         var departures=await new SqlStockDepartureStore(inventory).ReadFulfillmentHistoryAsync(tx,company,plan.Id.Value,ct);
+        ValidateCommittedProvenance(plan,source.Order.Commitment.Lines,departures);
         var lines=MapDepartureFacts(company,plan,departures);
         return supplied with { Facts=supplied.Facts with { Lines=lines } };
+    }
+
+    internal static void ValidateCommittedProvenance(PlannedFulfillment plan,IReadOnlyList<CommittedSalesLine> committed,IReadOnlyList<StockDeparture> departures)
+    {
+        foreach(var line in plan.Lines)
+        {
+            var source=committed.SingleOrDefault(x=>x.Id.Value==line.SalesOrderLineId);
+            if(source is null || source.ProductKind!=CommittedProductKind.Good || source.Quantity.Uom!=line.Quantity.Uom || line.Quantity.Amount>source.Quantity.Amount ||
+                departures.Any(d=>d.LineId==line.Id.Value && (d.GoodId!=source.Product.Value || d.Quantity.Uom!=source.Quantity.Uom)))
+                throw new InvalidOperationException("Fulfillment or departure does not match the committed Sales line.");
+        }
     }
 
     internal static IReadOnlyList<DeliverySourceLine> MapDepartureFacts(CompanyId company,PlannedFulfillment plan,IReadOnlyList<StockDeparture> departures)

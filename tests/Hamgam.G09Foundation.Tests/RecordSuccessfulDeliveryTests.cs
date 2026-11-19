@@ -4,6 +4,7 @@ using Hamgam.Application.Security;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Domain;
 using Hamgam.Inventory.Domain;
+using Hamgam.Sales.Domain;
 using Xunit;
 
 public class RecordSuccessfulDeliveryTests
@@ -22,6 +23,16 @@ public class RecordSuccessfulDeliveryTests
         Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentDeliveryCoordinator.MapDepartureFacts(company,plan,[D("d4","l1",1,owner:"foreign")]));
         var differentGood=new StockDeparture(new("d5"),company,"f","l1","other-good","wh",Q(1),new("a"),DateTimeOffset.UnixEpoch,[]);
         Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentDeliveryCoordinator.MapDepartureFacts(company,plan,[D("d6","l1",1),differentGood]));
+    }
+    [Fact] public void Delivery_departures_must_match_the_immutable_committed_good()
+    {
+        var company=new CompanyId("c");
+        var plan=PlannedFulfillment.Restore(new("f"),new("n"),company,"so","wh",[new(new("l"),"sl",Q(2))],[],null);
+        var line=new CommittedSalesLine(new("sl"),new("cl"),new("good"),Q(2),new(5,new("IRR")),CommittedProductKind.Good);
+        StockDeparture D(string good)=>new(new("d"),company,"f","l",good,"wh",Q(2),new("a"),DateTimeOffset.UnixEpoch,[]);
+        SqlFulfillmentDeliveryCoordinator.ValidateCommittedProvenance(plan,[line],[D("good")]);
+        Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentDeliveryCoordinator.ValidateCommittedProvenance(plan,[line],[D("other")]));
+        Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentDeliveryCoordinator.ValidateCommittedProvenance(plan,[line with { ProductKind=CommittedProductKind.Service }],[D("good")]));
     }
     private sealed record Context(ActorId Actor, CompanyId Company) : IEffectiveContext;
     private sealed class Access : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("a"), new("c"))); }

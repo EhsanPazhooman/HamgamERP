@@ -5,10 +5,20 @@ using Hamgam.Application.Security;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Domain;
 using Hamgam.Inventory.Domain;
+using Hamgam.Sales.Domain;
 using Xunit;
 
 public class RecordStockDepartureTests
 {
+    [Fact] public void Departure_good_and_unit_must_match_committed_sales_facts()
+    {
+        var line=new FulfillmentAllocation(new("l"),"sl",Q(2));
+        var source=new CommittedSalesLine(new("sl"),new("cl"),new("good"),Q(2),new(5,new("IRR")),CommittedProductKind.Good);
+        SqlFulfillmentDepartureCoordinator.ValidateCommittedLine(line,source,"good");
+        Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentDepartureCoordinator.ValidateCommittedLine(line,source,"other"));
+        Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentDepartureCoordinator.ValidateCommittedLine(line,source with { ProductKind=CommittedProductKind.Service },"good"));
+        Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentDepartureCoordinator.ValidateCommittedLine(line,source with { Quantity=new(2,new("other-unit")) },"good"));
+    }
     private sealed record Context(ActorId Actor, CompanyId Company) : IEffectiveContext;
     private sealed class Access : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("actor"), new("c"))); }
     private sealed class Auth(bool allowed = true) : IDepartureAuthorizer { public ValueTask<bool> CanDepartAsync(IEffectiveContext c, CancellationToken ct) => ValueTask.FromResult(allowed); }
