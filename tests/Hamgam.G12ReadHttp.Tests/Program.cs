@@ -45,6 +45,18 @@ if (args.Length == 1 && args[0] == "--verify-command-guard")
     if(denied is not ObjectResult { StatusCode:403 }) Environment.ExitCode=1;
     return;
 }
+if (args.Length == 1 && args[0] == "--verify-command-security")
+{
+    var owner=new TestOwner("valid"); var security=new KeycloakCustomerOrderSecurity(new ValidatedPrincipalIdentityProvider(owner,owner),owner);
+    var context=await security.GetAsync(CancellationToken.None);
+    if(context?.Actor.Value!="actor" || context.Company.Value!="company-a" || !await security.CanCreateCustomerOrderAsync(context,CancellationToken.None) || await security.CanAcceptAsync(context,CancellationToken.None) || await security.CanMaintainAsync(context,CancellationToken.None)) Environment.ExitCode=1;
+    var foreign=new TestCommandContext(); var other=await foreign.GetAsync(CancellationToken.None);
+    if(other is null || await security.CanCreateCustomerOrderAsync(other,CancellationToken.None)) Environment.ExitCode=1;
+    var denied=new KeycloakCustomerOrderSecurity(new ValidatedPrincipalIdentityProvider(owner,owner),null);
+    if(await denied.CanCreateCustomerOrderAsync(context!,CancellationToken.None)) Environment.ExitCode=1;
+    try { new ServiceCollection().AddKeycloakCustomerOrderSecurity(new("https://issuer","hamgam-api")); Environment.ExitCode=1; } catch(InvalidOperationException) { }
+    return;
+}
 if (args.Length == 1 && args[0] == "--verify-security-models")
 {
     using var security=new SecurityReadContext(new DbContextOptionsBuilder<SecurityReadContext>().UseSqlServer().Options);
@@ -123,11 +135,12 @@ sealed class ExplicitControllers : IApplicationFeatureProvider<ControllerFeature
 sealed class TestCommandContext : IEffectiveContextAccessor
 {
     private sealed record Context(ActorId Actor,CompanyId Company) : IEffectiveContext;
-    public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("actor"),new("company-a")));
+    public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("actor"),new("company-other")));
 }
-sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12IdentityMapper, IG12ReadPolicy, IVersionedCustomerOrderReader, ISalesOrderReader, IExternalActorDirectory, IInstanceCompanyResolver, IActorCompanyResolver, ICustomerOrderReadMaterialSource, IDeliveryHistoryReader
+sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12IdentityMapper, IG12ReadPolicy, IVersionedCustomerOrderReader, ISalesOrderReader, IExternalActorDirectory, IInstanceCompanyResolver, IActorCompanyResolver, ICustomerOrderReadMaterialSource, IDeliveryHistoryReader, ICustomerOrderCommandPolicy
 {
     private readonly CompanyId company=new("company-a");
+    public ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity identity,CustomerOrderCommand action,CancellationToken ct) => ValueTask.FromResult(action==CustomerOrderCommand.Create ? ReadPolicyDecision.Allow : ReadPolicyDecision.Deny);
     public ValueTask<DeliveryHistoryFacts?> ByFulfillmentAsync(CompanyId c,FulfillmentId id,CancellationToken ct) => throw new NotSupportedException();
     public ValueTask<DeliveryHistoryFacts?> ByDeliveryAsync(CompanyId c,DeliveryId id,CancellationToken ct) => throw new NotSupportedException();
     public ValueTask<DeliveryHistoryFacts?> ByNumberAsync(CompanyId c,DeliveryDocumentNumber id,CancellationToken ct) => throw new NotSupportedException();

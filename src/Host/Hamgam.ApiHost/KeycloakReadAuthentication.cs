@@ -1,6 +1,9 @@
 using System.Security.Claims;
 using System.IdentityModel.Tokens.Jwt;
 using Hamgam.Foundation.Contracts;
+using Hamgam.Application.Party;
+using Hamgam.Application.Sales;
+using Hamgam.Application.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
@@ -92,5 +95,62 @@ public sealed class KeycloakIdentityMapper(IExternalActorResolver? actors, IInst
         var company = await instance.ResolveAsync(ct); if (company is null) return null;
         var eligible = await membership.ResolveAsync(actor,ct);
         return eligible == company ? new(actor,company) : null;
+    }
+}
+
+// The Security owner supplies an explicit decision for each operation and the
+// already established Actor/Company. JWT roles and request fields are not grants.
+public enum CustomerOrderCommand { Create, Accept }
+public interface ICustomerOrderCommandPolicy
+{
+    ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity identity,CustomerOrderCommand operation,CancellationToken ct);
+}
+
+// One scoped bridge serves both application context and its per-action checks.
+// Identity is resolved again for authorization and must match the supplied context.
+public sealed class KeycloakCustomerOrderSecurity(IG12TrustedIdentityProvider? identities,ICustomerOrderCommandPolicy? policy)
+    : IEffectiveContextAccessor,ISalesCreateAuthorizer,ISalesOrderActionAuthorizer
+{
+    public async ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(identities is null) return null;
+        var result=await identities.ResolveAsync(ct);
+        return result is { Status:IdentityStatus.Authenticated,Identity.Actor:not null,Identity.Company:not null } ? result.Identity : null;
+    }
+    public ValueTask<bool> CanCreateCustomerOrderAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.Create,ct);
+    public ValueTask<bool> CanAcceptAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.Accept,ct);
+    public ValueTask<bool> CanMaintainAsync(IEffectiveContext context,CancellationToken ct)=>ValueTask.FromResult(false);
+    private async ValueTask<bool> AllowedAsync(IEffectiveContext context,CustomerOrderCommand operation,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(context?.Actor is null || context.Company is null || policy is null) return false;
+        var current=await GetAsync(ct);
+        if(current?.Actor!=context.Actor || current.Company!=context.Company) return false;
+        return await policy.EvaluateAsync(new TrustedIdentity(current.Actor,current.Company),operation,ct)==ReadPolicyDecision.Allow;
+    }
+}
+
+public static class KeycloakCustomerOrderComposition
+{
+    // Explicit composition only: the caller must supply approved Security and
+    // Instance owners. This method neither registers routes nor enables writes.
+    public static IServiceCollection AddKeycloakCustomerOrderSecurity(this IServiceCollection services,KeycloakReadSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        var required=new[] { typeof(IExternalActorDirectory),typeof(IInstanceCompanyResolver),typeof(IActorCompanyResolver),typeof(ICustomerOrderCommandPolicy) };
+        if(required.Any(type=>!services.Any(x=>x.ServiceType==type))) throw new InvalidOperationException("Approved Actor, Company, membership and command policy owners are required.");
+        var exclusive=new[] { typeof(IEffectiveContextAccessor),typeof(ISalesCreateAuthorizer),typeof(ISalesOrderActionAuthorizer),typeof(IG12ValidatedPrincipalSource),typeof(IG12IdentityMapper),typeof(IG12TrustedIdentityProvider),typeof(IExternalActorResolver) };
+        if(exclusive.Any(type=>services.Any(x=>x.ServiceType==type))) throw new InvalidOperationException("Conflicting identity or command security bindings are not permitted.");
+        services.AddG12KeycloakRead(settings); services.AddHttpContextAccessor();
+        services.AddScoped<IExternalActorResolver,AuthoritativeActorResolver>();
+        services.AddScoped<IG12ValidatedPrincipalSource,KeycloakPrincipalSource>();
+        services.AddScoped<IG12IdentityMapper,KeycloakIdentityMapper>();
+        services.AddScoped<IG12TrustedIdentityProvider,ValidatedPrincipalIdentityProvider>();
+        services.AddScoped<KeycloakCustomerOrderSecurity>();
+        services.AddScoped<IEffectiveContextAccessor>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        services.AddScoped<ISalesCreateAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        services.AddScoped<ISalesOrderActionAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        return services;
     }
 }
