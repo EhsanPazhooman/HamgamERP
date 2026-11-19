@@ -24,14 +24,14 @@ public sealed class G12CustomerLineRow
 public sealed class G12SalesRow
 {
     public string Company { get; set; } = ""; public string Id { get; set; } = ""; public string Number { get; set; } = "";
-    public string Version { get; set; } = ""; public string SourceOrder { get; set; } = ""; public string Relationship { get; set; } = "";
+    public string Version { get; set; } = ""; public string? SourceOrder { get; set; } public string Relationship { get; set; } = "";
     public string? CommitActor { get; set; } public DateTimeOffset? CommitAt { get; set; } public CommittedPartyKind? PartyKind { get; set; } public string? PartyId { get; set; }
     public List<G12SalesLineRow> Lines { get; set; } = new();
 }
 public sealed class G12SalesLineRow
 {
     public string Company { get; set; } = ""; public string OrderId { get; set; } = ""; public string Id { get; set; } = ""; public int Position { get; set; }
-    public string SourceLine { get; set; } = ""; public string Product { get; set; } = ""; public decimal Amount { get; set; } public string Uom { get; set; } = "";
+    public string? SourceLine { get; set; } public string Product { get; set; } = ""; public decimal Amount { get; set; } public string Uom { get; set; } = "";
     public decimal? Price { get; set; } public string? Currency { get; set; }
     // Committed facts are separate from draft material; no current master substitutions.
     public string? CommittedSourceLine { get; set; } public string? CommittedProduct { get; set; } public decimal? CommittedAmount { get; set; }

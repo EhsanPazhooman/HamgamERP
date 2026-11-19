@@ -142,6 +142,7 @@ sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12Identity
         if (id.Value!="so") return ValueTask.FromResult<VersionedSalesOrder?>(null);
         var source=Order().Accept(new("actor"),DateTimeOffset.UnixEpoch);
         var order=SalesOrderDraft.Derive(new(mode=="wrong-id" ? "other-so" : "so"),source.Company,new("SO-1"),source,new Dictionary<CustomerOrderLineId,SalesOrderLineId>{{new("line"),new("sales-line")}});
+        if(mode=="direct") order=SalesOrderDraft.CreateDirect(new("so"),source.Company,new("SO-1"),source.Relationship);
         if(mode=="committed") order=order.SetPrice(new("sales-line"),new(12,new("IRR"))).Commit(new("actor"),DateTimeOffset.UnixEpoch,
             new(source.Company,source.Relationship,true,true,new[] { source.Lines[0].Product },new(CommittedPartyKind.Person,"party"),
                 new Dictionary<CustomerOrderProductReference,CommittedProductKind> { [source.Lines[0].Product]=CommittedProductKind.Good }));

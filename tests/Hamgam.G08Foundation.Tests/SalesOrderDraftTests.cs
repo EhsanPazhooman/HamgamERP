@@ -1,9 +1,21 @@
 using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Domain;
+using Hamgam.Sales.Persistence;
 using Xunit;
 
 public class SalesOrderDraftTests
 {
+    [Fact] public void Sales_read_mapper_preserves_direct_source_and_committed_history()
+    {
+        var row=new G12SalesRow { Company="company",Id="so",Number="number",Relationship="relationship",Version="v",SourceOrder=null,
+            Lines=[new() { Company="company",OrderId="so",Id="line",Position=0,SourceLine=null,Product="product",Amount=2,Uom="kg",Price=10,Currency="IRR" }] };
+        var line=row.Lines[0]; row.CommitActor="actor";row.CommitAt=DateTimeOffset.UnixEpoch;row.PartyKind=CommittedPartyKind.Person;row.PartyId="person";
+        line.CommittedProduct="product";line.CommittedAmount=2;line.CommittedUom="kg";line.CommittedPrice=10;line.CommittedCurrency="IRR";line.ProductKind=CommittedProductKind.Good;
+        var order=G12SalesReadMapper.Sales(row).Order;
+        Assert.Null(order.Source); Assert.Null(Assert.Single(order.Commitment!.Lines).SourceLineId);
+        line.CommittedSourceLine="fabricated";Assert.Throws<ArgumentException>(()=>G12SalesReadMapper.Sales(row));
+        line.CommittedSourceLine=null;row.SourceOrder="co";Assert.Throws<ArgumentException>(()=>G12SalesReadMapper.Sales(row));
+    }
     [Fact] public void Direct_draft_edits_and_commit_preserve_direct_provenance()
     {
         var empty = SalesOrderDraft.CreateDirect(new("so"), new("company"), new("number"), new("old"));
