@@ -73,7 +73,7 @@ public sealed class SqlCustomerOrderMaintenanceTests
     [Fact] public async Task Acceptance_binding_rejects_foreign_context_before_database_access()
     {
         await using var db=new SalesOrderPersistenceDesignTimeFactory().CreateDbContext([]);
-        var binding=new SqlCustomerOrderAcceptanceAdapter(new SqlCustomerOrderMaintenance(db),new ForeignContext(),new UnusedAcceptance());
+        var binding=new SqlCustomerOrderAcceptanceAdapter(new SqlCustomerOrderMaintenance(db),new ForeignContext(),new UnusedAcceptance(),new SqlCustomerOrderMaintenanceReferenceValidator(null));
         var result=await binding.ExecuteAsync(new("company"),new("order"),new("version"),"key",(order,ct)=>throw new InvalidOperationException("must not run"),TestContext.Current.CancellationToken);
         Assert.Equal(CustomerOrderActionCode.ContextUnavailable,result.Code);
         Assert.Equal(System.Data.ConnectionState.Closed,db.Database.GetDbConnection().State);

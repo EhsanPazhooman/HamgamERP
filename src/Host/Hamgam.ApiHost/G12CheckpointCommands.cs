@@ -51,7 +51,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable");
         var service=services.GetService<CreateEmptyCustomerOrder>(); var writer=services.GetService<IAtomicCustomerOrderCreator>();
-        if(service is null || writer is null) return Result("TechnicalFailure");
+        if(service is null || writer is not CoordinatedCustomerOrderCreator { CheckpointGoodOnly:true }) return Result("TechnicalFailure");
         try {
             var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
             var r=await service.ExecuteAtomicAsync(new CustomerRelationshipId(request.RelationshipId),lines,request.IdempotencyKey,writer,ct);

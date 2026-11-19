@@ -11,8 +11,9 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 // Candidate host composition only. Do not register until real transaction and
 // concurrency tests establish this protocol on an authorized isolated target.
-public sealed class CoordinatedCustomerOrderCreator(SqlCustomerOrderCreator sales, SalesOrderPersistenceContext transactionContext, ICustomerOrderUnitReferenceValidator? units = null) : IAtomicCustomerOrderCreator
+public sealed class CoordinatedCustomerOrderCreator(SqlCustomerOrderCreator sales, SalesOrderPersistenceContext transactionContext, ICustomerOrderUnitReferenceValidator? units = null, bool checkpointGoodOnly = false) : IAtomicCustomerOrderCreator
 {
+    public bool CheckpointGoodOnly => checkpointGoodOnly;
     public Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId orderId,
         CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
         Func<CancellationToken, Task<bool>> validateOwnerReferences, CancellationToken ct = default)
@@ -24,7 +25,7 @@ public sealed class CoordinatedCustomerOrderCreator(SqlCustomerOrderCreator sale
         return sales.CreateAsync(company, orderId, relationship, snapshot, key,
             async token => await new SqlCustomerOrderMaintenanceReferenceValidator(units).ValidateReferencesAsync(
                 transactionContext.Database.CurrentTransaction?.GetDbTransaction() ?? throw new InvalidOperationException("A Sales transaction is required."),
-                company, relationship, snapshot, token)
+                company, relationship, snapshot, token,requireActive:checkpointGoodOnly,requireGood:checkpointGoodOnly)
                 && await validateOwnerReferences(token), ct);
     }
 

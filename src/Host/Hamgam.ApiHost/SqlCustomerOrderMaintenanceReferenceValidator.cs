@@ -28,9 +28,14 @@ public sealed class SqlCustomerOrderMaintenanceReferenceValidator(ICustomerOrder
         ArgumentNullException.ThrowIfNull(order);
         return await ValidateReferencesAsync(transaction, order.Company, order.Relationship, order.Lines, ct);
     }
+    public Task<bool> ValidateAcceptanceAsync(DbTransaction transaction,CustomerOrder order,CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        return ValidateReferencesAsync(transaction,order.Company,order.Relationship,order.Lines,ct,requireActive:true);
+    }
 
     public async Task<bool> ValidateReferencesAsync(DbTransaction transaction, CompanyId company,
-        CustomerRelationshipReference relationshipReference, IReadOnlyList<CustomerOrderLine> lines, CancellationToken ct)
+        CustomerRelationshipReference relationshipReference, IReadOnlyList<CustomerOrderLine> lines, CancellationToken ct,bool requireActive=false,bool requireGood=false)
     {
         ArgumentNullException.ThrowIfNull(transaction); ArgumentNullException.ThrowIfNull(company);
         ArgumentNullException.ThrowIfNull(relationshipReference); ArgumentNullException.ThrowIfNull(lines);
@@ -50,12 +55,12 @@ public sealed class SqlCustomerOrderMaintenanceReferenceValidator(ICustomerOrder
             throw new InvalidOperationException("Owner contexts must use the supplied transaction and connection.");
         ICustomerRelationshipStore relationships = new EfCustomerRelationshipStore(partyDb);
         var relationship = await relationships.FindByIdAsync(company, new CustomerRelationshipId(relationshipReference.Value), ct);
-        if (relationship is null || relationship.Company != company || relationship.Id.Value != relationshipReference.Value) return false;
+        if (relationship is null || relationship.Company != company || relationship.Id.Value != relationshipReference.Value || (requireActive && !relationship.CanAcceptNewOrder)) return false;
         IProductStore products = new EfProductStore(productDb);
         foreach (var line in lines)
         {
             var product = await products.FindAsync(company, new ProductId(line.Product.Value), ct);
-            if (product is null || product.Company != company || product.Id.Value != line.Product.Value) return false;
+            if (product is null || product.Company != company || product.Id.Value != line.Product.Value || (requireGood && product.Kind!=ProductKind.Good)) return false;
             if (!await units!.ValidateAsync(transaction, company, line, ct)) return false;
         }
         return true;

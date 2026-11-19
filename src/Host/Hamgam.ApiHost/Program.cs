@@ -27,7 +27,8 @@ builder.Services.AddScoped<IProductStore,EfProductStore>();
 builder.Services.AddScoped<IWarehouseStore,EfWarehouseStore>();
 // Concrete services are available for controlled composition only; no writer contract or route is bound.
 builder.Services.AddScoped<SqlCustomerOrderCreator>();
-builder.Services.AddScoped<CoordinatedCustomerOrderCreator>();
+builder.Services.AddScoped(services => new CoordinatedCustomerOrderCreator(services.GetRequiredService<SqlCustomerOrderCreator>(),services.GetRequiredService<SalesOrderPersistenceContext>(),
+    services.GetService<ICustomerOrderUnitReferenceValidator>(),checkpointGoodOnly:builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var requested) && requested));
 builder.Services.AddSingleton<ICustomerOrderIdGenerator,CustomerOrderIdGenerator>();
 builder.Services.AddScoped(services => new CreateEmptyCustomerOrder(services.GetService<IEffectiveContextAccessor>(),services.GetService<ISalesCreateAuthorizer>(),
     services.GetRequiredService<ICustomerRelationshipStore>(),services.GetService<ICustomerOrderNumberIssuer>(),services.GetRequiredService<ICustomerOrderIdGenerator>(),services.GetService<ICustomerOrderStore>(),services.GetRequiredService<IProductStore>()));
@@ -42,7 +43,7 @@ builder.Services.AddScoped<ICustomerOrderMaintenanceTransaction>(services => new
 builder.Services.AddScoped<CustomerOrderActions>(services => {
     var context=services.GetService<IEffectiveContextAccessor>(); var coordinator=services.GetService<ICustomerOrderAcceptanceCoordinator>();
     if(context is null || coordinator is null) return null!;
-    var acceptance=new SqlCustomerOrderAcceptanceAdapter(services.GetRequiredService<SqlCustomerOrderMaintenance>(),context,coordinator);
+    var acceptance=new SqlCustomerOrderAcceptanceAdapter(services.GetRequiredService<SqlCustomerOrderMaintenance>(),context,coordinator,services.GetRequiredService<SqlCustomerOrderMaintenanceReferenceValidator>());
     return new CustomerOrderActions(context,services.GetService<ISalesOrderActionAuthorizer>(),services.GetRequiredService<ICustomerRelationshipStore>(),services.GetRequiredService<IProductStore>(),
         services.GetService<ICustomerOrderAcceptancePrerequisites>(),services.GetRequiredService<ICustomerOrderMaintenanceTransaction>(),acceptance,services.GetService<TimeProvider>() ?? TimeProvider.System);
 });

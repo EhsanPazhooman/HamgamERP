@@ -17,5 +17,6 @@ public sealed class SqlMaintenanceReferenceValidatorTests
         await using var tx = new InvalidTransaction();
         var order = new CustomerOrder(new("order"), new("company"), new("relationship"), new("CO-000001"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => new SqlCustomerOrderMaintenanceReferenceValidator(null).ValidateAsync(tx, order, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new SqlCustomerOrderMaintenanceReferenceValidator(null).ValidateAcceptanceAsync(tx, order, TestContext.Current.CancellationToken));
     }
 }

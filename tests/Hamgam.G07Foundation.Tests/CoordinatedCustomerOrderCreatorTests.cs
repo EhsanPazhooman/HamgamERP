@@ -32,6 +32,8 @@ public sealed class CoordinatedCustomerOrderCreatorTests
         var options = new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer("Server=unused;Database=unused").Options;
         using var context = new SalesOrderPersistenceContext(options);
         var coordinator = new CoordinatedCustomerOrderCreator(new SqlCustomerOrderCreator(context), context);
+        Assert.False(coordinator.CheckpointGoodOnly);
+        Assert.True(new CoordinatedCustomerOrderCreator(new SqlCustomerOrderCreator(context),context,checkpointGoodOnly:true).CheckpointGoodOnly);
         var line = new CustomerOrderLine(new("line"), new("product"), new Quantity(1, new UomId("unit")));
         await Assert.ThrowsAsync<NotSupportedException>(() => coordinator.CreateAsync(new("company"), new("order"), new("relationship"), [line], "key", _ => Task.FromResult(true), TestContext.Current.CancellationToken));
     }
