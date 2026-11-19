@@ -13,7 +13,7 @@ test('orders workspace renders only injected read facts and checks provenance',a
   render(React.createElement(App,{orderReads:reads})); assert.ok(screen.getByText('شناسه‌ای برای نمایش انتخاب نشده است.'));
   fireEvent.change(screen.getByLabelText('شناسهٔ سفارش مشتری'),{target:{value:'co'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش مشتری'}));
   await screen.findByText('co-v');assert.ok(screen.getByText('این سفارش خطی ندارد.'));
-  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش فروش مرتبط'),{target:{value:'so'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش فروش'}));
+  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش فروش'),{target:{value:'so'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش فروش'}));
   await screen.findByText('so-v');assert.deepEqual(calls,['co','so']);assert.equal(screen.queryByText('CO-1042'),null);
 });
 test('orders workspace displays forbidden read without fabricated records',async()=>{
@@ -25,6 +25,12 @@ test('orders workspace reports loading and rejects unrelated Sales Order',async(
   let finish;const reads={customer(){return new Promise(resolve=>{finish=resolve;});},async sales(){return {kind:'success',value:{...sales,facts:{...sales.facts,source:ref('CustomerOrder','other')}}};}};
   render(React.createElement(App,{orderReads:reads}));fireEvent.change(screen.getByLabelText('شناسهٔ سفارش مشتری'),{target:{value:'co'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش مشتری'}));
   assert.match(screen.getByRole('status').textContent,/در حال خواندن/);finish({kind:'success',value:customer});await screen.findByText('co-v');
-  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش فروش مرتبط'),{target:{value:'so'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش فروش'}));
+  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش فروش'),{target:{value:'so'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش فروش'}));
   assert.match((await screen.findByRole('alert')).textContent,/در دسترس نیست/);assert.equal(screen.queryByLabelText('نتیجهٔ سفارش فروش'),null);
+});
+test('direct Sales Order can be read without a fabricated Customer Order',async()=>{
+  const direct={...sales,facts:{...sales.facts,source:null,lines:[]}};
+  render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){return {kind:'success',value:direct};}}}));
+  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش فروش'),{target:{value:'so'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش فروش'}));
+  await screen.findByText('so-v');assert.ok(screen.getByText('مستقیم'));assert.equal(screen.queryByLabelText('نتیجهٔ سفارش مشتری'),null);
 });

@@ -2894,7 +2894,6 @@
         "additionalProperties": false,
         "required": [
           "lineId",
-          "sourceLineId",
           "productId",
           "quantity"
         ],
@@ -3028,7 +3027,6 @@
           "businessNumber",
           "relationship",
           "state",
-          "source",
           "lines"
         ],
         "properties": {
@@ -3054,7 +3052,35 @@
             "items": {
               "$ref": "#/components/schemas/SalesOrderLine"
             }
+          },
+          "commitment": {
+            "$ref": "#/components/schemas/SalesCommitmentSnapshot"
           }
+        }
+      },
+      "SalesCommitmentSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["actorId", "at", "partyKind", "partyId", "lines"],
+        "properties": {
+          "actorId": { "type": "string", "minLength": 1 },
+          "at": { "type": "string", "minLength": 1 },
+          "partyKind": { "type": "string", "enum": ["Person", "Company"] },
+          "partyId": { "type": "string", "minLength": 1 },
+          "lines": { "type": "array", "items": { "$ref": "#/components/schemas/CommittedSalesLine" } }
+        }
+      },
+      "CommittedSalesLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lineId", "productId", "productKind", "quantity", "price"],
+        "properties": {
+          "lineId": { "type": "string", "minLength": 1 },
+          "sourceLineId": { "type": "string", "minLength": 1 },
+          "productId": { "type": "string", "minLength": 1 },
+          "productKind": { "type": "string", "enum": ["Good", "Service"] },
+          "quantity": { "$ref": "#/components/schemas/Quantity" },
+          "price": { "$ref": "#/components/schemas/Money" }
         }
       },
       "Fulfillment": {

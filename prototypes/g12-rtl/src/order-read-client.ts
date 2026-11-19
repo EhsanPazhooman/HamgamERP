@@ -2,7 +2,7 @@
 export type OrderReadRef = Readonly<{companyId:string;objectType:'CustomerOrder'|'SalesOrder'|'CustomerRelationship';id:string}>;
 export type OrderQuantity = Readonly<{amount:string;uom:string}>;
 export type CustomerOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Open'|'Accepted'|'Rejected';lines:ReadonlyArray<{lineId:string;productId:string;quantity:OrderQuantity}>}>;
-export type SalesOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Draft'|'Committed';source:OrderReadRef;lines:ReadonlyArray<{lineId:string;sourceLineId:string;productId:string;quantity:OrderQuantity;price?:Readonly<{amount:string;currency:string}>}>}>;
+export type SalesOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Draft'|'Committed';source?:OrderReadRef|null;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;quantity:OrderQuantity;price?:Readonly<{amount:string;currency:string}>}>;commitment?:Readonly<{actorId:string;at:string;partyKind:'Person'|'Company';partyId:string;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;productKind:'Good'|'Service';quantity:OrderQuantity;price:Readonly<{amount:string;currency:string}>}>}>}>;
 export type OrderView<T> = Readonly<{ref:OrderReadRef;version:string;facts:T}>;
 export type OrderReadResult<T> = {kind:'success';value:OrderView<T>} | {kind:'failure';code:'Unauthorized'|'Forbidden'|'NotFound'|'InvalidInput'|'TechnicalFailure'};
 
@@ -28,7 +28,22 @@ export class OrderReadClient {
   }
   async sales(id:string,signal?:AbortSignal):Promise<OrderReadResult<SalesOrderFacts>> {
     const r=await this.get<SalesOrderFacts>(`/candidate/sales-orders/${encodeURIComponent(id)}`,id,'SalesOrder',signal);
-    if(r.kind==='success' && (!['Draft','Committed'].includes(r.value.facts.state) || !this.ref(r.value.facts.relationship,'CustomerRelationship') || !this.ref(r.value.facts.source,'CustomerOrder') || !this.lines(r.value.facts.lines) || r.value.facts.lines.some(l=>!l.sourceLineId || (r.value.facts.state==='Committed' && !l.price) || (l.price!==undefined && (!l.price || typeof l.price.amount!=='string' || !/^(0|[1-9]\d*)(\.\d+)?$/.test(l.price.amount) || !l.price.currency))))) return {kind:'failure',code:'TechnicalFailure'};
+    if(r.kind==='success') {
+      const f=r.value.facts; const derived=f.source!=null;
+      if(!['Draft','Committed'].includes(f.state) || !f.businessNumber || !this.ref(f.relationship,'CustomerRelationship') ||
+        (derived && !this.ref(f.source!,'CustomerOrder')) || !this.lines(f.lines) || (derived && f.lines.length===0) ||
+        (f.state==='Committed' && f.lines.length===0) || new Set(f.lines.map(l=>l.lineId)).size!==f.lines.length ||
+        (derived && new Set(f.lines.map(l=>l.sourceLineId)).size!==f.lines.length) ||
+        f.lines.some(l=>(derived ? !l.sourceLineId : l.sourceLineId!=null) || (f.state==='Committed' && !l.price) ||
+          (l.price!==undefined && (!l.price || typeof l.price.amount!=='string' || !/^(0|[1-9]\d*)(\.\d+)?$/.test(l.price.amount) || !l.price.currency)))) return {kind:'failure',code:'TechnicalFailure'};
+      const c=f.commitment;
+      if(f.state==='Draft' && c!=null) return {kind:'failure',code:'TechnicalFailure'};
+      if(f.state==='Committed' && (!c || !c.actorId || !c.at || !['Person','Company'].includes(c.partyKind) || !c.partyId || !Array.isArray(c.lines) ||
+        c.lines.length!==f.lines.length || c.lines.some(l=>!l) || new Set(c.lines.map(l=>l.lineId)).size!==c.lines.length ||
+        f.lines.some(l=>!c.lines.some(h=>h.lineId===l.lineId && (h.sourceLineId??null)===(l.sourceLineId??null) && h.productId===l.productId &&
+          ['Good','Service'].includes(h.productKind) && h.quantity?.amount===l.quantity.amount && h.quantity?.uom===l.quantity.uom && h.price?.amount===l.price?.amount && h.price?.currency===l.price?.currency)) ||
+        new Set(c.lines.map(l=>l.price?.currency)).size!==1)) return {kind:'failure',code:'TechnicalFailure'};
+    }
     return r;
   }
   private ref(r:OrderReadRef,type:OrderReadRef['objectType']):boolean { return !!r && r.companyId===this.expectedCompany && r.objectType===type && !!r.id; }

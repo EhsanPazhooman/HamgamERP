@@ -18,3 +18,19 @@ test('read client distinguishes unauthenticated, forbidden, missing and unavaila
   }
   const ctrl=new AbortController();ctrl.abort();const client=new OrderReadClient(async()=>{throw new DOMException('cancel','AbortError');},'c'); await assert.rejects(()=>client.sales('so',ctrl.signal),{name:'AbortError'});
 });
+test('direct and derived source provenance cannot be fabricated or mixed',async()=>{
+  const direct={...sales,facts:{...sales.facts,source:null,lines:[{lineId:'l',productId:'p',quantity:{amount:'1',uom:'kg'}}]}};
+  const read=async value=>(await new OrderReadClient(async()=>Response.json(value),'c').sales('so'));
+  assert.equal((await read(direct)).kind,'success');
+  assert.equal((await read({...direct,facts:{...direct.facts,lines:[{...direct.facts.lines[0],sourceLineId:'fake'}]}})).code,'TechnicalFailure');
+  assert.equal((await read({...sales,facts:{...sales.facts,lines:[{...sales.facts.lines[0],sourceLineId:null}]}})).code,'TechnicalFailure');
+  assert.equal((await read({...sales,facts:{...sales.facts,lines:[]}})).code,'TechnicalFailure');
+});
+test('committed order requires its consistent historical snapshot',async()=>{
+  const line={...sales.facts.lines[0],price:{amount:'12',currency:'IRR'}};
+  const committed={...sales,facts:{...sales.facts,state:'Committed',lines:[line],commitment:{actorId:'actor',at:'2026-01-01T00:00:00Z',partyKind:'Person',partyId:'party',lines:[{...line,productKind:'Good'}]}}};
+  const read=async value=>(await new OrderReadClient(async()=>Response.json(value),'c').sales('so'));
+  assert.equal((await read(committed)).kind,'success');
+  assert.equal((await read({...committed,facts:{...committed.facts,commitment:undefined}})).code,'TechnicalFailure');
+  assert.equal((await read({...committed,facts:{...committed.facts,commitment:{...committed.facts.commitment,lines:[{...committed.facts.commitment.lines[0],productId:'other'}]}}})).code,'TechnicalFailure');
+});

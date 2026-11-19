@@ -28,9 +28,11 @@ public sealed record ResourceView<T>(ResourceRef Ref, string Version, T Facts);
 public sealed record QuantityView(string Amount, string Uom);
 public sealed record MoneyView(string Amount, string Currency);
 public sealed record CustomerLineView(string LineId, string ProductId, QuantityView Quantity);
-public sealed record SalesLineView(string LineId, string SourceLineId, string ProductId, QuantityView Quantity, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MoneyView? Price);
+public sealed record SalesLineView(string LineId, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceLineId, string ProductId, QuantityView Quantity, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MoneyView? Price);
+public sealed record CommittedSalesLineView(string LineId, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceLineId, string ProductId, string ProductKind, QuantityView Quantity, MoneyView Price);
+public sealed record SalesCommitmentView(string ActorId, DateTimeOffset At, string PartyKind, string PartyId, IReadOnlyList<CommittedSalesLineView> Lines);
 public sealed record CustomerFacts(string BusinessNumber, ResourceRef Relationship, string State, IReadOnlyList<CustomerLineView> Lines);
-public sealed record SalesFacts(string BusinessNumber, ResourceRef Relationship, string State, ResourceRef Source, IReadOnlyList<SalesLineView> Lines);
+public sealed record SalesFacts(string BusinessNumber, ResourceRef Relationship, string State, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResourceRef? Source, IReadOnlyList<SalesLineView> Lines, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SalesCommitmentView? Commitment = null);
 public sealed record ReadError(string Code, string Message);
 
 // Shared adapter around the existing Application coordinators; no production DI registration.
@@ -93,9 +95,13 @@ public sealed class G12OrderReads(IG12TrustedIdentityProvider? identities, IG12R
         if (result.Code == SalesOrderAccessCode.NotFound) return Error(404,"NotFound");
         if (result.Code != SalesOrderAccessCode.Success || result.Order is null || result.Version is null) return Error(503,"TechnicalFailure");
         var o=result.Order;
+        var commitment=o.Commitment;
+        if(commitment is not null && (commitment.Party is null || commitment.Lines.Any(l=>l.ProductKind is null))) return Error(503,"TechnicalFailure");
         return new(200,new ResourceView<SalesFacts>(Ref(o.Company,"SalesOrder",o.Id.Value),result.Version.OpaqueValue,
-            new(o.BusinessNumber.Value,Ref(o.Company,"CustomerRelationship",o.Relationship.Value),o.Commitment is null ? "Draft" : "Committed",Ref(o.Company,"CustomerOrder",o.Source.Value),
-                o.Lines.Select(l=>new SalesLineView(l.Id.Value,l.SourceLineId.Value,l.Product.Value,Quantity(l.Quantity),l.Price is null ? null : new(l.Price.Amount.ToString(CultureInfo.InvariantCulture),l.Price.Currency.Value))).ToArray())));
+            new(o.BusinessNumber.Value,Ref(o.Company,"CustomerRelationship",o.Relationship.Value),o.Commitment is null ? "Draft" : "Committed",o.Source is null ? null : Ref(o.Company,"CustomerOrder",o.Source.Value),
+                o.Lines.Select(l=>new SalesLineView(l.Id.Value,l.SourceLineId?.Value,l.Product.Value,Quantity(l.Quantity),l.Price is null ? null : new(l.Price.Amount.ToString(CultureInfo.InvariantCulture),l.Price.Currency.Value))).ToArray(),
+                commitment is null ? null : new(commitment.Actor.Value,commitment.At,commitment.Party!.Kind.ToString(),commitment.Party.Id,
+                    commitment.Lines.Select(l=>new CommittedSalesLineView(l.Id.Value,l.SourceLineId?.Value,l.Product.Value,l.ProductKind!.Value.ToString(),Quantity(l.Quantity),new(l.Price.Amount.ToString(CultureInfo.InvariantCulture),l.Price.Currency.Value))).ToArray()))));
     }
 }
 

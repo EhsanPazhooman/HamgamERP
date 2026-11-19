@@ -21,6 +21,13 @@ async function host(t,mode) {
   }
   throw new Error('Could not obtain a browser-allowed loopback port');
 }
+test('committed Sales read returns historical facts and passes the read contract',async t=>{
+  const base=await host(t,'committed');const response=await fetch(`${base}/candidate/sales-orders/so`);assert.equal(response.status,200);
+  const body=await response.json();assert.equal(body.facts.state,'Committed');assert.equal(body.facts.commitment.actorId,'actor');
+  assert.equal(body.facts.commitment.partyId,'party');assert.equal(body.facts.commitment.lines[0].productKind,'Good');
+  assert.ok(check(openapi.paths['/candidate/sales-orders/{id}'].get.responses['200'].content['application/json'].schema,body));
+  const client=new OrderReadClient((path,init)=>fetch(base+path,init),'company-a');assert.equal((await client.sales('so')).kind,'success');
+});
 for(const [type,path,id] of [['customer','customer-orders','co'],['sales','sales-orders','so']]) {
   test(`${type} read controller maps real Application result and candidate schema`,async t=>{
     const base=await host(t,'valid'), client=new OrderReadClient((path,init)=>fetch(base+path,init),'company-a');

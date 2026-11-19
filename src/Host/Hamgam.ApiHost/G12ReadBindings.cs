@@ -66,9 +66,9 @@ public sealed class CheckedSalesOrderReader(ISalesOrderReader owner) : ISalesOrd
         var order = found.Order;
         if (order is null || found.Version is null || string.IsNullOrWhiteSpace(found.Version.OpaqueValue)) throw new InvalidOperationException("Invalid owner read.");
         if (order.Company != company || order.Id != id) return null;
-        if (order.Source is null || order.Relationship is null || order.BusinessNumber is null || order.Lines is null || order.Lines.Count == 0 ||
-            order.Lines.Any(l=>l is null || l.Id is null || l.SourceLineId is null || l.Product is null || l.Quantity is null) ||
-            order.Lines.Select(l=>l.Id).Distinct().Count()!=order.Lines.Count || order.Lines.Select(l=>l.SourceLineId).Distinct().Count()!=order.Lines.Count)
+        if (order.Relationship is null || order.BusinessNumber is null || order.Lines is null || (order.Source is not null && order.Lines.Count == 0) ||
+            order.Lines.Any(l=>l is null || l.Id is null || (order.Source is null) != (l.SourceLineId is null) || l.Product is null || l.Quantity is null) ||
+            order.Lines.Select(l=>l.Id).Distinct().Count()!=order.Lines.Count || (order.Source is not null && order.Lines.Select(l=>l.SourceLineId).Distinct().Count()!=order.Lines.Count))
             throw new InvalidOperationException("Invalid owner provenance.");
         if (order.Commitment is { } commitment && (commitment.Lines.Count != order.Lines.Count || order.Lines.Any(l=>
             !commitment.Lines.Any(c=>c.Id==l.Id && c.SourceLineId==l.SourceLineId && c.Product==l.Product && c.Quantity==l.Quantity && c.Price==l.Price))))
