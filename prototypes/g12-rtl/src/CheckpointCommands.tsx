@@ -1,0 +1,60 @@
+import {useState} from 'react';
+
+export type CheckpointAction = 'create'|'accept'|'derive'|'commit'|'plan'|'destination'|'depart'|'deliver';
+type Fields = {relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;version:string;key:string;context:string;address:string;receiver:string;occurredAt:string};
+export type CheckpointCommandResult = {kind:'success';body:Record<string,unknown>} | {kind:'failure';code:string};
+export interface CheckpointCommandService {
+  enabled(action:CheckpointAction):boolean;
+  execute(action:CheckpointAction,fields:Fields):Promise<CheckpointCommandResult>;
+}
+const actions:ReadonlyArray<[CheckpointAction,string]>=[['create','ایجاد سفارش مشتری'],['accept','پذیرش سفارش مشتری'],['derive','ایجاد سفارش فروش مشتق'],['commit','ثبت تعهد فروش'],['plan','برنامه‌ریزی اجرا'],['destination','ثبت مقصد'],['depart','ثبت خروج کالا'],['deliver','ثبت تحویل موفق']];
+const fields:ReadonlyArray<[keyof Fields,string]>=[['relationship','رابطهٔ مشتری'],['customer','شناسهٔ سفارش مشتری'],['sales','شناسهٔ سفارش فروش'],['fulfillment','شناسهٔ اجرا'],['line','شناسهٔ خط'],['sourceLine','شناسهٔ خط فروش'],['product','شناسهٔ کالا'],['warehouse','شناسهٔ انبار'],['amount','مقدار'],['uom','واحد'],['version','نسخهٔ مورد انتظار'],['key','کلید فرمان'],['context','زمینهٔ مقصد (Base64)'],['address','نشانی مقصد (Base64)'],['receiver','دریافت‌کننده'],['occurredAt','زمان وقوع (ISO 8601)']];
+const initial=Object.fromEntries(fields.map(([name])=>[name,''])) as Fields;
+
+// This transport never supplies Actor or Company and never retries a material command.
+// Availability is an explicit host-provided capability; the server remains authoritative.
+export class CheckpointHttpCommands implements CheckpointCommandService {
+  constructor(private readonly send:(path:string,init:RequestInit)=>Promise<Response>,private readonly available:ReadonlySet<CheckpointAction>) {}
+  enabled(action:CheckpointAction) { return this.available.has(action); }
+  async execute(action:CheckpointAction,f:Fields):Promise<CheckpointCommandResult> {
+    if(!this.enabled(action)) return {kind:'failure',code:'Unavailable'};
+    const version={expectedVersion:f.version,idempotencyKey:f.key};
+    const line={lineId:f.line,productOrSalesLineId:action==='create'?f.product:f.sourceLine,amount:f.amount,uom:f.uom};
+    const routes:Record<CheckpointAction,[string,object]>={
+      create:['customer-orders',{relationshipId:f.relationship,idempotencyKey:f.key,lines:[line]}],
+      accept:[`customer-orders/${encodeURIComponent(f.customer)}/accept`,version],derive:[`customer-orders/${encodeURIComponent(f.customer)}/derive-sales-order`,version],
+      commit:[`sales-orders/${encodeURIComponent(f.sales)}/commit`,version],plan:['fulfillments',{salesOrderId:f.sales,expectedVersion:f.version,warehouseId:f.warehouse,lines:[line]}],
+      destination:[`fulfillments/${encodeURIComponent(f.fulfillment)}/destination`,{expectedVersion:f.version,contextBase64:f.context,addressBase64:f.address}],
+      depart:[`fulfillments/${encodeURIComponent(f.fulfillment)}/departures`,{...version,lineId:f.line,warehouseId:f.warehouse,amount:f.amount,uom:f.uom,occurredAt:f.occurredAt}],
+      deliver:[`fulfillments/${encodeURIComponent(f.fulfillment)}/delivery`,{...version,receiver:f.receiver,occurredAt:f.occurredAt}]};
+    try {
+      const [path,body]=routes[action]; const response=await this.send(`/candidate/checkpoint/${path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const value=await response.json().catch(()=>null) as Record<string,unknown>|null;
+      if(response.ok && value && typeof value==='object') {
+        const required=action==='deliver'?['deliveryId','documentId','number','version']:action==='create'?['id','number']:action==='accept'?['id']:action==='derive' || action==='plan'?['id','number','version']:['id','version'];
+        if(required.every(name=>typeof value[name]==='string' && (value[name] as string).trim())) return {kind:'success',body:value};
+        return {kind:'failure',code:'UnknownOutcome'};
+      }
+      return {kind:'failure',code:typeof value?.code==='string'?value.code:response.status===403?'Unauthorized':'UnknownOutcome'};
+    } catch { return {kind:'failure',code:'UnknownOutcome'}; }
+  }
+}
+
+export function CheckpointCommands({commands}:{commands?:CheckpointCommandService}) {
+  const [values,setValues]=useState<Fields>(initial); const [pending,setPending]=useState(false); const [result,setResult]=useState(''); const [uncertain,setUncertain]=useState(false);
+  async function run(action:CheckpointAction) {
+    if(!commands?.enabled(action) || pending || uncertain) return;
+    setPending(true);setResult('');
+    try { const outcome=await commands.execute(action,values);
+      if(outcome.kind==='success') setResult(JSON.stringify(outcome.body));
+      else { if(outcome.code==='UnknownOutcome')setUncertain(true); setResult(`عملیات انجام نشد یا نتیجه قابل تأیید نیست: ${outcome.code}`); }
+    } catch { setUncertain(true);setResult('نتیجه نامشخص است؛ تا بازیابی نتیجه فرمان دیگری ارسال نکنید.'); } finally { setPending(false); }
+  }
+  return <section aria-label="فرمان‌های مسیر سفارش تا تحویل"><h2>مسیر سفارش تا تحویل</h2>
+    <p>تا اتصال هویت معتبر، مجوزها و سرویس‌های مالک، عملیات غیرفعال است. شماره و نسخه را از نتیجهٔ معتبر سرور وارد کنید.</p>
+    {fields.map(([name,label])=><label key={name}>فرمان · {label}<input dir="ltr" value={values[name]} onChange={e=>setValues({...values,[name]:e.target.value})} /></label>)}
+    <div>{actions.map(([action,label])=><button type="button" key={action} disabled={!commands?.enabled(action) || pending || uncertain} onClick={()=>void run(action)}>{label}</button>)}</div>
+    {uncertain && <p role="alert">نتیجهٔ فرمان نامشخص است؛ ابتدا نتیجهٔ اصلی را بازیابی کنید.</p>}
+    {result && <pre role="status" dir="auto">{result}</pre>}
+  </section>;
+}

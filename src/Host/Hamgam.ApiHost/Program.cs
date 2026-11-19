@@ -8,6 +8,9 @@ using Hamgam.Application.Sales;
 using Hamgam.Application.Party;
 using Hamgam.Application.Fulfillment;
 using Hamgam.Application.Inventory;
+using Hamgam.Inventory.Contracts;
+using Hamgam.Party.Contracts;
+using Hamgam.Product.Contracts;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,6 +19,9 @@ builder.Services.AddDbContext<PartyDbContext>(options => options.UseSqlServer(co
 builder.Services.AddDbContext<ProductDbContext>(options => options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "product")));
 builder.Services.AddDbContext<InventoryDbContext>(options => options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "inventory")));
 builder.Services.AddDbContext<SalesOrderPersistenceContext>(options => options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "sales")));
+builder.Services.AddScoped<ICustomerRelationshipStore,EfCustomerRelationshipStore>();
+builder.Services.AddScoped<IProductStore,EfProductStore>();
+builder.Services.AddScoped<IWarehouseStore,EfWarehouseStore>();
 // Concrete services are available for controlled composition only; no writer contract or route is bound.
 builder.Services.AddScoped<SqlCustomerOrderCreator>();
 builder.Services.AddScoped<CoordinatedCustomerOrderCreator>();
@@ -35,6 +41,16 @@ builder.Services.AddScoped(services => new SalesDraftAccess(services.GetService<
 builder.Services.AddScoped(services => new CreateDirectSalesDraft(services.GetService<IEffectiveContextAccessor>(), services.GetService<IDirectSalesDraftAuthorizer>(),
     services.GetRequiredService<SqlSalesDraftStore>(), services.GetService<ISalesDraftNumberIssuer>() ??
         (services.GetService<ISalesDraftNumberPolicy>() is { } policy ? new SqlSalesDraftNumberIssuer(services.GetRequiredService<SalesOrderPersistenceContext>(), policy) : null)));
+builder.Services.AddScoped(services => {
+    var issuer=services.GetService<ISalesDraftNumberIssuer>(); var replay=services.GetService<ISalesMaterialReplayStore>(); var guard=services.GetService<ISalesMaterialTransactionGuard>();
+    IDerivedOrderTransaction? tx=issuer is not null && replay is not null && guard is not null ? new SqlDeriveSalesOrderTransaction(services.GetRequiredService<SalesOrderPersistenceContext>(),services.GetRequiredService<SqlSalesDraftStore>(),issuer,replay,guard) : null;
+    return new DeriveSalesOrder(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDerivedOrderAuthorizer>(),services.GetRequiredService<ICustomerRelationshipStore>(),services.GetRequiredService<IProductStore>(),tx);
+});
+builder.Services.AddScoped(services => {
+    var replay=services.GetService<ISalesMaterialReplayStore>(); var guard=services.GetService<ISalesMaterialTransactionGuard>();
+    ICommitSalesOrderTransaction? tx=replay is not null && guard is not null ? new SqlCommitSalesOrderTransaction(services.GetRequiredService<SalesOrderPersistenceContext>(),services.GetRequiredService<SqlSalesDraftStore>(),replay,guard) : null;
+    return new CommitSalesOrder(services.GetService<IEffectiveContextAccessor>(),services.GetService<ICommitSalesOrderAuthorizer>(),services.GetRequiredService<ICustomerRelationshipStore>(),services.GetRequiredService<IProductStore>(),services.GetService<ISalesCommitPrerequisites>(),tx,services.GetService<TimeProvider>() ?? TimeProvider.System,services.GetRequiredService<ICustomerOrderReader>());
+});
 builder.Services.AddDbContext<FulfillmentDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddScoped<SqlFulfillmentPlanStore>();
 builder.Services.AddScoped<SqlStockDepartureStore>();
@@ -49,6 +65,7 @@ builder.Services.AddScoped(services => {
         services.GetService<IFulfillmentPlanningOwnerCoordinator>(),services.GetService<IFulfillmentWarehouseChangeGuard>(),cancellation,delivery);
 });
 builder.Services.AddScoped<IFulfillmentPlanReader>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
+builder.Services.AddScoped(services => new PlanFulfillment(services.GetService<IEffectiveContextAccessor>(),services.GetService<IPlanFulfillmentAuthorizer>(),services.GetRequiredService<IWarehouseStore>(),services.GetRequiredService<SqlFulfillmentPlanBinding>(),services.GetService<TimeProvider>()));
 builder.Services.AddScoped<IDeliveryHistoryReader>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
 builder.Services.AddScoped<IDeliveryTransaction>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
 builder.Services.AddScoped(services => new ReadDeliveryHistory(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDeliveryHistoryAuthorizer>(),services.GetRequiredService<IDeliveryHistoryReader>()));
@@ -58,6 +75,11 @@ builder.Services.AddScoped(services => new CancelPlannedFulfillment(services.Get
     services.GetService<ICancelFulfillmentAuthorizer>(),services.GetRequiredService<ICancelFulfillmentTransaction>(),services.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped(services => new StoredFulfillmentDestinationAuthority(services.GetRequiredService<IFulfillmentPlanReader>(),
     services.GetService<IFulfillmentDestinationCompleteness>()));
+builder.Services.AddScoped(services => {
+    var owner=services.GetService<IStockDepartureOwnerCoordinator>(); var completeness=services.GetService<IFulfillmentDestinationCompleteness>();
+    IStockDepartureTransaction? tx=owner is not null && completeness is not null ? new SqlStockDepartureBinding(services.GetRequiredService<SqlStockDepartureStore>(),new SqlFulfillmentDepartureCoordinator(owner,completeness)) : null;
+    return new RecordStockDeparture(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDepartureAuthorizer>(),services.GetRequiredService<StoredFulfillmentDestinationAuthority>(),tx);
+});
 builder.Services.AddScoped(services => new ReadFulfillmentPlan(services.GetService<IEffectiveContextAccessor>(),
     services.GetService<IFulfillmentProgressAuthorizer>(), services.GetRequiredService<IFulfillmentPlanReader>()));
 builder.Services.AddScoped(services => new ChangeFulfillmentDestination(services.GetService<IEffectiveContextAccessor>(),

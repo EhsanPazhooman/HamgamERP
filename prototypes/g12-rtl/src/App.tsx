@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createFixtureClient, type DemoControls } from './fixture-client';
 import type { DemoState, OperationalClient, OperationalView, PresentationAction } from './contracts';
 import { OrderReadScreen, type OrderReadService } from './OrderReadScreen';
+export {CheckpointHttpCommands} from './CheckpointCommands';
 
 type Page = 'orders' | 'planning' | 'departure' | 'delivery' | 'document';
 const pages: { id: Page; label: string; number: string }[] = [

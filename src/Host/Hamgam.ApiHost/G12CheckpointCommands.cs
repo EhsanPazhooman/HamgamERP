@@ -1,0 +1,115 @@
+using System.Globalization;
+using Hamgam.Application.Fulfillment;
+using Hamgam.Application.Inventory;
+using Hamgam.Application.Party;
+using Hamgam.Application.Sales;
+using Hamgam.Application.Security;
+using Hamgam.Foundation.Contracts;
+using Hamgam.Fulfillment.Domain;
+using Hamgam.Inventory.Domain;
+using Hamgam.Party.Domain;
+using Hamgam.Sales.Contracts;
+using Hamgam.Sales.Domain;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Hamgam.ApiHost.G12;
+
+public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,string Amount,string Uom);
+public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines);
+public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey);
+public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines);
+public sealed record DestinationRequest(string ExpectedVersion,string ContextBase64,string AddressBase64);
+public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt);
+public sealed record DeliveryRequest(string ExpectedVersion,string IdempotencyKey,string Receiver,DateTimeOffset OccurredAt);
+
+// Deliberately excluded from MVC discovery and not mapped by the production host.
+// These adapters never accept actor or company from the request; each application
+// service applies its own operation authorization and owner transaction contract.
+[NonController,ApiController,Route("candidate/checkpoint")]
+public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
+{
+    private async ValueTask<bool> HasContext(CancellationToken ct)
+    {
+        var accessor=services.GetService<IEffectiveContextAccessor>();
+        if(accessor is null) return false;
+        try { var context=await accessor.GetAsync(ct); return context?.Actor is not null && context.Company is not null; }
+        catch(OperationCanceledException) { throw; }
+        catch(Exception) { return false; }
+    }
+    private IActionResult Result(string code,object? body=null) => code switch {
+        "Success" when body is not null => Ok(body), "Success" => StatusCode(503,new { code="UnknownOutcome" }), "InvalidInput" => BadRequest(new { code }),
+        "Unauthorized" => StatusCode(403,new { code }), "NotFound" or "RelationshipNotFound" => NotFound(new { code="NotFound" }),
+        "StaleConflict" or "IdempotencyConflict" or "DuplicateSource" or "IdentityConflict" or "DuplicateNumber" or "InProgress" => Conflict(new { code }),
+        "BusinessPrecondition" => UnprocessableEntity(new { code }),
+        "UnknownOutcome" or "PersistenceOutcomeUnknown" => StatusCode(503,new { code="UnknownOutcome" }),
+        _ => StatusCode(503,new { code="TechnicalFailure" }) };
+    private static Quantity Quantity(string amount,string uom) => new(decimal.Parse(amount,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new(uom));
+    private static bool Invalid(Exception e) => e is ArgumentException or FormatException or OverflowException;
+
+    [HttpPost("customer-orders")]
+    public async Task<IActionResult> Create(CustomerCreateRequest request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable");
+        var service=services.GetService<CreateEmptyCustomerOrder>(); var writer=services.GetService<IAtomicCustomerOrderCreator>();
+        if(service is null || writer is null) return Result("TechnicalFailure");
+        try {
+            var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
+            var r=await service.ExecuteAtomicAsync(new CustomerRelationshipId(request.RelationshipId),lines,request.IdempotencyKey,writer,ct);
+            return Result(r.Code.ToString(),r.Order is null ? null : new { id=r.Order.Id.Value,number=r.Order.BusinessNumber.Value });
+        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("customer-orders/{id}/accept")]
+    public async Task<IActionResult> Accept(string id,VersionedCommand request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<CustomerOrderActions>(); if(service is null) return Result("TechnicalFailure");
+        try { var r=await service.AcceptAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null?null:new { id=r.Order.Id.Value,replayed=r.Replayed }); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("customer-orders/{id}/derive-sales-order")]
+    public async Task<IActionResult> Derive(string id,VersionedCommand request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<DeriveSalesOrder>(); if(service is null) return Result("TechnicalFailure");
+        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,number=r.Order.BusinessNumber.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("sales-orders/{id}/commit")]
+    public async Task<IActionResult> Commit(string id,VersionedCommand request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<CommitSalesOrder>(); if(service is null) return Result("TechnicalFailure");
+        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("fulfillments")]
+    public async Task<IActionResult> Plan(PlanRequest request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<PlanFulfillment>(); if(service is null) return Result("TechnicalFailure");
+        try { var lines=request.Lines.Select(l=>new FulfillmentAllocation(new(l.LineId),l.ProductOrSalesLineId,Quantity(l.Amount,l.Uom))).ToArray();
+            var r=await service.ExecuteAsync(new(request.SalesOrderId),new(request.ExpectedVersion),new(request.WarehouseId),lines,ct);
+            return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null?null:new { id=r.Fulfillment.Id.Value,number=r.Fulfillment.BusinessNumber.Value,version=r.Version.OpaqueValue }); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("fulfillments/{id}/destination")]
+    public async Task<IActionResult> Destination(string id,DestinationRequest request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<ChangeFulfillmentDestination>(); if(service is null) return Result("TechnicalFailure");
+        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),new FulfillmentDestination(Convert.FromBase64String(request.ContextBase64),Convert.FromBase64String(request.AddressBase64)),ct);
+            return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null?null:new { id=r.Fulfillment.Id.Value,version=r.Version.OpaqueValue }); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("fulfillments/{id}/departures")]
+    public async Task<IActionResult> Depart(string id,DepartureRequest request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<RecordStockDeparture>(); if(service is null) return Result("TechnicalFailure");
+        try { var r=await service.ExecuteAsync(new(id),new(request.LineId),new(request.ExpectedVersion),request.IdempotencyKey,request.WarehouseId,Quantity(request.Amount,request.Uom),request.OccurredAt,Array.Empty<ReservationConsumption>(),ct);
+            return Result(r.Code.ToString(),r.Departure is null || r.Version is null?null:new { id=r.Departure.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("fulfillments/{id}/delivery")]
+    public async Task<IActionResult> Deliver(string id,DeliveryRequest request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<RecordSuccessfulDelivery>(); if(service is null) return Result("TechnicalFailure");
+        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,request.Receiver,request.OccurredAt,ct);
+            return Result(r.Code.ToString(),r.Delivery is null || r.Document is null || r.Version is null?null:new { deliveryId=r.Delivery.Id.Value,documentId=r.Document.Id.Value,number=r.Document.Number.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+}

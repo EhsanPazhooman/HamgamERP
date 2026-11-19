@@ -3,11 +3,30 @@ import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 const dom=new JSDOM('<!doctype html><html lang="fa" dir="rtl"><body></body></html>',{url:'http://localhost'});
 globalThis.window=dom.window;globalThis.document=dom.window.document;Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});globalThis.HTMLElement=dom.window.HTMLElement;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
-const React=(await import('react')).default;const {render,screen,fireEvent,cleanup}=await import('@testing-library/react');const {App}=await import('../.test-build/App.mjs');
+const React=(await import('react')).default;const {render,screen,fireEvent,cleanup}=await import('@testing-library/react');const {App,CheckpointHttpCommands}=await import('../.test-build/App.mjs');
 afterEach(cleanup);
 const ref=(objectType,id)=>({companyId:'c',objectType,id});
 const customer={ref:ref('CustomerOrder','co'),version:'co-v',facts:{businessNumber:'CO',state:'Accepted',relationship:ref('CustomerRelationship','r'),lines:[]}};
 const sales={ref:ref('SalesOrder','so'),version:'so-v',facts:{businessNumber:'SO',state:'Draft',source:ref('CustomerOrder','co'),relationship:ref('CustomerRelationship','r'),lines:[]}};
+test('checkpoint actions remain disabled without authorized runtime bindings',()=>{
+  render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');}}}));
+  for(const name of ['ایجاد سفارش مشتری','پذیرش سفارش مشتری','ایجاد سفارش فروش مشتق','ثبت تعهد فروش','برنامه‌ریزی اجرا','ثبت مقصد','ثبت خروج کالا','ثبت تحویل موفق']) assert.equal(screen.getByRole('button',{name}).disabled,true);
+});
+test('checkpoint transport scopes action input and does not claim an uncertain result',async()=>{
+  let call;const client=new CheckpointHttpCommands(async(path,init)=>{call={path,init};return Response.json({deliveryId:'delivery',documentId:'doc',number:'DOC',version:'v2'});},new Set(['deliver']));
+  const result=await client.execute('deliver',{fulfillment:'f',version:'v1',key:'k',receiver:'receiver',occurredAt:'2026-01-01T00:00:00Z'});
+  assert.equal(result.kind,'success');assert.equal(call.path,'/candidate/checkpoint/fulfillments/f/delivery');
+  assert.deepEqual(JSON.parse(call.init.body),{expectedVersion:'v1',idempotencyKey:'k',receiver:'receiver',occurredAt:'2026-01-01T00:00:00Z'});
+  assert.equal((await client.execute('accept',{})).code,'Unavailable');
+  const uncertain=new CheckpointHttpCommands(async()=>new Response('',{status:503}),new Set(['deliver']));
+  assert.equal((await uncertain.execute('deliver',{fulfillment:'f'})).code,'UnknownOutcome');
+});
+test('checkpoint workflow blocks further commands after an unknown outcome',async()=>{
+  let calls=0;const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands:{enabled:()=>true,async execute(){calls++;return {kind:'failure',code:'UnknownOutcome'};}}};
+  render(React.createElement(App,{orderReads:reads}));fireEvent.click(screen.getByRole('button',{name:'ثبت تحویل موفق'}));
+  await screen.findByRole('alert');assert.equal(screen.getByRole('button',{name:'ثبت تحویل موفق'}).disabled,true);
+  fireEvent.click(screen.getByRole('button',{name:'ثبت خروج کالا'}));assert.equal(calls,1);
+});
 test('orders workspace renders only injected read facts and checks provenance',async()=>{
   const calls=[];const reads={async customer(id){calls.push(id);return {kind:'success',value:customer};},async sales(id){calls.push(id);return {kind:'success',value:sales};}};
   render(React.createElement(App,{orderReads:reads})); assert.ok(screen.getByText('شناسه‌ای برای نمایش انتخاب نشده است.'));

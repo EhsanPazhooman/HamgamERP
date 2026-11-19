@@ -3,6 +3,8 @@ using System.Reflection;
 using Hamgam.ApiHost.G12;
 using Hamgam.Application.Sales;
 using Hamgam.Application.Fulfillment;
+using Hamgam.Application.Party;
+using Hamgam.Application.Security;
 using Hamgam.Fulfillment.Domain;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Domain;
@@ -11,6 +13,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc;
 using System.Text.Json.Serialization;
 using System.Security.Claims;
 using Hamgam.ApiHost.G12.SecurityPersistence;
@@ -23,7 +26,23 @@ if (args.Length == 1 && args[0] == "--verify-disabled")
 {
     var manager=new ApplicationPartManager(); manager.ApplicationParts.Add(new AssemblyPart(typeof(CustomerOrderReadController).Assembly)); manager.FeatureProviders.Add(new ControllerFeatureProvider());
     var feature=new ControllerFeature(); manager.PopulateFeature(feature);
-    if (feature.Controllers.Any(c=>c.AsType()==typeof(CustomerOrderReadController) || c.AsType()==typeof(SalesOrderReadController) || c.AsType()==typeof(DeliveryDocumentReadController))) Environment.ExitCode=1;
+    if (feature.Controllers.Any(c=>c.AsType()==typeof(CustomerOrderReadController) || c.AsType()==typeof(SalesOrderReadController) || c.AsType()==typeof(DeliveryDocumentReadController) || c.AsType()==typeof(G12CheckpointCommands))) Environment.ExitCode=1;
+    return;
+}
+if (args.Length == 1 && args[0] == "--verify-command-guard")
+{
+    using var provider=new ServiceCollection().BuildServiceProvider();
+    var commands=new G12CheckpointCommands(provider); var ct=CancellationToken.None;
+    var versioned=new VersionedCommand("v","key"); var line=new CheckpointLine("line","source","1","kg");
+    var results=new[] { await commands.Create(new("relationship","key",[line]),ct),await commands.Accept("co",versioned,ct),
+        await commands.Derive("co",versioned,ct),await commands.Commit("so",versioned,ct),await commands.Plan(new("so","v","warehouse",[line]),ct),
+        await commands.Destination("f",new("v","AQ==","Ag=="),ct),await commands.Depart("f",new("v","key","line","warehouse","1","kg",DateTimeOffset.UnixEpoch),ct),
+        await commands.Deliver("f",new("v","key","receiver",DateTimeOffset.UnixEpoch),ct) };
+    if(results.Any(x=>x is not ObjectResult { StatusCode:503 })) Environment.ExitCode=1;
+    using var authorizedContext=new ServiceCollection().AddSingleton<IEffectiveContextAccessor,TestCommandContext>()
+        .AddSingleton(new RecordSuccessfulDelivery(new TestCommandContext(),null,null,null)).BuildServiceProvider();
+    var denied=await new G12CheckpointCommands(authorizedContext).Deliver("f",new("v","key","receiver",DateTimeOffset.UnixEpoch),ct);
+    if(denied is not ObjectResult { StatusCode:403 }) Environment.ExitCode=1;
     return;
 }
 if (args.Length == 1 && args[0] == "--verify-security-models")
@@ -100,6 +119,11 @@ await app.WaitForShutdownAsync();
 sealed class ExplicitControllers : IApplicationFeatureProvider<ControllerFeature>
 {
     public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) { feature.Controllers.Add(typeof(CustomerOrderReadController).GetTypeInfo()); feature.Controllers.Add(typeof(SalesOrderReadController).GetTypeInfo()); feature.Controllers.Add(typeof(DeliveryDocumentReadController).GetTypeInfo()); }
+}
+sealed class TestCommandContext : IEffectiveContextAccessor
+{
+    private sealed record Context(ActorId Actor,CompanyId Company) : IEffectiveContext;
+    public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("actor"),new("company-a")));
 }
 sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12IdentityMapper, IG12ReadPolicy, IVersionedCustomerOrderReader, ISalesOrderReader, IExternalActorDirectory, IInstanceCompanyResolver, IActorCompanyResolver, ICustomerOrderReadMaterialSource, IDeliveryHistoryReader
 {
