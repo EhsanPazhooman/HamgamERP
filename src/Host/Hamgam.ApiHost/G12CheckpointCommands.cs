@@ -17,6 +17,7 @@ namespace Hamgam.ApiHost.G12;
 public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,string Amount,string Uom);
 public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines);
 public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey);
+public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines);
 public sealed record DestinationRequest(string ExpectedVersion,string ContextBase64,string AddressBase64);
 public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt);
@@ -78,6 +79,16 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<CommitSalesOrder>(); if(service is null) return Result("TechnicalFailure");
         try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("sales-orders/{id}/line-price")]
+    public async Task<IActionResult> SetPrice(string id,SalesPriceRequest request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<SalesDraftAccess>(); if(service is null) return Result("TechnicalFailure");
+        try {
+            var price=new MonetaryAmount(decimal.Parse(request.Amount,NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new CurrencyId(request.Currency));
+            var r=await service.SetPriceAsync(new(id),new(request.ExpectedVersion),new(request.LineId),price,ct);
+            return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue });
+        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("fulfillments")]
     public async Task<IActionResult> Plan(PlanRequest request,CancellationToken ct)

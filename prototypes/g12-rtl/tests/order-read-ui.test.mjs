@@ -10,7 +10,7 @@ const customer={ref:ref('CustomerOrder','co'),version:'co-v',facts:{businessNumb
 const sales={ref:ref('SalesOrder','so'),version:'so-v',facts:{businessNumber:'SO',state:'Draft',source:ref('CustomerOrder','co'),relationship:ref('CustomerRelationship','r'),lines:[]}};
 test('checkpoint actions remain disabled without authorized runtime bindings',()=>{
   render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');}}}));
-  for(const name of ['ایجاد سفارش مشتری','پذیرش سفارش مشتری','ایجاد سفارش فروش مشتق','ثبت تعهد فروش','برنامه‌ریزی اجرا','ثبت مقصد','ثبت خروج کالا','ثبت تحویل موفق']) assert.equal(screen.getByRole('button',{name}).disabled,true);
+  for(const name of ['ایجاد سفارش مشتری','پذیرش سفارش مشتری','ایجاد سفارش فروش مشتق','ثبت قیمت خط فروش','ثبت تعهد فروش','برنامه‌ریزی اجرا','ثبت مقصد','ثبت خروج کالا','ثبت تحویل موفق']) assert.equal(screen.getByRole('button',{name}).disabled,true);
 });
 test('checkpoint transport scopes action input and does not claim an uncertain result',async()=>{
   let call;const client=new CheckpointHttpCommands(async(path,init)=>{call={path,init};return Response.json({deliveryId:'delivery',documentId:'doc',number:'DOC',version:'v2'});},new Set(['deliver']));
@@ -20,6 +20,12 @@ test('checkpoint transport scopes action input and does not claim an uncertain r
   assert.equal((await client.execute('accept',{})).code,'Unavailable');
   const uncertain=new CheckpointHttpCommands(async()=>new Response('',{status:503}),new Set(['deliver']));
   assert.equal((await uncertain.execute('deliver',{fulfillment:'f'})).code,'UnknownOutcome');
+});
+test('draft line pricing sends the target version and preserves stale conflicts',async()=>{
+  let call;const client=new CheckpointHttpCommands(async(path,init)=>{call={path,init};return Response.json({code:'StaleConflict'},{status:409});},new Set(['price']));
+  const result=await client.execute('price',{sales:'so',sourceLine:'sl',version:'v',price:'12.50',currency:'IRR'});
+  assert.equal(call.path,'/candidate/checkpoint/sales-orders/so/line-price');
+  assert.deepEqual(JSON.parse(call.init.body),{expectedVersion:'v',lineId:'sl',amount:'12.50',currency:'IRR'});assert.equal(result.code,'StaleConflict');
 });
 test('checkpoint capability discovery grants only server-authorized G07 actions',async()=>{
   const enabled=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','accept']}));
