@@ -37,3 +37,11 @@ test('committed order requires its consistent historical snapshot',async()=>{
   assert.equal((await read({...committed,facts:{...committed.facts,commitment:undefined}})).code,'TechnicalFailure');
   assert.equal((await read({...committed,facts:{...committed.facts,commitment:{...committed.facts.commitment,lines:[{...committed.facts.commitment.lines[0],productId:'other'}]}}})).code,'TechnicalFailure');
 });
+test('delivery document read preserves scope and actual historical references',async()=>{
+  const document={document:ref('DeliveryDocument','doc'),businessNumber:'DOC-1',delivery:ref('Delivery','d'),fulfillment:ref('Fulfillment','f'),receiver:'receiver',actorId:'a',occurredAt:'2026-01-01T00:00:00Z',destinationSnapshotBase64:'AQI=',lines:[{fulfillmentLineId:'l',salesOrderLineId:'sl',quantity:{amount:'2',uom:'kg'}}]};
+  const read=async value=>(await new OrderReadClient(async()=>Response.json(value),'c').document('doc'));
+  assert.equal((await read(document)).kind,'success');
+  assert.equal((await read({...document,delivery:{...document.delivery,companyId:'other'}})).code,'TechnicalFailure');
+  assert.equal((await read({...document,lines:[]})).code,'TechnicalFailure');
+  assert.equal((await read({...document,businessNumber:''})).code,'TechnicalFailure');
+});

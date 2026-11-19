@@ -34,3 +34,11 @@ test('direct Sales Order can be read without a fabricated Customer Order',async(
   fireEvent.change(screen.getByLabelText('شناسهٔ سفارش فروش'),{target:{value:'so'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش فروش'}));
   await screen.findByText('so-v');assert.ok(screen.getByText('مستقیم'));assert.equal(screen.queryByLabelText('نتیجهٔ سفارش مشتری'),null);
 });
+test('document read shows linked historical facts and clears them after a denied read',async()=>{
+  const value={document:ref('DeliveryDocument','doc'),businessNumber:'DOC-1',delivery:ref('Delivery','delivery'),fulfillment:ref('Fulfillment','fulfillment'),receiver:'receiver',actorId:'actor',occurredAt:'2026-01-01T00:00:00Z',destinationSnapshotBase64:'AQI=',lines:[{fulfillmentLineId:'line',salesOrderLineId:'sales-line',quantity:{amount:'2',uom:'kg'}}]};
+  render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async document(id){return id==='doc'?{kind:'success',value}:{kind:'failure',code:'Forbidden'};}}}));
+  fireEvent.change(screen.getByLabelText('شناسهٔ سند تحویل'),{target:{value:'doc'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سند تحویل'}));
+  await screen.findByText('DOC-1');assert.ok(screen.getByText('sales-line'));assert.ok(screen.getByText('receiver'));
+  fireEvent.change(screen.getByLabelText('شناسهٔ سند تحویل'),{target:{value:'denied'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سند تحویل'}));
+  await screen.findByRole('alert');assert.equal(screen.queryByLabelText('نتیجهٔ سند تحویل'),null);
+});

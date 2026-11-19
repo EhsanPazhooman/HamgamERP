@@ -34,6 +34,16 @@ test('direct Sales read omits source provenance without fabricating a Customer O
   assert.ok(check(openapi.paths['/candidate/sales-orders/{id}'].get.responses['200'].content['application/json'].schema,body));
   const client=new OrderReadClient((path,init)=>fetch(base+path,init),'company-a');assert.equal((await client.sales('so')).kind,'success');
 });
+test('document read returns linked historical material only for an authorized same-company result',async t=>{
+  const base=await host(t,'valid'); const client=new OrderReadClient((path,init)=>fetch(base+path,init),'company-a');
+  const result=await client.document('doc'); assert.equal(result.kind,'success');
+  assert.equal(result.value.businessNumber,'DOC-1'); assert.equal(result.value.delivery.id,'delivery');
+  assert.equal(result.value.fulfillment.id,'fulfillment'); assert.equal(result.value.destinationSnapshotBase64,'AQI=');
+  assert.equal(result.value.lines[0].salesOrderLineId,'sales-line'); assert.equal((await client.document('missing')).code,'NotFound');
+});
+for(const [mode,code] of [['denied','Forbidden'],['missing-authorizer','TechnicalFailure'],['foreign','NotFound']]) {
+  test(`document read fails closed: ${mode}`,async t=>{const base=await host(t,mode);const client=new OrderReadClient((p,i)=>fetch(base+p,i),'company-a');assert.equal((await client.document('doc')).code,code);});
+}
 for(const [type,path,id] of [['customer','customer-orders','co'],['sales','sales-orders','so']]) {
   test(`${type} read controller maps real Application result and candidate schema`,async t=>{
     const base=await host(t,'valid'), client=new OrderReadClient((path,init)=>fetch(base+path,init),'company-a');

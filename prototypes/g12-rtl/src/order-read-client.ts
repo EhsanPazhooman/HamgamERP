@@ -1,10 +1,12 @@
 // Scoped SAL-02/SAL-09 read transport. Not registered by the prototype or a production entry point.
-export type OrderReadRef = Readonly<{companyId:string;objectType:'CustomerOrder'|'SalesOrder'|'CustomerRelationship';id:string}>;
+export type OrderReadRef = Readonly<{companyId:string;objectType:'CustomerOrder'|'SalesOrder'|'CustomerRelationship'|'Fulfillment'|'Delivery'|'DeliveryDocument';id:string}>;
 export type OrderQuantity = Readonly<{amount:string;uom:string}>;
 export type CustomerOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Open'|'Accepted'|'Rejected';lines:ReadonlyArray<{lineId:string;productId:string;quantity:OrderQuantity}>}>;
 export type SalesOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Draft'|'Committed';source?:OrderReadRef|null;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;quantity:OrderQuantity;price?:Readonly<{amount:string;currency:string}>}>;commitment?:Readonly<{actorId:string;at:string;partyKind:'Person'|'Company';partyId:string;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;productKind:'Good'|'Service';quantity:OrderQuantity;price:Readonly<{amount:string;currency:string}>}>}>}>;
 export type OrderView<T> = Readonly<{ref:OrderReadRef;version:string;facts:T}>;
 export type OrderReadResult<T> = {kind:'success';value:OrderView<T>} | {kind:'failure';code:'Unauthorized'|'Forbidden'|'NotFound'|'InvalidInput'|'TechnicalFailure'};
+export type DeliveryDocumentFacts = Readonly<{document:OrderReadRef;businessNumber:string;delivery:OrderReadRef;fulfillment:OrderReadRef;receiver:string;actorId:string;occurredAt:string;destinationSnapshotBase64:string;lines:ReadonlyArray<{fulfillmentLineId:string;salesOrderLineId:string;quantity:OrderQuantity}>}>;
+export type DeliveryDocumentResult = {kind:'success';value:DeliveryDocumentFacts} | {kind:'failure';code:'Unauthorized'|'Forbidden'|'NotFound'|'InvalidInput'|'TechnicalFailure'};
 
 // The caller supplies transport and an already server-established company for response validation;
 // it is never sent as proof of identity. No auth provider or production endpoint is chosen here.
@@ -45,6 +47,21 @@ export class OrderReadClient {
         new Set(c.lines.map(l=>l.price?.currency)).size!==1)) return {kind:'failure',code:'TechnicalFailure'};
     }
     return r;
+  }
+  async document(id:string,signal?:AbortSignal):Promise<DeliveryDocumentResult> {
+    if(!id || !this.expectedCompany) return {kind:'failure',code:'InvalidInput'};
+    try {
+      const r=await this.send(`/candidate/delivery-documents/${encodeURIComponent(id)}`,{method:'GET',signal});
+      if(!r.ok) return {kind:'failure',code:r.status===401?'Unauthorized':r.status===403?'Forbidden':r.status===404?'NotFound':r.status===400?'InvalidInput':'TechnicalFailure'};
+      if(r.status!==200) return {kind:'failure',code:'TechnicalFailure'};
+      const d=await r.json() as DeliveryDocumentFacts;
+      if(!d || !this.ref(d.document,'DeliveryDocument') || d.document.id!==id || !this.ref(d.delivery,'Delivery') || !this.ref(d.fulfillment,'Fulfillment') ||
+        typeof d.businessNumber!=='string' || !d.businessNumber.trim() || typeof d.receiver!=='string' || !d.receiver.trim() || typeof d.actorId!=='string' || !d.actorId.trim() ||
+        typeof d.occurredAt!=='string' || !d.occurredAt.trim() || typeof d.destinationSnapshotBase64!=='string' || !d.destinationSnapshotBase64 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(d.destinationSnapshotBase64) ||
+        !Array.isArray(d.lines) || d.lines.length===0 || d.lines.some(l=>!l || typeof l.fulfillmentLineId!=='string' || !l.fulfillmentLineId || typeof l.salesOrderLineId!=='string' || !l.salesOrderLineId || !l.quantity || typeof l.quantity.amount!=='string' || !/^(0|[1-9]\d*)(\.\d+)?$/.test(l.quantity.amount) || !/[1-9]/.test(l.quantity.amount) || !l.quantity.uom) ||
+        new Set(d.lines.map(l=>l.fulfillmentLineId)).size!==d.lines.length || new Set(d.lines.map(l=>l.salesOrderLineId)).size!==d.lines.length) return {kind:'failure',code:'TechnicalFailure'};
+      return {kind:'success',value:d};
+    } catch(e) { if(signal?.aborted) throw e; return {kind:'failure',code:'TechnicalFailure'}; }
   }
   private ref(r:OrderReadRef,type:OrderReadRef['objectType']):boolean { return !!r && r.companyId===this.expectedCompany && r.objectType===type && typeof r.id==='string' && !!r.id.trim(); }
   private lines(lines:ReadonlyArray<{lineId:string;productId:string;quantity:OrderQuantity}>):boolean { return Array.isArray(lines) && lines.every(l=>!!l && !!l.lineId && !!l.productId && !!l.quantity && typeof l.quantity.amount==='string' && /^(0|[1-9]\d*)(\.\d+)?$/.test(l.quantity.amount) && !!l.quantity.uom); }

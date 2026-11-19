@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { CustomerOrderFacts, OrderReadResult, OrderView, SalesOrderFacts } from './order-read-client';
+import type { CustomerOrderFacts, DeliveryDocumentFacts, DeliveryDocumentResult, OrderReadResult, OrderView, SalesOrderFacts } from './order-read-client';
 
 export interface OrderReadService {
   customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
   sales(id:string,signal?:AbortSignal):Promise<OrderReadResult<SalesOrderFacts>>;
+  document?(id:string,signal?:AbortSignal):Promise<DeliveryDocumentResult>;
 }
 type ErrorCode = 'Unauthorized'|'Forbidden'|'NotFound'|'InvalidInput'|'TechnicalFailure';
 const messages:Record<ErrorCode,string> = {Unauthorized:'هویت معتبر نیست.',Forbidden:'دسترسی به این سفارش مجاز نیست.',NotFound:'سفارش یافت نشد.',InvalidInput:'شناسهٔ سفارش را وارد کنید.',TechnicalFailure:'خواندن سفارش در حال حاضر در دسترس نیست.'};
@@ -12,6 +13,7 @@ const code=(value:string)=><bdi dir="ltr" className="code">{value}</bdi>;
 // The existing orders workspace can be supplied with isolated read services. No operational fixture is consulted.
 export function OrderReadScreen({reads}:{reads:OrderReadService}) {
   const [customerId,setCustomerId]=useState(''); const [salesId,setSalesId]=useState('');
+  const [documentId,setDocumentId]=useState(''); const [document,setDocument]=useState<DeliveryDocumentFacts|null>(null);
   const [customer,setCustomer]=useState<OrderView<CustomerOrderFacts>|null>(null);
   const [sales,setSales]=useState<OrderView<SalesOrderFacts>|null>(null);
   const [loading,setLoading]=useState(false); const [error,setError]=useState<ErrorCode|null>(null);
@@ -33,6 +35,14 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
       else { if(!result.value.facts.source)setCustomer(null); setSales(result.value); }
     } catch { if(!current.signal.aborted)setError('TechnicalFailure'); } finally { if(!current.signal.aborted)setLoading(false); }
   }
+  async function readDocument(e:FormEvent) {
+    e.preventDefault(); request.current?.abort(); const current=new AbortController(); request.current=current;
+    setDocument(null);setError(null);setLoading(true);
+    try { if(!reads.document) { setError('TechnicalFailure'); return; }
+      const result=await reads.document(documentId.trim(),current.signal); if(current.signal.aborted)return;
+      if(result.kind==='failure')setError(result.code);else setDocument(result.value);
+    } catch { if(!current.signal.aborted)setError('TechnicalFailure'); } finally { if(!current.signal.aborted)setLoading(false); }
+  }
   return <div className="shell" dir="rtl"><aside className="sidebar" aria-label="ناوبری اصلی"><div className="brand"><span className="brand-mark">ه</span><div><strong>همگام</strong><small>سفارش‌ها</small></div></div></aside>
     <div className="workspace"><header className="topbar">فضای عملیات / سفارش‌ها</header><main id="main">
       <div className="prototype-banner"><strong>TEST-ONLY — دادهٔ کنترل‌شده، بدون اتصال عملیاتی.</strong></div>
@@ -48,5 +58,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
         {sales && <section aria-label="نتیجهٔ سفارش فروش"><h2>سفارش فروش</h2><dl className="facts"><div><dt>شناسه</dt><dd>{code(sales.ref.id)}</dd></div><div><dt>شرکت</dt><dd>{code(sales.ref.companyId)}</dd></div><div><dt>نسخه</dt><dd>{code(sales.version)}</dd></div><div><dt>شماره</dt><dd>{code(sales.facts.businessNumber)}</dd></div><div><dt>وضعیت</dt><dd>{code(sales.facts.state)}</dd></div><div><dt>منبع</dt><dd>{sales.facts.source ? code(sales.facts.source.id) : 'مستقیم'}</dd></div></dl>{sales.facts.lines.length===0 ? <p>این سفارش خطی ندارد.</p> : <ul>{sales.facts.lines.map(l=><li key={l.lineId}>{code(l.lineId)}{l.sourceLineId && <> · {code(l.sourceLineId)}</>} · {code(l.productId)} · {code(l.quantity.amount)} {code(l.quantity.uom)}{l.price && <> · {code(l.price.amount)} {code(l.price.currency)}</>}</li>)}</ul>}
           {sales.facts.commitment && <section aria-label="تعهد ثبت‌شده"><h3>تعهد ثبت‌شده</h3><dl className="facts"><div><dt>ثبت‌کننده</dt><dd>{code(sales.facts.commitment.actorId)}</dd></div><div><dt>زمان ثبت</dt><dd>{code(sales.facts.commitment.at)}</dd></div><div><dt>طرف ثبت‌شده</dt><dd>{code(sales.facts.commitment.partyId)} · {sales.facts.commitment.partyKind==='Person'?'شخص':'شرکت'}</dd></div></dl><ul>{sales.facts.commitment.lines.map(l=><li key={l.lineId}>{code(l.lineId)} · {code(l.productId)} · {l.productKind==='Good'?'کالا':'خدمت'} · {code(l.quantity.amount)} {code(l.quantity.uom)} · {code(l.price.amount)} {code(l.price.currency)}</li>)}</ul></section>}
         </section>}
+        {reads.document && <><form onSubmit={readDocument}><label htmlFor="read-document-id">شناسهٔ سند تحویل</label><div className="form-row"><input id="read-document-id" dir="ltr" value={documentId} onChange={e=>setDocumentId(e.target.value)} /><button className="button" disabled={loading}>خواندن سند تحویل</button></div></form>
+          {document && <section aria-label="نتیجهٔ سند تحویل"><h2>سند تحویل</h2><dl className="facts"><div><dt>شمارهٔ سند</dt><dd>{code(document.businessNumber)}</dd></div><div><dt>تحویل</dt><dd>{code(document.delivery.id)}</dd></div><div><dt>اجرا</dt><dd>{code(document.fulfillment.id)}</dd></div><div><dt>دریافت‌کننده</dt><dd>{document.receiver}</dd></div><div><dt>ثبت‌کننده</dt><dd>{code(document.actorId)}</dd></div><div><dt>زمان تحویل</dt><dd>{code(document.occurredAt)}</dd></div></dl><ul>{document.lines.map(l=><li key={l.fulfillmentLineId}>{code(l.fulfillmentLineId)} · {code(l.salesOrderLineId)} · {code(l.quantity.amount)} {code(l.quantity.uom)}</li>)}</ul></section>}</>}
       </section></main></div></div>;
 }

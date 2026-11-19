@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Hamgam.Application.Sales;
+using Hamgam.Application.Fulfillment;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Contracts;
 using Hamgam.Sales.Domain;
@@ -81,7 +82,7 @@ public sealed class CheckedSalesOrderReader(ISalesOrderReader owner) : ISalesOrd
 public static class G12ReadComposition
 {
     public static G12OrderReads Create(IG12ValidatedPrincipalSource? principals, IG12IdentityMapper? mapper, IG12ReadPolicy? policy,
-        IVersionedCustomerOrderReader? customers, ISalesOrderReader? sales) => new(
+        IVersionedCustomerOrderReader? customers, ISalesOrderReader? sales, IDeliveryHistoryReader? deliveries = null) => new(
             new ValidatedPrincipalIdentityProvider(principals,mapper),new PolicyReadAuthorizer(policy),
-            customers is null ? null : new CheckedCustomerOrderReader(customers),sales is null ? null : new CheckedSalesOrderReader(sales));
+            customers is null ? null : new CheckedCustomerOrderReader(customers),sales is null ? null : new CheckedSalesOrderReader(sales),deliveries);
 }

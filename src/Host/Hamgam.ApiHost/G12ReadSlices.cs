@@ -2,6 +2,8 @@ using System.Globalization;
 using Hamgam.Application.Party;
 using Hamgam.Application.Sales;
 using Hamgam.Application.Security;
+using Hamgam.Application.Fulfillment;
+using Hamgam.Fulfillment.Domain;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Contracts;
 using Hamgam.Sales.Domain;
@@ -18,7 +20,7 @@ public sealed record TrustedIdentity(FoundationActor Actor, FoundationCompany Co
 public sealed record IdentityResolution(IdentityStatus Status, TrustedIdentity? Identity = null);
 public interface IG12TrustedIdentityProvider { ValueTask<IdentityResolution> ResolveAsync(CancellationToken ct); }
 public interface IG12ReadAuthorizer { ValueTask<bool> CanReadAsync(TrustedIdentity identity, G12ReadResource resource, CancellationToken ct); }
-public enum G12ReadResource { CustomerOrder, SalesOrder }
+public enum G12ReadResource { CustomerOrder, SalesOrder, DeliveryDocument }
 public sealed record VersionedCustomerOrder(CustomerOrder Order, CustomerOrderVersion Version);
 // Owner must supply state and opaque version from the same authoritative read.
 public interface IVersionedCustomerOrderReader { ValueTask<VersionedCustomerOrder?> FindAsync(FoundationCompany company, CustomerOrderId id, CancellationToken ct); }
@@ -33,13 +35,16 @@ public sealed record CommittedSalesLineView(string LineId, [property: JsonIgnore
 public sealed record SalesCommitmentView(string ActorId, DateTimeOffset At, string PartyKind, string PartyId, IReadOnlyList<CommittedSalesLineView> Lines);
 public sealed record CustomerFacts(string BusinessNumber, ResourceRef Relationship, string State, IReadOnlyList<CustomerLineView> Lines);
 public sealed record SalesFacts(string BusinessNumber, ResourceRef Relationship, string State, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResourceRef? Source, IReadOnlyList<SalesLineView> Lines, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SalesCommitmentView? Commitment = null);
+public sealed record DeliveredLineView(string FulfillmentLineId, string SalesOrderLineId, QuantityView Quantity);
+public sealed record DeliveryDocumentView(ResourceRef Document, string BusinessNumber, ResourceRef Delivery, ResourceRef Fulfillment,
+    string Receiver, string ActorId, DateTimeOffset OccurredAt, string DestinationSnapshotBase64, IReadOnlyList<DeliveredLineView> Lines);
 public sealed record ReadError(string Code, string Message);
 
 // Shared adapter around the existing Application coordinators; no production DI registration.
 public sealed class G12OrderReads(IG12TrustedIdentityProvider? identities, IG12ReadAuthorizer? authorization,
-    IVersionedCustomerOrderReader? customers, ISalesOrderReader? sales)
+    IVersionedCustomerOrderReader? customers, ISalesOrderReader? sales, IDeliveryHistoryReader? deliveries = null)
 {
-    private sealed class Access(TrustedIdentity identity) : IEffectiveContextAccessor, ISalesReadAuthorizer, ISalesDraftAuthorizer
+    private sealed class Access(TrustedIdentity identity) : IEffectiveContextAccessor, ISalesReadAuthorizer, ISalesDraftAuthorizer, IDeliveryHistoryAuthorizer
     {
         public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(identity);
         public ValueTask<bool> CanReadCustomerOrdersAsync(IEffectiveContext c, CancellationToken ct) => ValueTask.FromResult(true);
@@ -103,6 +108,20 @@ public sealed class G12OrderReads(IG12TrustedIdentityProvider? identities, IG12R
                 commitment is null ? null : new(commitment.Actor.Value,commitment.At,commitment.Party!.Kind.ToString(),commitment.Party.Id,
                     commitment.Lines.Select(l=>new CommittedSalesLineView(l.Id.Value,l.SourceLineId?.Value,l.Product.Value,l.ProductKind!.Value.ToString(),Quantity(l.Quantity),new(l.Price.Amount.ToString(CultureInfo.InvariantCulture),l.Price.Currency.Value))).ToArray()))));
     }
+    public async ValueTask<Outcome> DocumentAsync(string id, CancellationToken ct)
+    {
+        var (identity,failure)=await Authenticate(G12ReadResource.DeliveryDocument,ct); if(failure is not null) return failure;
+        if(deliveries is null) return Error(503,"TechnicalFailure");
+        DeliveryDocumentId typed; try { typed=new(id); } catch(ArgumentException) { return Error(400,"InvalidInput"); }
+        var access=new Access(identity!);
+        var result=await new ReadDeliveryHistory(access,access,deliveries).ByDocumentAsync(typed,ct);
+        if(result.Code==DeliveryReadCode.NotFound) return Error(404,"NotFound");
+        if(result.Code!=DeliveryReadCode.Success || result.Delivery is null || result.Document is null) return Error(503,"TechnicalFailure");
+        var d=result.Delivery; var document=result.Document;
+        return new(200,new DeliveryDocumentView(Ref(d.Company,"DeliveryDocument",document.Id.Value),document.Number.Value,
+            Ref(d.Company,"Delivery",d.Id.Value),Ref(d.Company,"Fulfillment",d.Fulfillment.Value),d.Receiver,d.Actor.Value,d.Occurrence,
+            Convert.ToBase64String(d.Destination.Content.ToArray()),d.Lines.Select(l=>new DeliveredLineView(l.LineId.Value,l.SalesOrderLineId,Quantity(l.Quantity))).ToArray()));
+    }
 }
 
 // Not mapped or registered by the production host; only isolated tests explicitly register these.
@@ -115,4 +134,9 @@ public sealed class CustomerOrderReadController(G12OrderReads reads) : Controlle
 public sealed class SalesOrderReadController(G12OrderReads reads) : ControllerBase
 {
     [HttpGet("{id}")] public async Task<IActionResult> Get(string id, CancellationToken ct) { var r=await reads.SalesAsync(id,ct); return StatusCode(r.Status,r.Body); }
+}
+[NonController, ApiController, Route("candidate/delivery-documents")]
+public sealed class DeliveryDocumentReadController(G12OrderReads reads) : ControllerBase
+{
+    [HttpGet("{id}")] public async Task<IActionResult> Get(string id, CancellationToken ct) { var r=await reads.DocumentAsync(id,ct); return StatusCode(r.Status,r.Body); }
 }

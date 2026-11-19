@@ -2,6 +2,8 @@ using System.Net;
 using System.Reflection;
 using Hamgam.ApiHost.G12;
 using Hamgam.Application.Sales;
+using Hamgam.Application.Fulfillment;
+using Hamgam.Fulfillment.Domain;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Domain;
 using Hamgam.Sales.Contracts;
@@ -21,7 +23,7 @@ if (args.Length == 1 && args[0] == "--verify-disabled")
 {
     var manager=new ApplicationPartManager(); manager.ApplicationParts.Add(new AssemblyPart(typeof(CustomerOrderReadController).Assembly)); manager.FeatureProviders.Add(new ControllerFeatureProvider());
     var feature=new ControllerFeature(); manager.PopulateFeature(feature);
-    if (feature.Controllers.Any(c=>c.AsType()==typeof(CustomerOrderReadController) || c.AsType()==typeof(SalesOrderReadController))) Environment.ExitCode=1;
+    if (feature.Controllers.Any(c=>c.AsType()==typeof(CustomerOrderReadController) || c.AsType()==typeof(SalesOrderReadController) || c.AsType()==typeof(DeliveryDocumentReadController))) Environment.ExitCode=1;
     return;
 }
 if (args.Length == 1 && args[0] == "--verify-security-models")
@@ -80,8 +82,9 @@ if (mode != "missing-reader" && mode != "jwt-missing-reader") {
     if(mode.StartsWith("material",StringComparison.Ordinal)) { builder.Services.AddSingleton<ICustomerOrderReadMaterialSource>(s=>s.GetRequiredService<TestOwner>()); builder.Services.AddSingleton<IVersionedCustomerOrderReader,CustomerOrderMaterialReader>(); }
     else builder.Services.AddSingleton<IVersionedCustomerOrderReader>(s=>s.GetRequiredService<TestOwner>());
     builder.Services.AddSingleton<ISalesOrderReader>(s=>s.GetRequiredService<TestOwner>());
+    builder.Services.AddSingleton<IDeliveryHistoryReader>(s=>s.GetRequiredService<TestOwner>());
 }
-builder.Services.AddScoped(s=>G12ReadComposition.Create(s.GetService<IG12ValidatedPrincipalSource>(),s.GetService<IG12IdentityMapper>(),s.GetService<IG12ReadPolicy>(),s.GetService<IVersionedCustomerOrderReader>(),s.GetService<ISalesOrderReader>()));
+builder.Services.AddScoped(s=>G12ReadComposition.Create(s.GetService<IG12ValidatedPrincipalSource>(),s.GetService<IG12IdentityMapper>(),s.GetService<IG12ReadPolicy>(),s.GetService<IVersionedCustomerOrderReader>(),s.GetService<ISalesOrderReader>(),s.GetService<IDeliveryHistoryReader>()));
 var app=builder.Build(); if(jwt) { app.UseAuthentication(); app.MapGet("/_test/token/{kind}",(string kind)=>Results.Text(jwtKeys!.Token(kind))); app.MapGet("/_test/auth-diagnostic",()=>Results.Text(TestJwtDiagnostics.Failure??"none")); } app.MapControllers();
 // Explicit test-only opt-in; the bundle is never registered in the production Host.
 var bundle=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../prototypes/g12-rtl/.test-build/test-order-read.js"));
@@ -96,11 +99,20 @@ await app.WaitForShutdownAsync();
 
 sealed class ExplicitControllers : IApplicationFeatureProvider<ControllerFeature>
 {
-    public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) { feature.Controllers.Add(typeof(CustomerOrderReadController).GetTypeInfo()); feature.Controllers.Add(typeof(SalesOrderReadController).GetTypeInfo()); }
+    public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) { feature.Controllers.Add(typeof(CustomerOrderReadController).GetTypeInfo()); feature.Controllers.Add(typeof(SalesOrderReadController).GetTypeInfo()); feature.Controllers.Add(typeof(DeliveryDocumentReadController).GetTypeInfo()); }
 }
-sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12IdentityMapper, IG12ReadPolicy, IVersionedCustomerOrderReader, ISalesOrderReader, IExternalActorDirectory, IInstanceCompanyResolver, IActorCompanyResolver, ICustomerOrderReadMaterialSource
+sealed class TestOwner(string mode) : IG12ValidatedPrincipalSource, IG12IdentityMapper, IG12ReadPolicy, IVersionedCustomerOrderReader, ISalesOrderReader, IExternalActorDirectory, IInstanceCompanyResolver, IActorCompanyResolver, ICustomerOrderReadMaterialSource, IDeliveryHistoryReader
 {
     private readonly CompanyId company=new("company-a");
+    public ValueTask<DeliveryHistoryFacts?> ByFulfillmentAsync(CompanyId c,FulfillmentId id,CancellationToken ct) => throw new NotSupportedException();
+    public ValueTask<DeliveryHistoryFacts?> ByDeliveryAsync(CompanyId c,DeliveryId id,CancellationToken ct) => throw new NotSupportedException();
+    public ValueTask<DeliveryHistoryFacts?> ByNumberAsync(CompanyId c,DeliveryDocumentNumber id,CancellationToken ct) => throw new NotSupportedException();
+    public ValueTask<DeliveryHistoryFacts?> ByDocumentAsync(CompanyId c,DeliveryDocumentId id,CancellationToken ct)
+    {
+        if(id.Value!="doc") return ValueTask.FromResult<DeliveryHistoryFacts?>(null);
+        var delivery=new SuccessfulDelivery(new("delivery"),mode=="foreign"?new("company-b"):company,new("fulfillment"),"receiver",new([1,2]),new("actor"),DateTimeOffset.UnixEpoch,[new(new("line"),"sales-line",new(2,new("kg")))]);
+        return ValueTask.FromResult<DeliveryHistoryFacts?>(new(delivery,new(new("doc"),new("DOC-1"),delivery)));
+    }
     public ValueTask<PrincipalResolution> ResolveAsync(CancellationToken ct) { ct.ThrowIfCancellationRequested(); if(mode=="identity-throw") throw new InvalidOperationException("private identity details"); return ValueTask.FromResult(mode switch {
         "invalid-identity" => new PrincipalResolution(PrincipalStatus.Unauthenticated),
         "identity-unavailable" => new PrincipalResolution(PrincipalStatus.Unavailable),
