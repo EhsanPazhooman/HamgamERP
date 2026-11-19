@@ -44,7 +44,13 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
       const value=await response.json().catch(()=>null) as Record<string,unknown>|null;
       if(response.ok && value && typeof value==='object') {
         const required=action==='deliver'?['deliveryId','documentId','number','version']:action==='create' || action==='derive' || action==='plan'?['id','number','version']:['id','version'];
-        if(required.every(name=>typeof value[name]==='string' && (value[name] as string).trim())) return {kind:'success',body:value};
+        const validFields=required.every(name=>typeof value[name]==='string' && (value[name] as string).trim());
+        if(action==='derive') {
+          const lines=value.lines;
+          if(value.sourceOrderId!==f.customer || !Array.isArray(lines) || lines.length===0 || lines.some(l=>!l || typeof l.lineId!=='string' || !l.lineId || typeof l.sourceLineId!=='string' || !l.sourceLineId || typeof l.productId!=='string' || !l.productId || !l.quantity || typeof l.quantity.amount!=='string' || !/^(0|[1-9]\d*)(\.\d+)?$/.test(l.quantity.amount) || !/[1-9]/.test(l.quantity.amount) || typeof l.quantity.uom!=='string' || !l.quantity.uom) ||
+            new Set(lines.map(l=>l.lineId)).size!==lines.length || new Set(lines.map(l=>l.sourceLineId)).size!==lines.length) return {kind:'failure',code:'UnknownOutcome'};
+        }
+        if(validFields) return {kind:'success',body:value};
         return {kind:'failure',code:'UnknownOutcome'};
       }
       return {kind:'failure',code:typeof value?.code==='string'?value.code:response.status===403?'Unauthorized':'UnknownOutcome'};

@@ -27,6 +27,13 @@ test('draft line pricing sends the target version and preserves stale conflicts'
   assert.equal(call.path,'/candidate/checkpoint/sales-orders/so/line-price');
   assert.deepEqual(JSON.parse(call.init.body),{expectedVersion:'v',lineId:'sl',amount:'12.50',currency:'IRR'});assert.equal(result.code,'StaleConflict');
 });
+test('derivation exposes actual source-line identities and rejects incomplete provenance',async()=>{
+  const body={id:'so',number:'SO',version:'v2',sourceOrderId:'co',lines:[{lineId:'sl',sourceLineId:'cl',productId:'p',quantity:{amount:'2',uom:'kg'}}]};
+  const client=new CheckpointHttpCommands(async()=>Response.json(body),new Set(['derive']));
+  const result=await client.execute('derive',{customer:'co',version:'v',key:'k'});assert.equal(result.kind,'success');assert.equal(result.body.lines[0].sourceLineId,'cl');
+  const malformed=new CheckpointHttpCommands(async()=>Response.json({...body,lines:[{...body.lines[0],sourceLineId:null}]}),new Set(['derive']));
+  assert.equal((await malformed.execute('derive',{customer:'co'})).code,'UnknownOutcome');
+});
 test('checkpoint capability discovery grants only server-authorized G07 actions',async()=>{
   const enabled=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','accept']}));
   assert.equal(enabled.enabled('create'),true);assert.equal(enabled.enabled('accept'),true);assert.equal(enabled.enabled('depart'),false);
