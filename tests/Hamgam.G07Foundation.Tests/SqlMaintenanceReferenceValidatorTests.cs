@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using Hamgam.Sales.Domain;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 public sealed class SqlMaintenanceReferenceValidatorTests
@@ -18,5 +19,20 @@ public sealed class SqlMaintenanceReferenceValidatorTests
         var order = new CustomerOrder(new("order"), new("company"), new("relationship"), new("CO-000001"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => new SqlCustomerOrderMaintenanceReferenceValidator(null).ValidateAsync(tx, order, TestContext.Current.CancellationToken));
         await Assert.ThrowsAsync<InvalidOperationException>(() => new SqlCustomerOrderMaintenanceReferenceValidator(null).ValidateAcceptanceAsync(tx, order, TestContext.Current.CancellationToken));
+    }
+    [Fact] public async Task DevelopmentUnitBindingRequiresExplicitApprovalAndASharedSqlTransaction()
+    {
+        const string p="CheckpointA:DevelopmentUom:";
+        var values=new Dictionary<string,string?> { [p+"Enabled"]="true",[p+"OwnerApproved"]="false",[p+"CompanyId"]="c",[p+"ProductId"]="p",[p+"UomId"]="u" };
+        IConfiguration Config()=>new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        Assert.False(DevelopmentCustomerOrderUnitValidator.TryLoad(Config(),false,out _,out _));
+        Assert.False(DevelopmentCustomerOrderUnitValidator.TryLoad(Config(),true,out _,out _));
+        values[p+"OwnerApproved"]="true"; values[p+"UomId"]="";
+        Assert.False(DevelopmentCustomerOrderUnitValidator.TryLoad(Config(),true,out _,out _));
+        values[p+"UomId"]="u";
+        Assert.True(DevelopmentCustomerOrderUnitValidator.TryLoad(Config(),true,out var validator,out _));
+        await using var tx=new InvalidTransaction();
+        var line=new CustomerOrderLine(new("l"),new("p"),new(1,new("u")));
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>validator!.ValidateAsync(tx,new("c"),line,TestContext.Current.CancellationToken));
     }
 }

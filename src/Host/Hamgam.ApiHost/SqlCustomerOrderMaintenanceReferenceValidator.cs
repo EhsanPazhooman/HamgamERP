@@ -19,6 +19,41 @@ public interface ICustomerOrderUnitReferenceValidator
     Task<bool> ValidateAsync(DbTransaction transaction, CompanyId company, CustomerOrderLine line, CancellationToken ct);
 }
 
+// Narrow Development-only owner-configured tuple, not a UoM catalog or conversion
+// rule. The existing Party/Product validator performs their owner reads separately.
+public sealed class DevelopmentCustomerOrderUnitValidator : ICustomerOrderUnitReferenceValidator
+{
+    private readonly CompanyId company;
+    private readonly string product,uom;
+    private DevelopmentCustomerOrderUnitValidator(CompanyId company,string product,string uom) => (this.company,this.product,this.uom)=(company,product,uom);
+
+    public static bool TryLoad(IConfiguration config,bool development,out DevelopmentCustomerOrderUnitValidator? validator,out string diagnostic)
+    {
+        validator=null; diagnostic="Development UoM binding is disabled.";
+        const string prefix="CheckpointA:DevelopmentUom";
+        if(!development || !bool.TryParse(config[$"{prefix}:Enabled"],out var enabled) || !enabled) return false;
+        if(!bool.TryParse(config[$"{prefix}:OwnerApproved"],out var approved) || !approved)
+        { diagnostic=$"Explicit owner approval is required before enabling {prefix}."; return false; }
+        var company=config[$"{prefix}:CompanyId"]; var product=config[$"{prefix}:ProductId"]; var uom=config[$"{prefix}:UomId"];
+        if(new[] { company,product,uom }.Any(x=>string.IsNullOrWhiteSpace(x) || x.Contains('<') || x.Contains('>')))
+        { diagnostic=$"Configure owner-approved {prefix}:CompanyId, ProductId and UomId."; return false; }
+        try {
+            InternalIdentityKeyV1.Validate(product!); InternalIdentityKeyV1.Validate(uom!);
+            validator=new(new CompanyId(company!),product!,uom!);
+        } catch(ArgumentException) { diagnostic=$"Configure valid {prefix}:CompanyId, ProductId and UomId."; return false; }
+        diagnostic="Development UoM binding is configured."; return true;
+    }
+    public Task<bool> ValidateAsync(DbTransaction transaction,CompanyId company,CustomerOrderLine line,CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction); ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(line);
+        ct.ThrowIfCancellationRequested();
+        if(transaction.Connection is not SqlConnection connection || connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable)
+            throw new InvalidOperationException("An open serializable SQL Server transaction is required.");
+        return Task.FromResult(company==this.company && StringComparer.Ordinal.Equals(line.Product.Value,product) &&
+            StringComparer.Ordinal.Equals(line.Quantity.Uom.Value,uom) && line.Quantity.Amount>0);
+    }
+}
+
 // Candidate composition only; not registered. Party and Product remain owners
 // of their reads. All contexts enlist in the caller-owned SQL transaction.
 public sealed class SqlCustomerOrderMaintenanceReferenceValidator(ICustomerOrderUnitReferenceValidator? units) : ICustomerOrderMaintenanceReferenceValidator

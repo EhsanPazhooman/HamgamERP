@@ -35,6 +35,9 @@ builder.Services.AddScoped(services => new CreateEmptyCustomerOrder(services.Get
 builder.Services.AddScoped<SqlCustomerOrderReader>();
 builder.Services.AddScoped<ICustomerOrderReader>(services => services.GetRequiredService<SqlCustomerOrderReader>());
 builder.Services.AddScoped<ICustomerOrderReadMaterialSource>(services => services.GetRequiredService<SqlCustomerOrderReader>());
+var uomConfigured=DevelopmentCustomerOrderUnitValidator.TryLoad(builder.Configuration,builder.Environment.IsDevelopment(),out var developmentUom,out var uomDiagnostic);
+if(uomConfigured && developmentUom is not null && !builder.Services.Any(x=>x.ServiceType==typeof(ICustomerOrderUnitReferenceValidator)))
+    builder.Services.AddSingleton<ICustomerOrderUnitReferenceValidator>(developmentUom);
 // These components are resolvable for controlled composition. No route is mapped;
 // absent identity, operation authorization, number issuance and UoM remain fail-closed.
 builder.Services.AddScoped(services => new SqlCustomerOrderMaintenanceReferenceValidator(services.GetService<ICustomerOrderUnitReferenceValidator>()));
@@ -122,6 +125,8 @@ if(configured && demoSecurity is not null)
     else demoDiagnostic="Development command routes disabled: approved Customer Order transaction, UoM or acceptance owner bindings are unavailable.";
 }
 var app = builder.Build();
+if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentUom:Enabled"],out var uomRequested) && uomRequested && !uomConfigured)
+    app.Logger.LogWarning("{Diagnostic}",uomDiagnostic);
 if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var demoRequested) && demoRequested && (!configured || (!createEnabled && !acceptEnabled)))
     app.Logger.LogWarning("{Diagnostic}",demoDiagnostic);
 if (args.Contains("--customer-order-create", StringComparer.Ordinal))
