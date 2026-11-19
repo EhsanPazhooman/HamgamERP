@@ -15,9 +15,13 @@ test('real JwtBearer validates signed access tokens and rejects invalid tokens b
   const base=await host(t,'jwt');const read=token=>fetch(`${base}/candidate/customer-orders/co`,{headers:token?{Authorization:`Bearer ${token}`}:{}});
   assert.equal((await read()).status,401);
   const token=await (await fetch(`${base}/_test/token/valid`)).text();const ok=await read(token);assert.equal(ok.status,200,await (await fetch(`${base}/_test/auth-diagnostic`)).text());const body=await ok.json();assert.equal(body.ref.companyId,'company-a');assert.equal(body.version,'co-version');
+  const policy=await fetch(`${base}/_test/dev-command-policy`,{headers:{Authorization:`Bearer ${token}`}});assert.equal(policy.status,200);assert.deepEqual(await policy.json(),{create:true,accept:false});
+  assert.equal((await fetch(`${base}/_test/dev-command-policy`)).status,401);
+  const unmapped=await (await fetch(`${base}/_test/token/unmapped-sub`)).text();assert.equal((await fetch(`${base}/_test/dev-command-policy`,{headers:{Authorization:`Bearer ${unmapped}`}})).status,401);
   const sales=await fetch(`${base}/candidate/sales-orders/so`,{headers:{Authorization:`Bearer ${token}`}});assert.equal(sales.status,200);
   for(const kind of ['wrong-issuer','wrong-audience','audience-trailing-slash','expired','modified-signature','unsigned','missing-sub','id-token','wrong-type','wrong-client','missing-azp','duplicate-azp']) {
     const candidate=await (await fetch(`${base}/_test/token/${kind}`)).text();assert.equal((await read(candidate)).status,401,kind);
+    assert.equal((await fetch(`${base}/_test/dev-command-policy`,{headers:{Authorization:`Bearer ${candidate}`}})).status,401,kind);
   }
   assert.equal((await read('malformed.token')).status,401);
 });

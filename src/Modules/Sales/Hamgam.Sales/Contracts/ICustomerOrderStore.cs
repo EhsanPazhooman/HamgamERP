@@ -22,7 +22,7 @@ public interface ICustomerOrderNumberIssuer
 }
 
 public enum AtomicOrderCreateStatus { Created, Replayed, Conflict, NumberExhausted, ReferenceUnavailable, PendingCommit, RecoveryUnavailable }
-public sealed record AtomicOrderCreateResult(AtomicOrderCreateStatus Status, CustomerOrder? Order = null);
+public sealed record AtomicOrderCreateResult(AtomicOrderCreateStatus Status, CustomerOrder? Order = null, CustomerOrderVersion? Version = null);
 // Candidate seam: implementations must preserve the owner validation through commit.
 public interface IAtomicCustomerOrderCreator
 {

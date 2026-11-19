@@ -105,6 +105,9 @@ namespace Hamgam.Sales.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("varbinary(258)");
 
+                    b.Property<byte[]>("OriginalVersion")
+                        .HasColumnType("binary(8)");
+
                     b.Property<byte[]>("RequestBytes")
                         .IsRequired()
                         .HasColumnType("varbinary(max)");

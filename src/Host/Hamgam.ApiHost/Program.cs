@@ -11,6 +11,9 @@ using Hamgam.Application.Inventory;
 using Hamgam.Inventory.Contracts;
 using Hamgam.Party.Contracts;
 using Hamgam.Product.Contracts;
+using Hamgam.ApiHost;
+using Hamgam.ApiHost.G12;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -97,7 +100,29 @@ builder.Services.AddScoped(services => new ReadFulfillmentPlan(services.GetServi
     services.GetService<IFulfillmentProgressAuthorizer>(), services.GetRequiredService<IFulfillmentPlanReader>()));
 builder.Services.AddScoped(services => new ChangeFulfillmentDestination(services.GetService<IEffectiveContextAccessor>(),
     services.GetService<IDestinationChangeAuthorizer>(), services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetService<TimeProvider>() ?? TimeProvider.System));
+
+var configured=DevelopmentCustomerOrderSecurity.TryLoad(builder.Configuration,builder.Environment.IsDevelopment(),out var demoSecurity,out var demoDiagnostic);
+var createEnabled=false; var acceptEnabled=false;
+if(configured && demoSecurity is not null)
+{
+    bool Has(Type type)=>builder.Services.Any(x=>x.ServiceType==type);
+    // These contracts must be explicitly supplied by their owners. A configured
+    // identity or grant is never evidence that a business transaction is safe.
+    createEnabled=demoSecurity.AllowCreate && Has(typeof(IAtomicCustomerOrderCreator)) && Has(typeof(ICustomerOrderUnitReferenceValidator));
+    acceptEnabled=demoSecurity.AllowAccept && Has(typeof(ICustomerOrderAcceptanceCoordinator)) && Has(typeof(ICustomerOrderAcceptancePrerequisites)) && Has(typeof(ICustomerOrderUnitReferenceValidator));
+    if(createEnabled || acceptEnabled)
+    {
+        builder.Services.AddSingleton<IExternalActorDirectory>(demoSecurity);
+        builder.Services.AddSingleton<IInstanceCompanyResolver>(demoSecurity);
+        builder.Services.AddSingleton<IActorCompanyResolver>(demoSecurity);
+        builder.Services.AddSingleton<ICustomerOrderCommandPolicy>(demoSecurity);
+        builder.Services.AddKeycloakCustomerOrderSecurity(new(builder.Configuration["CheckpointA:DevelopmentSecurity:Authority"]!,builder.Configuration["CheckpointA:DevelopmentSecurity:Audience"]!));
+    }
+    else demoDiagnostic="Development command routes disabled: approved Customer Order transaction, UoM or acceptance owner bindings are unavailable.";
+}
 var app = builder.Build();
+if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var demoRequested) && demoRequested && (!configured || (!createEnabled && !acceptEnabled)))
+    app.Logger.LogWarning("{Diagnostic}",demoDiagnostic);
 if (args.Contains("--customer-order-create", StringComparer.Ordinal))
 {
     Environment.ExitCode = CustomerOrderCli.Run(args, Console.Error, Environment.GetEnvironmentVariable("HAMGAM_CUSTOMER_ORDER_KEY"));
@@ -115,8 +140,29 @@ if (args.Contains("--verify-database", StringComparer.Ordinal))
     Environment.ExitCode = await DatabaseVerification.RunAsync(app.Services);
     return;
 }
-// No trusted identity source or use-case authorization is approved yet.
-// Deny every request until a separately approved boundary replaces this guard.
+if(createEnabled || acceptEnabled)
+{
+    app.UseRouting(); app.UseAuthentication();
+#pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
+    app.UseEndpoints(endpoints => {
+        endpoints.MapGet("/candidate/checkpoint/capabilities",async (HttpContext http,KeycloakCustomerOrderSecurity security,CancellationToken ct) => {
+            http.Response.Headers.CacheControl="no-store";
+            try {
+                var context=await security.GetAsync(ct); if(context is null) return Results.Unauthorized();
+                var actions=new List<string>();
+                if(createEnabled && await security.CanCreateCustomerOrderAsync(context,ct)) actions.Add("create");
+                if(acceptEnabled && await security.CanAcceptAsync(context,ct)) actions.Add("accept");
+                return Results.Ok(new { actions });
+            } catch(OperationCanceledException) { throw; } catch(Exception) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+        });
+        if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.Create(request,ct)));
+        if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.Accept(id,request,ct)));
+    });
+#pragma warning restore ASP0014
+}
+// Every route not explicitly authorized above remains denied.
 app.Run(context =>
 {
     context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -125,6 +171,21 @@ app.Run(context =>
 });
 
 app.Run();
+
+static IResult CommandResponse(IActionResult result) => result is ObjectResult value
+    ? Results.Json(value.Value,statusCode:value.StatusCode ?? StatusCodes.Status500InternalServerError)
+    : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+static async Task<IResult> AuthenticatedCommand(HttpContext http,CancellationToken ct,Func<G12CheckpointCommands,Task<IActionResult>> action)
+{
+    http.Response.Headers.CacheControl="no-store";
+    try { if(await http.RequestServices.GetRequiredService<KeycloakCustomerOrderSecurity>().GetAsync(ct) is null) return Results.Unauthorized(); }
+    catch(OperationCanceledException) { throw; }
+    catch(Exception) { return Results.Json(new { code="TechnicalFailure" },statusCode:503); }
+    try { return CommandResponse(await action(ActivatorUtilities.CreateInstance<G12CheckpointCommands>(http.RequestServices))); }
+    catch(OperationCanceledException) { throw; }
+    catch(Exception) { return Results.Json(new { code="UnknownOutcome" },statusCode:503); }
+}
 
 internal sealed class CustomerOrderIdGenerator : ICustomerOrderIdGenerator
 {

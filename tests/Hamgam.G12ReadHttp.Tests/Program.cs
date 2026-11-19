@@ -57,6 +57,26 @@ if (args.Length == 1 && args[0] == "--verify-command-security")
     try { new ServiceCollection().AddKeycloakCustomerOrderSecurity(new("https://issuer","hamgam-api")); Environment.ExitCode=1; } catch(InvalidOperationException) { }
     return;
 }
+if (args.Length == 1 && args[0] == "--verify-dev-mapping")
+{
+    const string p="CheckpointA:DevelopmentSecurity:";
+    var values=new Dictionary<string,string?> { [p+"Enabled"]="true",[p+"Authority"]="https://issuer.example",[p+"Audience"]="hamgam-api",
+        [p+"Mappings:0:Subject"]="subject",[p+"Mappings:0:ActorId"]="actor",[p+"Mappings:0:CompanyId"]="company",[p+"Mappings:0:AllowCreate"]="true",[p+"Mappings:0:AllowAccept"]="false" };
+    IConfiguration Config()=>new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+    if(Hamgam.ApiHost.DevelopmentCustomerOrderSecurity.TryLoad(Config(),false,out _,out _)) Environment.ExitCode=1;
+    if(!Hamgam.ApiHost.DevelopmentCustomerOrderSecurity.TryLoad(Config(),true,out var mapping,out _) || mapping is null) { Environment.ExitCode=1; return; }
+    if((await mapping.FindAsync("https://issuer.example","subject",CancellationToken.None)).Count!=1 || (await mapping.FindAsync("https://wrong","subject",CancellationToken.None)).Count!=0 || (await mapping.FindAsync("https://issuer.example","other",CancellationToken.None)).Count!=0) Environment.ExitCode=1;
+    var identity=new TrustedIdentity(new("actor"),new("company"));
+    if(await mapping.EvaluateAsync(identity,CustomerOrderCommand.Create,CancellationToken.None)!=ReadPolicyDecision.Allow || await mapping.EvaluateAsync(identity,CustomerOrderCommand.Accept,CancellationToken.None)!=ReadPolicyDecision.Deny ||
+        await mapping.EvaluateAsync(new(new("actor"),new("other")),CustomerOrderCommand.Create,CancellationToken.None)!=ReadPolicyDecision.Deny || await mapping.ResolveAsync(new ActorId("other"),CancellationToken.None) is not null) Environment.ExitCode=1;
+    values[p+"Mappings:1:Subject"]="duplicate";
+    if(Hamgam.ApiHost.DevelopmentCustomerOrderSecurity.TryLoad(Config(),true,out _,out _)) Environment.ExitCode=1;
+    values.Remove(p+"Mappings:1:Subject"); values.Remove(p+"Mappings:0:AllowAccept");
+    if(Hamgam.ApiHost.DevelopmentCustomerOrderSecurity.TryLoad(Config(),true,out _,out _)) Environment.ExitCode=1;
+    values[p+"Mappings:0:AllowAccept"]="false"; values[p+"Mappings:0:ActorId"]="";
+    if(Hamgam.ApiHost.DevelopmentCustomerOrderSecurity.TryLoad(Config(),true,out _,out var diagnostic) || diagnostic.Contains("subject",StringComparison.OrdinalIgnoreCase) && diagnostic.Contains("issuer.example",StringComparison.Ordinal)) Environment.ExitCode=1;
+    return;
+}
 if (args.Length == 1 && args[0] == "--verify-security-models")
 {
     using var security=new SecurityReadContext(new DbContextOptionsBuilder<SecurityReadContext>().UseSqlServer().Options);
@@ -116,7 +136,19 @@ if (mode != "missing-reader" && mode != "jwt-missing-reader") {
     builder.Services.AddSingleton<IDeliveryHistoryReader>(s=>s.GetRequiredService<TestOwner>());
 }
 builder.Services.AddScoped(s=>G12ReadComposition.Create(s.GetService<IG12ValidatedPrincipalSource>(),s.GetService<IG12IdentityMapper>(),s.GetService<IG12ReadPolicy>(),s.GetService<IVersionedCustomerOrderReader>(),s.GetService<ISalesOrderReader>(),s.GetService<IDeliveryHistoryReader>()));
-var app=builder.Build(); if(jwt) { app.UseAuthentication(); app.MapGet("/_test/token/{kind}",(string kind)=>Results.Text(jwtKeys!.Token(kind))); app.MapGet("/_test/auth-diagnostic",()=>Results.Text(TestJwtDiagnostics.Failure??"none")); } app.MapControllers();
+var app=builder.Build(); if(jwt) {
+    app.UseAuthentication(); app.MapGet("/_test/token/{kind}",(string kind)=>Results.Text(jwtKeys!.Token(kind))); app.MapGet("/_test/auth-diagnostic",()=>Results.Text(TestJwtDiagnostics.Failure??"none"));
+    app.MapGet("/_test/dev-command-policy",async (IHttpContextAccessor contexts,CancellationToken ct)=> {
+        const string prefix="CheckpointA:DevelopmentSecurity:";
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?> { [prefix+"Enabled"]="true",[prefix+"Authority"]=TestJwtKeys.Issuer,[prefix+"Audience"]=TestJwtKeys.Audience,
+            [prefix+"Mappings:0:Subject"]="external-test-subject",[prefix+"Mappings:0:ActorId"]="test-actor",[prefix+"Mappings:0:CompanyId"]="test-company",[prefix+"Mappings:0:AllowCreate"]="true",[prefix+"Mappings:0:AllowAccept"]="false" }).Build();
+        if(!Hamgam.ApiHost.DevelopmentCustomerOrderSecurity.TryLoad(config,true,out var map,out _) || map is null) return Results.StatusCode(503);
+        var source=new KeycloakPrincipalSource(contexts); var mapper=new KeycloakIdentityMapper(new AuthoritativeActorResolver(map),map,map);
+        var security=new KeycloakCustomerOrderSecurity(new ValidatedPrincipalIdentityProvider(source,mapper),map);
+        var context=await security.GetAsync(ct); if(context is null) return Results.Unauthorized();
+        return Results.Ok(new { create=await security.CanCreateCustomerOrderAsync(context,ct),accept=await security.CanAcceptAsync(context,ct) });
+    });
+} app.MapControllers();
 // Explicit test-only opt-in; the bundle is never registered in the production Host.
 var bundle=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../prototypes/g12-rtl/.test-build/test-order-read.js"));
 if (Environment.GetEnvironmentVariable("G12_READ_TEST_UI")=="1" && File.Exists(bundle)) {

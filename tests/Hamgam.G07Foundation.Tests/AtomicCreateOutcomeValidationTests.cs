@@ -27,12 +27,12 @@ public sealed class AtomicCreateOutcomeValidationTests
         public ValueTask<IReadOnlyList<CustomerRelationship>> ListAsync(CompanyId c, CustomerRelationshipState? s, int limit, CancellationToken ct) => throw new InvalidOperationException();
         public ValueTask<CreateRelationshipStoreResult> TryCreateAsync(CustomerRelationship relationship, CancellationToken ct) => throw new InvalidOperationException();
     }
-    private sealed class Creator(AtomicOrderCreateStatus status, CustomerOrder? order, bool validate) : IAtomicCustomerOrderCreator
+    private sealed class Creator(AtomicOrderCreateStatus status, CustomerOrder? order, bool validate, bool missingVersion=false) : IAtomicCustomerOrderCreator
     {
         public async Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId id, CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key, Func<CancellationToken, Task<bool>> validateOwnerReferences, CancellationToken ct = default)
         {
             if (validate) await validateOwnerReferences(ct);
-            return new(status, order);
+            return new(status, order,order is null || missingVersion ? null : new("original-version"));
         }
     }
     private static CustomerOrder Order(string id = "new-id", string company = "company", string relationship = "relationship", string number = "CO-000001") => new(new(id), new(company), new(relationship), new(number));
@@ -60,6 +60,12 @@ public sealed class AtomicCreateOutcomeValidationTests
     {
         var result = await Service().ExecuteAtomicAsync(new("relationship"), [], "key", new Creator(AtomicOrderCreateStatus.Replayed, Order(id: "original"), false), TestContext.Current.CancellationToken);
         Assert.Equal(CreateCustomerOrderCode.Success, result.Code); Assert.Equal("original", result.Order!.Id.Value);
+        Assert.Equal("original-version",result.Version!.OpaqueValue);
+    }
+    [Fact] public async Task ReplayWithoutOriginalVersionIsUnknownRatherThanANewCurrentVersion()
+    {
+        var result=await Service().ExecuteAtomicAsync(new("relationship"),[],"key",new Creator(AtomicOrderCreateStatus.Replayed,Order(id:"original"),false,missingVersion:true),TestContext.Current.CancellationToken);
+        Assert.Equal(CreateCustomerOrderCode.PersistenceOutcomeUnknown,result.Code); Assert.Null(result.Version);
     }
 
     [Theory]

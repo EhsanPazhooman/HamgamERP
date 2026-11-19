@@ -21,6 +21,19 @@ test('checkpoint transport scopes action input and does not claim an uncertain r
   const uncertain=new CheckpointHttpCommands(async()=>new Response('',{status:503}),new Set(['deliver']));
   assert.equal((await uncertain.execute('deliver',{fulfillment:'f'})).code,'UnknownOutcome');
 });
+test('checkpoint capability discovery grants only server-authorized G07 actions',async()=>{
+  const enabled=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','accept']}));
+  assert.equal(enabled.enabled('create'),true);assert.equal(enabled.enabled('accept'),true);assert.equal(enabled.enabled('depart'),false);
+  const invalid=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','deliver']}));assert.equal(invalid.enabled('create'),false);
+  const unavailable=await CheckpointHttpCommands.fromAuthorizedHost(async()=>new Response('',{status:503}));assert.equal(unavailable.enabled('accept'),false);
+});
+test('orders workspace connects only host-authorized G07 actions',async()=>{
+  const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async commandTransport(path){assert.equal(path,'/candidate/checkpoint/capabilities');return Response.json({actions:['create','accept']});}};
+  render(React.createElement(App,{orderReads:reads}));
+  await screen.findByRole('button',{name:'ایجاد سفارش مشتری'});
+  await (await import('@testing-library/react')).waitFor(()=>assert.equal(screen.getByRole('button',{name:'ایجاد سفارش مشتری'}).disabled,false));
+  assert.equal(screen.getByRole('button',{name:'پذیرش سفارش مشتری'}).disabled,false);assert.equal(screen.getByRole('button',{name:'ثبت خروج کالا'}).disabled,true);
+});
 test('checkpoint workflow blocks further commands after an unknown outcome',async()=>{
   let calls=0;const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands:{enabled:()=>true,async execute(){calls++;return {kind:'failure',code:'UnknownOutcome'};}}};
   render(React.createElement(App,{orderReads:reads}));fireEvent.click(screen.getByRole('button',{name:'ثبت تحویل موفق'}));

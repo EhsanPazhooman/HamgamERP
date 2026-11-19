@@ -20,7 +20,7 @@ public interface ISalesCreateAuthorizer
     ValueTask<bool> CanCreateCustomerOrderAsync(IEffectiveContext context, CancellationToken cancellationToken);
 }
 public enum CreateCustomerOrderCode { Success, ContextUnavailable, Unauthorized, InvalidInput, RelationshipNotFound, NumberIssuanceFailed, DuplicateNumber, IdentityConflict, TechnicalFailure, PersistenceFailed, PersistenceOutcomeUnknown, IdempotencyConflict }
-public sealed record CreateCustomerOrderResult(CreateCustomerOrderCode Code, CustomerOrder? Order = null);
+public sealed record CreateCustomerOrderResult(CreateCustomerOrderCode Code, CustomerOrder? Order = null, CustomerOrderVersion? Version = null);
 
 // SAL-01 candidate. No production authorization, issuer or storage binding is supplied.
 public sealed class CreateEmptyCustomerOrder(IEffectiveContextAccessor? contexts, ISalesCreateAuthorizer? authorizer,
@@ -59,7 +59,7 @@ public sealed class CreateEmptyCustomerOrder(IEffectiveContextAccessor? contexts
             if (result.Status is AtomicOrderCreateStatus.Created or AtomicOrderCreateStatus.Replayed)
             {
                 var order = result.Order;
-                if (order is null || order.Company != context.Company || order.Relationship.Value != relationshipId.Value ||
+                if (order is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || order.Company != context.Company || order.Relationship.Value != relationshipId.Value ||
                     order.State != CustomerOrderState.Open || !order.Lines.SequenceEqual(lines) ||
                     !CustomerOrderNumberPolicy.TryParseLookup(order.BusinessNumber.Value, out var sequence) ||
                     !string.Equals(order.BusinessNumber.Value, "CO-" + sequence.ToString("D6", CultureInfo.InvariantCulture), StringComparison.Ordinal) ||
@@ -68,7 +68,7 @@ public sealed class CreateEmptyCustomerOrder(IEffectiveContextAccessor? contexts
             }
             return result.Status switch
             {
-                AtomicOrderCreateStatus.Created or AtomicOrderCreateStatus.Replayed => new(CreateCustomerOrderCode.Success, result.Order),
+                AtomicOrderCreateStatus.Created or AtomicOrderCreateStatus.Replayed => new(CreateCustomerOrderCode.Success, result.Order, result.Version),
                 AtomicOrderCreateStatus.Conflict => new(CreateCustomerOrderCode.IdempotencyConflict),
                 AtomicOrderCreateStatus.NumberExhausted => new(CreateCustomerOrderCode.NumberIssuanceFailed),
                 AtomicOrderCreateStatus.PendingCommit => new(CreateCustomerOrderCode.PersistenceOutcomeUnknown),

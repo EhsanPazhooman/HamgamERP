@@ -17,7 +17,7 @@ sealed class TestJwtKeys
     public string Jwks { get { var p=rsa.ExportParameters(false);return JsonSerializer.Serialize(new { keys=new[] { new { kty="RSA",kid="test-key",use="sig",alg="RS256",n=Base64UrlEncoder.Encode(p.Modulus),e=Base64UrlEncoder.Encode(p.Exponent) } } }); } }
     public string Token(string kind)
     {
-        var claims=new List<Claim>(); if(kind!="missing-sub") claims.Add(new("sub","external-test-subject"));
+        var claims=new List<Claim>(); if(kind!="missing-sub") claims.Add(new("sub",kind=="unmapped-sub" ? "other-test-subject" : "external-test-subject"));
         if(kind!="missing-azp") claims.Add(new("azp",kind=="wrong-client" ? "other-client" : "hamgam-web"));
         if(kind=="duplicate-azp") claims.Add(new("azp","hamgam-web"));
         var key=new RsaSecurityKey(kind=="modified-signature" ? other : rsa) { KeyId="test-key" };

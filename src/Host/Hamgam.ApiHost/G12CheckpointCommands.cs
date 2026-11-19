@@ -55,7 +55,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         try {
             var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
             var r=await service.ExecuteAtomicAsync(new CustomerRelationshipId(request.RelationshipId),lines,request.IdempotencyKey,writer,ct);
-            return Result(r.Code.ToString(),r.Order is null ? null : new { id=r.Order.Id.Value,number=r.Order.BusinessNumber.Value });
+            return Result(r.Code.ToString(),r.Order is null || r.Version is null || string.IsNullOrWhiteSpace(r.Version.OpaqueValue) ? null : new { id=r.Order.Id.Value,number=r.Order.BusinessNumber.Value,version=r.Version.OpaqueValue });
         } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("customer-orders/{id}/accept")]

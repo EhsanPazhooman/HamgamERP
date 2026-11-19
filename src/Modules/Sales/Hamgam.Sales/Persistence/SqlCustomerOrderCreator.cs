@@ -40,11 +40,12 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
         if (previous is null) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         if (!previous.KeyBytes.SequenceEqual(keyBytes) || !previous.RequestBytes.SequenceEqual(requestBytes))
             return new(AtomicOrderCreateStatus.Conflict);
+        if(previous.OriginalVersion is not {Length:8}) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         var original = await db.Headers.AsNoTracking().SingleOrDefaultAsync(x => x.Id == previous.OrderId && x.Company == companyKey, ct);
         if (original is null) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         var replay = Construct(InternalIdentityKeyV1.Decode(original.Id), company, relationship, original.NumberSequence, snapshot);
         await transaction.CommitAsync(ct);
-        return new(AtomicOrderCreateStatus.Replayed, replay);
+        return new(AtomicOrderCreateStatus.Replayed, replay,new(Convert.ToBase64String(previous.OriginalVersion)));
     }
 
     public async Task<CustomerOrder?> FindOpenByIdAsync(CompanyId company, CustomerOrderId id, CancellationToken ct = default)
@@ -92,11 +93,12 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
         {
             if (!previous.KeyBytes.SequenceEqual(keyBytes) || !previous.RequestBytes.SequenceEqual(requestBytes))
                 return new(AtomicOrderCreateStatus.Conflict);
+            if(previous.OriginalVersion is not {Length:8}) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
             var original = await db.Headers.SingleAsync(x => x.Id == previous.OrderId && x.Company == companyKey, ct);
             var replay = Construct(InternalIdentityKeyV1.Decode(original.Id), company, relationship, original.NumberSequence, snapshot);
             if (owned is null) return new(AtomicOrderCreateStatus.PendingCommit);
             await owned.CommitAsync(ct);
-            return new(AtomicOrderCreateStatus.Replayed, replay);
+            return new(AtomicOrderCreateStatus.Replayed, replay,new(Convert.ToBase64String(previous.OriginalVersion)));
         }
         if (!await validateOwnerReferences(ct)) return new(AtomicOrderCreateStatus.ReferenceUnavailable);
         if (counter?.LastNumber == long.MaxValue) return new(AtomicOrderCreateStatus.NumberExhausted);
@@ -104,14 +106,14 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
         if (counter is null) db.Counters.Add(new SalesNumberCounter { Company = companyKey, LastNumber = number });
         else counter.LastNumber = number;
         var idBytes = InternalIdentityKeyV1.Encode(orderId.Value);
-        db.Headers.Add(new SalesOrderHeader { Id = idBytes, Company = companyKey, Relationship = InternalIdentityKeyV1.Encode(relationship.Value), NumberSequence = number, State = 0 });
+        var newHeader=new SalesOrderHeader { Id = idBytes, Company = companyKey, Relationship = InternalIdentityKeyV1.Encode(relationship.Value), NumberSequence = number, State = 0 };
+        db.Headers.Add(newHeader);
         for (var i = 0; i < snapshot.Length; i++)
         {
             var line = snapshot[i];
             db.Lines.Add(new SalesOrderLine { OrderId = idBytes, Position = i, LineId = InternalIdentityKeyV1.Encode(line.Id.Value),
                 Product = InternalIdentityKeyV1.Encode(line.Product.Value), Uom = InternalIdentityKeyV1.Encode(line.Quantity.Uom.Value), QuantityBits = DecimalBytes(line.Quantity.Amount) });
         }
-        db.Requests.Add(new SalesCreateRequest { Company = companyKey, KeyHash = hash, KeyBytes = keyBytes, RequestBytes = requestBytes, OrderId = idBytes, CommittedAt = DateTimeOffset.UtcNow });
         await db.SaveChangesAsync(ct);
         // Read the owner's rows within the same transaction before committing.
         // This establishes that the staged header and complete line set agree with
@@ -121,9 +123,13 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
         if(saved is null || saved.Id!=expected.Id || saved.Company!=expected.Company || saved.Relationship!=expected.Relationship ||
             saved.BusinessNumber!=expected.BusinessNumber || saved.State!=CustomerOrderState.Open || !saved.Lines.SequenceEqual(expected.Lines))
             throw new InvalidOperationException("Customer Order owner readback differs from the creation result.");
+        if(newHeader.Version is not {Length:8}) throw new InvalidOperationException("Customer Order version is unavailable.");
+        var originalVersion=newHeader.Version.ToArray();
+        db.Requests.Add(new SalesCreateRequest { Company=companyKey,KeyHash=hash,KeyBytes=keyBytes,RequestBytes=requestBytes,OrderId=idBytes,OriginalVersion=originalVersion,CommittedAt=DateTimeOffset.UtcNow });
+        await db.SaveChangesAsync(ct);
         if (owned is null) return new(AtomicOrderCreateStatus.PendingCommit);
         await owned.CommitAsync(ct);
-        return new(AtomicOrderCreateStatus.Created, saved);
+        return new(AtomicOrderCreateStatus.Created, saved,new(Convert.ToBase64String(originalVersion)));
     }
 
     private static CustomerOrder Construct(string id, CompanyId company, CustomerRelationshipReference relationship, long number, CustomerOrderLine[] lines)

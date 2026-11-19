@@ -48,6 +48,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         r.Property(x => x.Company).HasColumnType("varbinary(258)"); r.Property(x => x.KeyHash).HasColumnType("binary(32)");
         r.Property(x => x.KeyBytes).HasColumnType("varbinary(max)").IsRequired(); r.Property(x => x.RequestBytes).HasColumnType("varbinary(max)").IsRequired();
         r.Property(x => x.OrderId).HasColumnType("varbinary(258)").IsRequired();
+        r.Property(x => x.OriginalVersion).HasColumnType("binary(8)");
         r.HasOne<SalesOrderHeader>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
         var f = model.Entity<SalesOrderFact>();
         f.ToTable("CustomerOrderHistory", t => t.HasCheckConstraint("CK_CustomerOrderHistory_State", "[State] IN (1,2)"));
@@ -127,7 +128,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
 internal sealed class SalesOrderHeader { public byte[] Id { get; set; } = []; public byte[] Company { get; set; } = []; public byte[] Relationship { get; set; } = []; public long NumberSequence { get; set; } public int State { get; set; } public byte[] Version { get; set; } = []; }
 internal sealed class SalesOrderLine { public byte[] OrderId { get; set; } = []; public int Position { get; set; } public byte[] LineId { get; set; } = []; public byte[] Product { get; set; } = []; public byte[] Uom { get; set; } = []; public byte[] QuantityBits { get; set; } = []; }
 internal sealed class SalesNumberCounter { public byte[] Company { get; set; } = []; public long LastNumber { get; set; } }
-internal sealed class SalesCreateRequest { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] OrderId { get; set; } = []; public DateTimeOffset CommittedAt { get; set; } }
+internal sealed class SalesCreateRequest { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] OrderId { get; set; } = []; public byte[]? OriginalVersion { get; set; } public DateTimeOffset CommittedAt { get; set; } }
 internal sealed class SalesOrderFact { public long Id { get; set; } public byte[] OrderId { get; set; } = []; public int State { get; set; } public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } public string? Reason { get; set; } }
 internal sealed class SalesDraftHeader { public byte[] Id { get; set; } = []; public byte[] Company { get; set; } = []; public string Number { get; set; } = ""; public byte[] NumberKeyHash { get; set; } = []; public int SourceKind { get; set; } public byte[]? SourceOrder { get; set; } public byte[] Relationship { get; set; } = []; public int State { get; set; } public byte[] Version { get; set; } = []; }
 internal sealed class SalesDraftLine { public byte[] OrderId { get; set; } = []; public byte[] LineId { get; set; } = []; public int Position { get; set; } public byte[]? SourceLine { get; set; } public byte[] Product { get; set; } = []; public byte[] Uom { get; set; } = []; public byte[] QuantityBits { get; set; } = []; public byte[]? PriceBits { get; set; } public string? Currency { get; set; } }

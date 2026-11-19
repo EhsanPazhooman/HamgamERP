@@ -29,7 +29,7 @@ public sealed class CustomerOrderTests
             if (Pending) return new(AtomicOrderCreateStatus.PendingCommit);
             var order = new CustomerOrder(id, company, relationship, new("CO-000001"));
             foreach (var line in lines) order = order.AddLine(line);
-            return new(AtomicOrderCreateStatus.Created, order);
+            return new(AtomicOrderCreateStatus.Created, order,new("original-version"));
         }
     }
     private sealed class Ids : ICustomerOrderIdGenerator { public string Id = "id"; public CustomerOrderId NewId() => new(Id); }

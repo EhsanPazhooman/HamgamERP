@@ -15,6 +15,17 @@ const initial=Object.fromEntries(fields.map(([name])=>[name,''])) as Fields;
 // Availability is an explicit host-provided capability; the server remains authoritative.
 export class CheckpointHttpCommands implements CheckpointCommandService {
   constructor(private readonly send:(path:string,init:RequestInit)=>Promise<Response>,private readonly available:ReadonlySet<CheckpointAction>) {}
+  static async fromAuthorizedHost(send:(path:string,init:RequestInit)=>Promise<Response>):Promise<CheckpointHttpCommands> {
+    try {
+      const response=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});
+      if(response.ok) {
+        const body=await response.json() as {actions?:unknown};
+        if(Array.isArray(body?.actions) && body.actions.every(a=>a==='create' || a==='accept'))
+          return new CheckpointHttpCommands(send,new Set<CheckpointAction>(body.actions));
+      }
+    } catch { /* An unavailable capability source grants nothing. */ }
+    return new CheckpointHttpCommands(send,new Set<CheckpointAction>());
+  }
   enabled(action:CheckpointAction) { return this.available.has(action); }
   async execute(action:CheckpointAction,f:Fields):Promise<CheckpointCommandResult> {
     if(!this.enabled(action)) return {kind:'failure',code:'Unavailable'};
@@ -31,7 +42,7 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
       const [path,body]=routes[action]; const response=await this.send(`/candidate/checkpoint/${path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const value=await response.json().catch(()=>null) as Record<string,unknown>|null;
       if(response.ok && value && typeof value==='object') {
-        const required=action==='deliver'?['deliveryId','documentId','number','version']:action==='create'?['id','number']:action==='derive' || action==='plan'?['id','number','version']:['id','version'];
+        const required=action==='deliver'?['deliveryId','documentId','number','version']:action==='create' || action==='derive' || action==='plan'?['id','number','version']:['id','version'];
         if(required.every(name=>typeof value[name]==='string' && (value[name] as string).trim())) return {kind:'success',body:value};
         return {kind:'failure',code:'UnknownOutcome'};
       }

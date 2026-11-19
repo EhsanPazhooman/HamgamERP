@@ -5,6 +5,7 @@
     <LangVersion>14.0</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>Hamgam.ApiHost.CheckpointA.Development</UserSecretsId>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Application\Hamgam.Application\Hamgam.Application.csproj" />
