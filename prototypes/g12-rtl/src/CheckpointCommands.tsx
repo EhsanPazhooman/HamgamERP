@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useRef,useState} from 'react';
 
 export type CheckpointAction = 'create'|'accept'|'derive'|'price'|'commit'|'plan'|'destination'|'depart'|'deliver';
 type Fields = {relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;price:string;currency:string;version:string;key:string;context:string;address:string;receiver:string;occurredAt:string};
@@ -45,6 +45,7 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
       if(response.ok && value && typeof value==='object') {
         const required=action==='deliver'?['deliveryId','documentId','number','version']:action==='create' || action==='derive' || action==='plan'?['id','number','version']:['id','version'];
         const validFields=required.every(name=>typeof value[name]==='string' && (value[name] as string).trim());
+        if((action==='accept' && value.id!==f.customer) || ((action==='price' || action==='commit') && value.id!==f.sales) || (action==='destination' && value.id!==f.fulfillment)) return {kind:'failure',code:'UnknownOutcome'};
         if(action==='derive') {
           const lines=value.lines;
           if(value.sourceOrderId!==f.customer || !Array.isArray(lines) || lines.length===0 || lines.some(l=>!l || typeof l.lineId!=='string' || !l.lineId || typeof l.sourceLineId!=='string' || !l.sourceLineId || typeof l.productId!=='string' || !l.productId || !l.quantity || typeof l.quantity.amount!=='string' || !/^(0|[1-9]\d*)(\.\d+)?$/.test(l.quantity.amount) || !/[1-9]/.test(l.quantity.amount) || typeof l.quantity.uom!=='string' || !l.quantity.uom) ||
@@ -58,19 +59,32 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
   }
 }
 
-export function CheckpointCommands({commands}:{commands?:CheckpointCommandService}) {
+export function CheckpointCommands({commands,onDocument}:{commands?:CheckpointCommandService;onDocument?:(id:string)=>void}) {
   const [values,setValues]=useState<Fields>(initial); const [pending,setPending]=useState(false); const [result,setResult]=useState(''); const [uncertain,setUncertain]=useState(false);
+  const pendingRef=useRef(false); const uncertainRef=useRef(false);
   async function run(action:CheckpointAction) {
-    if(!commands?.enabled(action) || pending || uncertain) return;
-    setPending(true);setResult('');
+    if(!commands?.enabled(action) || pendingRef.current || uncertainRef.current) return;
+    pendingRef.current=true;setPending(true);setResult('');
     try { const outcome=await commands.execute(action,values);
-      if(outcome.kind==='success') setResult(JSON.stringify(outcome.body));
-      else { if(outcome.code==='UnknownOutcome')setUncertain(true); setResult(`عملیات انجام نشد یا نتیجه قابل تأیید نیست: ${outcome.code}`); }
-    } catch { setUncertain(true);setResult('نتیجه نامشخص است؛ تا بازیابی نتیجه فرمان دیگری ارسال نکنید.'); } finally { setPending(false); }
+      if(outcome.kind==='success') {
+        const body=outcome.body;
+        if(typeof body.version!=='string' || !body.version.trim() || (['create','derive','plan'].includes(action) && (typeof body.id!=='string' || !body.id.trim())) || (action==='deliver' && (typeof body.documentId!=='string' || !body.documentId.trim()))) { uncertainRef.current=true;setUncertain(true);setResult('نتیجه قابل تأیید نیست؛ بازیابی لازم است.');return; }
+        setValues(current=>{
+          const next={...current,version:body.version as string,key:''};
+          if(action==='create' && typeof body.id==='string') { next.customer=body.id;next.sales='';next.fulfillment='';next.sourceLine=''; }
+          if(action==='derive' && typeof body.id==='string') { next.sales=body.id;next.fulfillment='';next.line=''; const lines=body.lines;next.sourceLine=Array.isArray(lines) && lines.length===1 && typeof lines[0]?.lineId==='string'?lines[0].lineId:''; }
+          if(action==='plan' && typeof body.id==='string') next.fulfillment=body.id;
+          return next;
+        });
+        if(action==='deliver') onDocument?.(body.documentId as string);
+        setResult(JSON.stringify(body));
+      }
+      else { if(outcome.code==='UnknownOutcome'){uncertainRef.current=true;setUncertain(true);} setResult(`عملیات انجام نشد یا نتیجه قابل تأیید نیست: ${outcome.code}`); }
+    } catch { uncertainRef.current=true;setUncertain(true);setResult('نتیجه نامشخص است؛ تا بازیابی نتیجه فرمان دیگری ارسال نکنید.'); } finally { pendingRef.current=false;setPending(false); }
   }
   return <section aria-label="فرمان‌های مسیر سفارش تا تحویل"><h2>مسیر سفارش تا تحویل</h2>
     <p>تا اتصال هویت معتبر، مجوزها و سرویس‌های مالک، عملیات غیرفعال است. شماره و نسخه را از نتیجهٔ معتبر سرور وارد کنید.</p>
-    {fields.map(([name,label])=><label key={name}>فرمان · {label}<input dir="ltr" value={values[name]} onChange={e=>setValues({...values,[name]:e.target.value})} /></label>)}
+    {fields.map(([name,label])=><label key={name}>فرمان · {label}<input dir="ltr" disabled={pending} value={values[name]} onChange={e=>setValues({...values,[name]:e.target.value})} /></label>)}
     <div>{actions.map(([action,label])=><button type="button" key={action} disabled={!commands?.enabled(action) || pending || uncertain} onClick={()=>void run(action)}>{label}</button>)}</div>
     {uncertain && <p role="alert">نتیجهٔ فرمان نامشخص است؛ ابتدا نتیجهٔ اصلی را بازیابی کنید.</p>}
     {result && <pre role="status" dir="auto">{result}</pre>}

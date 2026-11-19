@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
 const dom=new JSDOM('<!doctype html><html lang="fa" dir="rtl"><body></body></html>',{url:'http://localhost'});
 globalThis.window=dom.window;globalThis.document=dom.window.document;Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});globalThis.HTMLElement=dom.window.HTMLElement;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
-const React=(await import('react')).default;const {render,screen,fireEvent,cleanup}=await import('@testing-library/react');const {App,CheckpointHttpCommands}=await import('../.test-build/App.mjs');
+const React=(await import('react')).default;const {render,screen,fireEvent,cleanup,act}=await import('@testing-library/react');const {App,CheckpointHttpCommands}=await import('../.test-build/App.mjs');
 afterEach(cleanup);
 const ref=(objectType,id)=>({companyId:'c',objectType,id});
 const customer={ref:ref('CustomerOrder','co'),version:'co-v',facts:{businessNumber:'CO',state:'Accepted',relationship:ref('CustomerRelationship','r'),lines:[]}};
@@ -49,9 +49,33 @@ test('orders workspace connects only host-authorized G07 actions',async()=>{
 });
 test('checkpoint workflow blocks further commands after an unknown outcome',async()=>{
   let calls=0;const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands:{enabled:()=>true,async execute(){calls++;return {kind:'failure',code:'UnknownOutcome'};}}};
-  render(React.createElement(App,{orderReads:reads}));fireEvent.click(screen.getByRole('button',{name:'ثبت تحویل موفق'}));
+  render(React.createElement(App,{orderReads:reads}));await act(async()=>fireEvent.click(screen.getByRole('button',{name:'ثبت تحویل موفق'})));
   await screen.findByRole('alert');assert.equal(screen.getByRole('button',{name:'ثبت تحویل موفق'}).disabled,true);
   fireEvent.click(screen.getByRole('button',{name:'ثبت خروج کالا'}));assert.equal(calls,1);
+});
+test('checkpoint carries server identities and versions through explicit actions',async()=>{
+  const calls=[];const commands={enabled:()=>true,async execute(action,fields){calls.push({action,...fields});
+    if(action==='create')return {kind:'success',body:{id:'co',number:'CO-1',version:'cv1'}};
+    if(action==='accept')return {kind:'success',body:{id:'co',version:'cv2'}};
+    if(action==='derive')return {kind:'success',body:{id:'so',number:'SO-1',version:'sv1',sourceOrderId:'co',lines:[{lineId:'sl',sourceLineId:'cl'}]}};
+    return {kind:'failure',code:'TechnicalFailure'};}};
+  render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands}}));
+  fireEvent.change(screen.getByLabelText('فرمان · کلید فرمان'),{target:{value:'create-key'}});await act(async()=>fireEvent.click(screen.getByRole('button',{name:'ایجاد سفارش مشتری'})));
+  await (await import('@testing-library/react')).waitFor(()=>assert.equal(screen.getByLabelText('فرمان · شناسهٔ سفارش مشتری').value,'co'));
+  assert.equal(screen.getByLabelText('فرمان · نسخهٔ مورد انتظار').value,'cv1');assert.equal(screen.getByLabelText('فرمان · کلید فرمان').value,'');
+  fireEvent.change(screen.getByLabelText('فرمان · کلید فرمان'),{target:{value:'accept-key'}});await act(async()=>fireEvent.click(screen.getByRole('button',{name:'پذیرش سفارش مشتری'})));
+  await (await import('@testing-library/react')).waitFor(()=>assert.equal(screen.getByLabelText('فرمان · نسخهٔ مورد انتظار').value,'cv2'));
+  fireEvent.change(screen.getByLabelText('فرمان · کلید فرمان'),{target:{value:'derive-key'}});await act(async()=>fireEvent.click(screen.getByRole('button',{name:'ایجاد سفارش فروش مشتق'})));
+  await (await import('@testing-library/react')).waitFor(()=>assert.equal(screen.getByLabelText('فرمان · شناسهٔ خط فروش').value,'sl'));
+  assert.equal(screen.getByLabelText('فرمان · شناسهٔ سفارش فروش').value,'so');assert.equal(screen.getByLabelText('فرمان · نسخهٔ مورد انتظار').value,'sv1');
+  assert.deepEqual(calls.map(c=>[c.action,c.version,c.key]),[['create','','create-key'],['accept','cv1','accept-key'],['derive','cv2','derive-key']]);
+});
+test('delivery result supplies the linked document for an explicit read',async()=>{
+  let reads=0;const commands={enabled:action=>action==='deliver',async execute(){return {kind:'success',body:{deliveryId:'d',documentId:'doc',number:'DOC',version:'v2'}};}};
+  const services={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async document(){reads++;return {kind:'failure',code:'NotFound'};},commands};
+  render(React.createElement(App,{orderReads:services}));await act(async()=>fireEvent.click(screen.getByRole('button',{name:'ثبت تحویل موفق'})));
+  await (await import('@testing-library/react')).waitFor(()=>assert.equal(screen.getByLabelText('شناسهٔ سند تحویل').value,'doc'));
+  assert.equal(reads,0);fireEvent.click(screen.getByRole('button',{name:'خواندن سند تحویل'}));await screen.findByRole('alert');assert.equal(reads,1);
 });
 test('orders workspace renders only injected read facts and checks provenance',async()=>{
   const calls=[];const reads={async customer(id){calls.push(id);return {kind:'success',value:customer};},async sales(id){calls.push(id);return {kind:'success',value:sales};}};

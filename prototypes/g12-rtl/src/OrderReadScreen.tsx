@@ -55,7 +55,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
       <div className="prototype-banner"><strong>TEST-ONLY — دادهٔ کنترل‌شده، بدون اتصال عملیاتی.</strong></div>
       <div className="heading"><div><p className="eyebrow">خواندن آزمایشی · فقط نمایش</p><h1>سفارش مشتری و فروش</h1></div></div>
       <section className="card primary" aria-label="خواندن سفارش‌ها">
-        <CheckpointCommands commands={reads.commands ?? authorizedCommands} />
+        <CheckpointCommands commands={reads.commands ?? authorizedCommands} onDocument={id=>{setDocument(null);setDocumentId(id);}} />
         <form onSubmit={readCustomer}><label htmlFor="read-customer-id">شناسهٔ سفارش مشتری</label><div className="form-row"><input id="read-customer-id" dir="ltr" value={customerId} onChange={e=>setCustomerId(e.target.value)} /><button className="button" disabled={loading}>خواندن سفارش مشتری</button></div></form>
         {loading && <p role="status">در حال خواندن اطلاعات…</p>}{error && <p role="alert">{messages[error]}</p>}
         {!customer && !sales && !loading && !error && <p>شناسه‌ای برای نمایش انتخاب نشده است.</p>}
