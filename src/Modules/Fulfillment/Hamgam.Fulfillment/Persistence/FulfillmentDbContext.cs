@@ -14,6 +14,8 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
     internal DbSet<FulfillmentWarehouseHistoryRow> WarehouseHistory => Set<FulfillmentWarehouseHistoryRow>();
     internal DbSet<FulfillmentDestinationHistoryRow> DestinationHistory => Set<FulfillmentDestinationHistoryRow>();
     internal DbSet<FulfillmentCancellationRow> Cancellations => Set<FulfillmentCancellationRow>();
+    internal DbSet<FulfillmentDeliveryRow> Deliveries => Set<FulfillmentDeliveryRow>();
+    internal DbSet<FulfillmentDeliveryLineRow> DeliveryLines => Set<FulfillmentDeliveryLineRow>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -44,6 +46,22 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         var cancellation=modelBuilder.Entity<FulfillmentCancellationRow>(); cancellation.ToTable("CancellationFacts"); cancellation.HasKey(x=>x.FulfillmentId);
         cancellation.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)"); cancellation.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired(); cancellation.Property(x=>x.Reason).IsRequired();
         cancellation.HasOne<FulfillmentPlanRow>().WithOne().HasForeignKey<FulfillmentCancellationRow>(x=>x.FulfillmentId).OnDelete(DeleteBehavior.Restrict);
+        var delivery=modelBuilder.Entity<FulfillmentDeliveryRow>();
+        delivery.ToTable("DeliveryFacts"); delivery.HasKey(x=>x.Id);
+        delivery.Property(x=>x.Id).HasColumnType("varbinary(258)").ValueGeneratedNever();
+        delivery.Property(x=>x.Company).HasColumnType("varbinary(258)").IsRequired();
+        delivery.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)").IsRequired();
+        delivery.Property(x=>x.DocumentId).HasColumnType("varbinary(258)").IsRequired();
+        delivery.Property(x=>x.DocumentNumber).IsRequired(); delivery.Property(x=>x.DocumentNumberKeyHash).HasColumnType("binary(32)").IsRequired();
+        delivery.Property(x=>x.Receiver).IsRequired(); delivery.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired(); delivery.Property(x=>x.Destination).IsRequired();
+        delivery.HasIndex(x=>x.FulfillmentId).IsUnique(); delivery.HasIndex(x=>x.DocumentId).IsUnique(); delivery.HasIndex(x=>new { x.Company,x.DocumentNumberKeyHash }).IsUnique();
+        delivery.HasOne<FulfillmentPlanRow>().WithOne().HasForeignKey<FulfillmentDeliveryRow>(x=>x.FulfillmentId).OnDelete(DeleteBehavior.Restrict);
+        var delivered=modelBuilder.Entity<FulfillmentDeliveryLineRow>(); delivered.ToTable("DeliveryLineFacts");
+        delivered.HasKey(x=>new { x.DeliveryId,x.LineId }); delivered.Property(x=>x.DeliveryId).HasColumnType("varbinary(258)");
+        delivered.Property(x=>x.LineId).HasColumnType("varbinary(258)"); delivered.Property(x=>x.SalesLineId).HasColumnType("varbinary(258)").IsRequired();
+        delivered.Property(x=>x.Uom).HasColumnType("varbinary(258)").IsRequired(); delivered.Property(x=>x.QuantityBits).HasColumnType("binary(16)").IsRequired();
+        delivered.HasIndex(x=>new { x.DeliveryId,x.Position }).IsUnique();
+        delivered.HasOne<FulfillmentDeliveryRow>().WithMany().HasForeignKey(x=>x.DeliveryId).OnDelete(DeleteBehavior.Restrict);
     }
     private void ValidateOwnership()
     {
@@ -57,6 +75,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         if(ChangeTracker.Entries<FulfillmentWarehouseHistoryRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Warehouse history is immutable.");
         if(ChangeTracker.Entries<FulfillmentDestinationHistoryRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Destination history is immutable.");
         if(ChangeTracker.Entries<FulfillmentCancellationRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Cancellation facts are immutable.");
+        if(ChangeTracker.Entries<FulfillmentDeliveryRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted) || ChangeTracker.Entries<FulfillmentDeliveryLineRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Delivery facts are immutable.");
     }
     public override int SaveChanges(bool acceptAllChangesOnSuccess) { ValidateOwnership(); return base.SaveChanges(acceptAllChangesOnSuccess); }
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess,CancellationToken cancellationToken=default) { ValidateOwnership(); return base.SaveChangesAsync(acceptAllChangesOnSuccess,cancellationToken); }
@@ -67,3 +86,5 @@ internal sealed class FulfillmentSourceLockRow { public byte[] Company {get;set;
 internal sealed class FulfillmentWarehouseHistoryRow { public byte[] FulfillmentId {get;set;}=[]; public int Position {get;set;} public byte[] Previous {get;set;}=[]; public byte[] Current {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} }
 internal sealed class FulfillmentDestinationHistoryRow { public byte[] FulfillmentId {get;set;}=[]; public int Position {get;set;} public byte[]? PreviousContext {get;set;} public byte[]? PreviousAddress {get;set;} public byte[] CurrentContext {get;set;}=[]; public byte[] CurrentAddress {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} }
 internal sealed class FulfillmentCancellationRow { public byte[] FulfillmentId {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} public string Reason {get;set;}=""; }
+internal sealed class FulfillmentDeliveryRow { public byte[] Id {get;set;}=[]; public byte[] Company {get;set;}=[]; public byte[] FulfillmentId {get;set;}=[]; public byte[] DocumentId {get;set;}=[]; public string DocumentNumber {get;set;}=""; public byte[] DocumentNumberKeyHash {get;set;}=[]; public string Receiver {get;set;}=""; public byte[] Actor {get;set;}=[]; public DateTimeOffset OccurredAt {get;set;} public byte[] Destination {get;set;}=[]; }
+internal sealed class FulfillmentDeliveryLineRow { public byte[] DeliveryId {get;set;}=[]; public byte[] LineId {get;set;}=[]; public int Position {get;set;} public byte[] SalesLineId {get;set;}=[]; public byte[] QuantityBits {get;set;}=[]; public byte[] Uom {get;set;}=[]; }

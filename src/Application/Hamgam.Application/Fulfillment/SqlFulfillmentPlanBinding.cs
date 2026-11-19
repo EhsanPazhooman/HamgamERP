@@ -38,6 +38,15 @@ public interface IFulfillmentCancellationCoordinator
     Task<CancellationInventoryEvidence?> ReleaseReservationsAsync(DbTransaction tx,CompanyId company,ActorId actor,PlannedFulfillment fulfillment,CancellationToken ct);
     Task CompleteAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string reason,PlannedFulfillment outcome,FulfillmentVersion resultVersion,CancellationToken ct);
 }
+// All facts, replay and number ownership must be established in the supplied transaction.
+public sealed record FulfillmentDeliveryOwnerMaterial(DeliveryOwnerFacts Facts,byte[] NumberKeyHash);
+public interface IFulfillmentDeliveryCoordinator
+{
+    Task<DeliveryResult?> BeginAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence,CancellationToken ct);
+    Task<FulfillmentDeliveryOwnerMaterial?> LoadAsync(DbTransaction tx,CompanyId company,ActorId actor,PlannedFulfillment plan,CancellationToken ct);
+    Task<bool> ValidateAsync(DbTransaction tx,CompanyId company,PlannedFulfillment plan,SuccessfulDelivery delivery,CancellationToken ct);
+    Task CompleteAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence,SqlDeliveryMaterial material,FulfillmentVersion resultVersion,CancellationToken ct);
+}
 public interface IFulfillmentPlanReader
 {
     ValueTask<PlanFulfillmentResult> FindAsync(CompanyId company,FulfillmentId id,CancellationToken ct);
@@ -98,8 +107,33 @@ public sealed class ReadFulfillmentPlan(IEffectiveContextAccessor? contexts, IFu
 }
 
 // Explicit binding, not registered until the authoritative coordinator and security exist.
-public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFulfillmentPlanningOwnerCoordinator? coordinator=null,IFulfillmentWarehouseChangeGuard? warehouseGuard=null,IFulfillmentCancellationCoordinator? cancellationCoordinator=null) : IPlanFulfillmentTransaction,IMaintainFulfillmentTransaction,IFulfillmentPlanReader,IWarehouseChangeTransaction,ICancelFulfillmentTransaction
+public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFulfillmentPlanningOwnerCoordinator? coordinator=null,IFulfillmentWarehouseChangeGuard? warehouseGuard=null,IFulfillmentCancellationCoordinator? cancellationCoordinator=null,IFulfillmentDeliveryCoordinator? deliveryCoordinator=null) : IPlanFulfillmentTransaction,IMaintainFulfillmentTransaction,IFulfillmentPlanReader,IWarehouseChangeTransaction,ICancelFulfillmentTransaction,IDeliveryTransaction,IDeliveryHistoryReader
 {
+    public async ValueTask<DeliveryResult> ExecuteAsync(CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence,Func<DeliveryOwnerFacts,CancellationToken,ValueTask<DeliveryResult>> decide,CancellationToken ct)
+    {
+        if(deliveryCoordinator is null) return new(DeliveryCode.TechnicalFailure);
+        DeliveryResult? rejected=null;
+        var result=await store.DeliverAsync(company,id,version.OpaqueValue,
+            async (tx,token)=> { rejected=await deliveryCoordinator.BeginAsync(tx,company,actor,id,version,key,receiver,occurrence,token); return rejected is null; },
+            async (tx,plan,token)=> {
+                var owner=await deliveryCoordinator.LoadAsync(tx,company,actor,plan,token);
+                if(owner is null) { rejected=new(DeliveryCode.TechnicalFailure); return null; }
+                var outcome=await decide(owner.Facts,token);
+                if(outcome.Code!=DeliveryCode.Success || outcome.Delivery is null || outcome.Document is null || !outcome.Completed) { rejected=outcome.Code==DeliveryCode.Success?new(DeliveryCode.UnknownOutcome):new(outcome.Code); return null; }
+                if(outcome.Delivery.Actor!=actor || !await deliveryCoordinator.ValidateAsync(tx,company,plan,outcome.Delivery,token)) { rejected=new(DeliveryCode.BusinessPrecondition); return null; }
+                return new SqlDeliveryMaterial(outcome.Delivery,outcome.Document,owner.NumberKeyHash);
+            },
+            async (tx,material,resultVersion,token)=>await deliveryCoordinator.CompleteAsync(tx,company,actor,id,version,key,receiver,occurrence,material,new(resultVersion),token),ct);
+        return result.Status switch {
+            SqlPlanStatus.Success when result.Material is not null && !string.IsNullOrWhiteSpace(result.Version)=>new(DeliveryCode.Success,result.Material.Delivery,result.Material.Document,new(result.Version),Completed:true),
+            SqlPlanStatus.NotFound=>new(DeliveryCode.NotFound),SqlPlanStatus.Stale=>new(DeliveryCode.StaleConflict),
+            SqlPlanStatus.Rejected=>rejected??new(DeliveryCode.BusinessPrecondition),SqlPlanStatus.TechnicalFailure=>new(DeliveryCode.TechnicalFailure),_=>new(DeliveryCode.UnknownOutcome) };
+    }
+    public async ValueTask<DeliveryHistoryFacts?> ByFulfillmentAsync(CompanyId c,FulfillmentId id,CancellationToken ct) => History(await store.FindDeliveryForFulfillmentAsync(c,id,ct));
+    public async ValueTask<DeliveryHistoryFacts?> ByDeliveryAsync(CompanyId c,DeliveryId id,CancellationToken ct) => History(await store.FindDeliveryAsync(c,id.Value,false,ct));
+    public async ValueTask<DeliveryHistoryFacts?> ByDocumentAsync(CompanyId c,DeliveryDocumentId id,CancellationToken ct) => History(await store.FindDeliveryAsync(c,id.Value,true,ct));
+    public ValueTask<DeliveryHistoryFacts?> ByNumberAsync(CompanyId c,DeliveryDocumentNumber number,CancellationToken ct) => throw new NotSupportedException("Delivery Document number matching is not approved.");
+    private static DeliveryHistoryFacts? History(SqlDeliveryMaterial? material)=>material is null ? null : new(material.Delivery,material.Document);
     public async ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId company,ActorId actor,SalesOrderId source,SalesOrderVersion expectedSourceVersion,
         Func<SalesOrderDraft,PlanAllocation,CancellationToken,ValueTask<PlanFulfillmentResult>> decide,CancellationToken ct)
     {
@@ -174,7 +208,7 @@ public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFul
     }
     internal static PlanFulfillmentResult Map(SqlPlanResult result,PlanFulfillmentResult? rejected)=>result.Status switch
     {
-        SqlPlanStatus.Success when result.Plan is not null && !string.IsNullOrWhiteSpace(result.Version)=>new(PlanFulfillmentCode.Success,result.Plan,new(result.Version),result.State switch { FulfillmentStoredState.Planned=>FulfillmentProgressState.Planned,FulfillmentStoredState.InProgress=>FulfillmentProgressState.InProgress,FulfillmentStoredState.Cancelled=>FulfillmentProgressState.Cancelled,_=>null }),
+        SqlPlanStatus.Success when result.Plan is not null && !string.IsNullOrWhiteSpace(result.Version)=>new(PlanFulfillmentCode.Success,result.Plan,new(result.Version),result.State switch { FulfillmentStoredState.Planned=>FulfillmentProgressState.Planned,FulfillmentStoredState.InProgress=>FulfillmentProgressState.InProgress,FulfillmentStoredState.Completed=>FulfillmentProgressState.Completed,FulfillmentStoredState.Cancelled=>FulfillmentProgressState.Cancelled,_=>null }),
         SqlPlanStatus.NotFound=>new(PlanFulfillmentCode.NotFound), SqlPlanStatus.Stale=>new(PlanFulfillmentCode.StaleConflict),
         SqlPlanStatus.Rejected=>rejected??new(PlanFulfillmentCode.BusinessPrecondition), SqlPlanStatus.TechnicalFailure=>new(PlanFulfillmentCode.TechnicalFailure),
         _=>new(PlanFulfillmentCode.UnknownOutcome)

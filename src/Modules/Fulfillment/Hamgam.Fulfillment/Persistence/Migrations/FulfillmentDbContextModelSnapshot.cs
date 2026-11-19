@@ -44,6 +44,91 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
                     b.ToTable("CancellationFacts", "fulfillment");
                 });
 
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryLineRow", b =>
+                {
+                    b.Property<byte[]>("DeliveryId")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("LineId")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("QuantityBits")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<byte[]>("SalesLineId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("Uom")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.HasKey("DeliveryId", "LineId");
+
+                    b.HasIndex("DeliveryId", "Position")
+                        .IsUnique();
+
+                    b.ToTable("DeliveryLineFacts", "fulfillment");
+                });
+
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryRow", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("Actor")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("Company")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("Destination")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("DocumentId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<string>("DocumentNumber")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("DocumentNumberKeyHash")
+                        .IsRequired()
+                        .HasColumnType("binary(32)");
+
+                    b.Property<byte[]>("FulfillmentId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Receiver")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocumentId")
+                        .IsUnique();
+
+                    b.HasIndex("FulfillmentId")
+                        .IsUnique();
+
+                    b.HasIndex("Company", "DocumentNumberKeyHash")
+                        .IsUnique();
+
+                    b.ToTable("DeliveryFacts", "fulfillment");
+                });
+
             modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDestinationHistoryRow", b =>
                 {
                     b.Property<byte[]>("FulfillmentId")
@@ -211,6 +296,24 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
                     b.HasOne("Hamgam.Fulfillment.Persistence.FulfillmentPlanRow", null)
                         .WithOne()
                         .HasForeignKey("Hamgam.Fulfillment.Persistence.FulfillmentCancellationRow", "FulfillmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryLineRow", b =>
+                {
+                    b.HasOne("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryRow", null)
+                        .WithMany()
+                        .HasForeignKey("DeliveryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryRow", b =>
+                {
+                    b.HasOne("Hamgam.Fulfillment.Persistence.FulfillmentPlanRow", null)
+                        .WithOne()
+                        .HasForeignKey("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryRow", "FulfillmentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

@@ -14,14 +14,14 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace Hamgam.Fulfillment.Persistence;
 
 public enum SqlPlanStatus { Success, NotFound, Stale, Rejected, TechnicalFailure, UnknownOutcome }
-public enum FulfillmentStoredState { Planned, InProgress, Cancelled }
+public enum FulfillmentStoredState { Planned, InProgress, Completed, Cancelled }
 public sealed record SqlPlanResult(SqlPlanStatus Status, PlannedFulfillment? Plan=null, string? Version=null, FulfillmentStoredState? State=null);
 public sealed record FulfillmentPlanCreation(PlannedFulfillment Plan, byte[] NumberKeyHash);
 public sealed record FulfillmentDepartureMaterial(PlannedFulfillment Fulfillment,FulfillmentAllocation Line,string Version,bool InProgress);
 
 // All source/capacity/warehouse/number checks supplied by the caller must use the
 // supplied transaction and remain valid until commit. Not a security boundary.
-public sealed class SqlFulfillmentPlanStore(FulfillmentDbContext db)
+public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
 {
     // Called only by a trusted material-action coordinator after enlisting this
     // owner context in the Inventory transaction. No transaction is committed here.
@@ -296,20 +296,22 @@ public sealed class SqlFulfillmentPlanStore(FulfillmentDbContext db)
         var history=await db.WarehouseHistory.AsNoTracking().Where(x=>x.FulfillmentId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
         var destinations=await db.DestinationHistory.AsNoTracking().Where(x=>x.FulfillmentId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
         var cancellation=await db.Cancellations.AsNoTracking().SingleOrDefaultAsync(x=>x.FulfillmentId==key,ct);
-        return Restore(header,lines,history,destinations,cancellation);
+        var delivery=await db.Deliveries.AsNoTracking().SingleOrDefaultAsync(x=>x.FulfillmentId==key,ct);
+        if(delivery is not null && !delivery.Company.SequenceEqual(owner)) throw new InvalidOperationException("Invalid delivery company.");
+        if(delivery is not null && await ReadDeliveryInsideAsync(company,id.Value,0,ct) is null) throw new InvalidOperationException("Delivery history is unavailable.");
+        return Restore(header,lines,history,destinations,cancellation,delivery is not null);
     }
-    internal static SqlPlanResult Restore(FulfillmentPlanRow header,FulfillmentPlanLineRow[] rows,FulfillmentWarehouseHistoryRow[]? history=null,FulfillmentDestinationHistoryRow[]? destinations=null,FulfillmentCancellationRow? cancellation=null)
+    internal static SqlPlanResult Restore(FulfillmentPlanRow header,FulfillmentPlanLineRow[] rows,FulfillmentWarehouseHistoryRow[]? history=null,FulfillmentDestinationHistoryRow[]? destinations=null,FulfillmentCancellationRow? cancellation=null,bool hasDelivery=false)
     {
         history ??= [];
         destinations ??= [];
-        // Completed state requires Delivery owner facts and is not synthesized here.
-        if(header.State is not (0 or 1 or 3) || (header.State is 0 or 1 && cancellation is not null) || (header.State==3 && (cancellation is null || !cancellation.FulfillmentId.SequenceEqual(header.Id))) || header.Version is not {Length:8} || header.NumberKeyHash is not {Length:32} || rows.Where((x,i)=>x.Position!=i || !x.FulfillmentId.SequenceEqual(header.Id)).Any() || history.Where((x,i)=>x.Position!=i || !x.FulfillmentId.SequenceEqual(header.Id)).Any() || destinations.Where((x,i)=>x.Position!=i || !x.FulfillmentId.SequenceEqual(header.Id)).Any())
+        if(header.State is not (0 or 1 or 2 or 3) || (header.State==2)!=hasDelivery || (header.State is 0 or 1 or 2 && cancellation is not null) || (header.State==3 && (cancellation is null || !cancellation.FulfillmentId.SequenceEqual(header.Id))) || header.Version is not {Length:8} || header.NumberKeyHash is not {Length:32} || rows.Where((x,i)=>x.Position!=i || !x.FulfillmentId.SequenceEqual(header.Id)).Any() || history.Where((x,i)=>x.Position!=i || !x.FulfillmentId.SequenceEqual(header.Id)).Any() || destinations.Where((x,i)=>x.Position!=i || !x.FulfillmentId.SequenceEqual(header.Id)).Any())
             throw new InvalidOperationException("Unsupported or invalid persisted fulfillment.");
         static FulfillmentDestination? Destination(byte[]? context,byte[]? address)=>context is null && address is null ? null : context is not null && address is not null ? new(context,address) : throw new InvalidOperationException("Incomplete destination storage.");
         var plan=PlannedFulfillment.Restore(new(Unkey(header.Id)),new(header.Number),new(Unkey(header.Company)),Unkey(header.SalesOrderId),Unkey(header.WarehouseId),
             rows.Select(x=>new FulfillmentAllocation(new(Unkey(x.Id)),Unkey(x.SalesLineId),new(Decimal(x.QuantityBits),new(Unkey(x.Uom))))),history.Select(x=>new WarehouseChange(Unkey(x.Previous),Unkey(x.Current),new(Unkey(x.Actor)),x.At)),cancellation is null?null:new(new(Unkey(cancellation.Actor)),cancellation.At,cancellation.Reason),
             Destination(header.DestinationContext,header.Destination),destinations.Select(x=>new DestinationChange(Destination(x.PreviousContext,x.PreviousAddress),Destination(x.CurrentContext,x.CurrentAddress)!,new(Unkey(x.Actor)),x.At)));
-        var state=header.State switch { 0=>FulfillmentStoredState.Planned,1=>FulfillmentStoredState.InProgress,3=>FulfillmentStoredState.Cancelled,_=>throw new InvalidOperationException() };
+        var state=header.State switch { 0=>FulfillmentStoredState.Planned,1=>FulfillmentStoredState.InProgress,2=>FulfillmentStoredState.Completed,3=>FulfillmentStoredState.Cancelled,_=>throw new InvalidOperationException() };
         return new(SqlPlanStatus.Success,plan,Convert.ToBase64String(header.Version),state);
     }
     private static bool Same(PlannedFulfillment a,PlannedFulfillment? b)=>b is not null && a.Id==b.Id && a.Company==b.Company && a.BusinessNumber==b.BusinessNumber && a.SalesOrderId==b.SalesOrderId && a.WarehouseId==b.WarehouseId && a.Lines.SequenceEqual(b.Lines) && a.Cancellation==b.Cancellation && a.WarehouseHistory.SequenceEqual(b.WarehouseHistory) && Equals(a.Destination,b.Destination) && a.DestinationHistory.SequenceEqual(b.DestinationHistory);

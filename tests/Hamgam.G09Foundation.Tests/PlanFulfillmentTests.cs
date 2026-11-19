@@ -13,6 +13,30 @@ using Microsoft.EntityFrameworkCore;
 
 public class PlanFulfillmentTests
 {
+    [Fact] public async Task Delivery_storage_enforces_single_document_and_fails_closed_without_owner_coordinator()
+    {
+        using var db=new FulfillmentDbContext(new DbContextOptionsBuilder<FulfillmentDbContext>().UseSqlServer().Options);
+        var model=db.Model.FindEntityType(typeof(FulfillmentDeliveryRow))!;
+        Assert.Contains(model.GetIndexes(),x=>x.IsUnique && x.Properties.Select(p=>p.Name).SequenceEqual(new[] { "FulfillmentId" }));
+        Assert.Contains(model.GetIndexes(),x=>x.IsUnique && x.Properties.Select(p=>p.Name).SequenceEqual(new[] { "DocumentId" }));
+        Assert.Contains(model.GetIndexes(),x=>x.IsUnique && x.Properties.Select(p=>p.Name).SequenceEqual(new[] { "Company","DocumentNumberKeyHash" }));
+        var historical=new FulfillmentDeliveryRow { Id=InternalIdentityKeyV1.Encode("delivery"),Company=InternalIdentityKeyV1.Encode("company"),FulfillmentId=InternalIdentityKeyV1.Encode("f"),DocumentId=InternalIdentityKeyV1.Encode("doc"),DocumentNumber="number",DocumentNumberKeyHash=new byte[32],Receiver="receiver",Actor=InternalIdentityKeyV1.Encode("actor"),Destination=[1] };
+        db.Attach(historical); historical.Receiver="changed";
+        Assert.Throws<InvalidOperationException>(()=>db.SaveChanges());
+        db.ChangeTracker.Clear();
+        var binding=new SqlFulfillmentPlanBinding(new SqlFulfillmentPlanStore(db));
+        var result=await binding.ExecuteAsync(new("company"),new("actor"),new("f"),new("v"),"key","receiver",DateTimeOffset.UnixEpoch,
+            (_,_)=>throw new InvalidOperationException("Must not run."),TestContext.Current.CancellationToken);
+        Assert.Equal(DeliveryCode.TechnicalFailure,result.Code);
+    }
+    [Fact] public void Completed_fulfillment_requires_a_delivery_fact()
+    {
+        static byte[] Key(string value)=>InternalIdentityKeyV1.Encode(value);
+        var header=new FulfillmentPlanRow { Id=Key("f"),Company=Key("company"),SalesOrderId=Key("so"),Number="n",NumberKeyHash=new byte[32],WarehouseId=Key("wh"),Version=new byte[8],State=2 };
+        var line=new FulfillmentPlanLineRow { FulfillmentId=header.Id,Id=Key("line"),SalesLineId=Key("sales-line"),Uom=Key("kg"),QuantityBits=[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0] };
+        Assert.Throws<InvalidOperationException>(()=>SqlFulfillmentPlanStore.Restore(header,[line]));
+        Assert.Equal(FulfillmentStoredState.Completed,SqlFulfillmentPlanStore.Restore(header,[line],hasDelivery:true).State);
+    }
     [Fact] public void Owner_rows_restore_provenance_and_enforce_unique_source_line()
     {
         static byte[] Key(string value)=>InternalIdentityKeyV1.Encode(value);
