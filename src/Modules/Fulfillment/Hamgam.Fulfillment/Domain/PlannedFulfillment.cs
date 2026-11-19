@@ -28,6 +28,24 @@ public sealed record PlanningCapacity(string SalesOrderId, string SalesOrderLine
 public sealed record FulfillmentAllocation(FulfillmentLineId Id, string SalesOrderLineId, Quantity Quantity);
 public sealed record WarehouseChange(string Previous, string Current, ActorId Actor, DateTimeOffset At);
 public sealed record FulfillmentCancellation(ActorId Actor, DateTimeOffset At, string Reason);
+public sealed class FulfillmentDestination : IEquatable<FulfillmentDestination>
+{
+    private readonly ReadOnlyCollection<byte> context;
+    private readonly ReadOnlyCollection<byte> address;
+    public FulfillmentDestination(IEnumerable<byte> context, IEnumerable<byte> address)
+    {
+        ArgumentNullException.ThrowIfNull(context); ArgumentNullException.ThrowIfNull(address);
+        var c=context.ToArray(); var a=address.ToArray();
+        if(c.Length==0 || a.Length==0) throw new ArgumentException("Destination context and address snapshot are required.");
+        this.context=Array.AsReadOnly(c); this.address=Array.AsReadOnly(a);
+    }
+    public IReadOnlyList<byte> Context=>context;
+    public IReadOnlyList<byte> Address=>address;
+    public bool Equals(FulfillmentDestination? other)=>other is not null && context.SequenceEqual(other.context) && address.SequenceEqual(other.address);
+    public override bool Equals(object? other)=>Equals(other as FulfillmentDestination);
+    public override int GetHashCode() { var hash=new HashCode(); foreach(var b in context) hash.Add(b); foreach(var b in address) hash.Add(b); return hash.ToHashCode(); }
+}
+public sealed record DestinationChange(FulfillmentDestination? Previous,FulfillmentDestination Current,ActorId Actor,DateTimeOffset At);
 
 // Provider-free immutable planning candidate. Owner contracts must validate warehouse existence
 // and serialize current capacities with creation before any operational binding may execute.
@@ -35,9 +53,11 @@ public sealed class PlannedFulfillment
 {
     private readonly ReadOnlyCollection<FulfillmentAllocation> lines;
     private readonly ReadOnlyCollection<WarehouseChange> warehouseHistory;
+    private readonly ReadOnlyCollection<DestinationChange> destinationHistory;
     private PlannedFulfillment(FulfillmentId id, FulfillmentBusinessNumber number, CompanyId company,
-        string salesOrderId, string warehouseId, FulfillmentAllocation[] allocations, IEnumerable<WarehouseChange>? history = null, FulfillmentCancellation? cancellation = null)
-    { Id = id; BusinessNumber = number; Company = company; SalesOrderId = salesOrderId; WarehouseId = warehouseId; lines = Array.AsReadOnly(allocations); warehouseHistory = Array.AsReadOnly((history ?? Array.Empty<WarehouseChange>()).ToArray()); Cancellation = cancellation; }
+        string salesOrderId, string warehouseId, FulfillmentAllocation[] allocations, IEnumerable<WarehouseChange>? history = null, FulfillmentCancellation? cancellation = null,
+        FulfillmentDestination? destination = null, IEnumerable<DestinationChange>? destinationChanges = null)
+    { Id = id; BusinessNumber = number; Company = company; SalesOrderId = salesOrderId; WarehouseId = warehouseId; lines = Array.AsReadOnly(allocations); warehouseHistory = Array.AsReadOnly((history ?? Array.Empty<WarehouseChange>()).ToArray()); Cancellation = cancellation; Destination=destination; destinationHistory=Array.AsReadOnly((destinationChanges ?? Array.Empty<DestinationChange>()).ToArray()); }
     public FulfillmentId Id { get; }
     public FulfillmentBusinessNumber BusinessNumber { get; }
     public CompanyId Company { get; }
@@ -46,12 +66,14 @@ public sealed class PlannedFulfillment
     public IReadOnlyList<FulfillmentAllocation> Lines => lines;
     public IReadOnlyList<WarehouseChange> WarehouseHistory => warehouseHistory;
     public FulfillmentCancellation? Cancellation { get; }
+    public FulfillmentDestination? Destination { get; }
+    public IReadOnlyList<DestinationChange> DestinationHistory => destinationHistory;
 
     // Restore only stored historical facts; current capacity and lifecycle authority remain
     // the responsibility of their owners and cannot be reconstructed from today's values.
     public static PlannedFulfillment Restore(FulfillmentId id, FulfillmentBusinessNumber number, CompanyId company,
         string salesOrderId, string warehouseId, IEnumerable<FulfillmentAllocation> allocations,
-        IEnumerable<WarehouseChange> history, FulfillmentCancellation? cancellation)
+        IEnumerable<WarehouseChange> history, FulfillmentCancellation? cancellation, FulfillmentDestination? destination=null, IEnumerable<DestinationChange>? destinationChanges=null)
     {
         ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(number); ArgumentNullException.ThrowIfNull(company);
         ArgumentNullException.ThrowIfNull(allocations); ArgumentNullException.ThrowIfNull(history);
@@ -68,7 +90,12 @@ public sealed class PlannedFulfillment
         }
         if(changes.Where((change,index)=>index>0 && changes[index-1].Current!=change.Previous).Any() || (changes.Length>0 && changes[^1].Current!=warehouseId)) throw new ArgumentException("Inconsistent warehouse history.",nameof(history));
         if(cancellation is not null && (cancellation.Actor is null || string.IsNullOrWhiteSpace(cancellation.Reason))) throw new ArgumentException("Incomplete cancellation.",nameof(cancellation));
-        return new(id,number,company,salesOrderId,warehouseId,lines,changes,cancellation);
+        var destinations=(destinationChanges ?? Array.Empty<DestinationChange>()).ToArray();
+        if(destinations.Any(x=>x is null || x.Current is null || x.Actor is null) ||
+            destinations.Where((x,i)=>i==0 ? x.Previous is not null : !Equals(x.Previous,destinations[i-1].Current)).Any() ||
+            (destinations.Length==0 ? destination is not null : !Equals(destinations[^1].Current,destination)))
+            throw new ArgumentException("Inconsistent destination history.",nameof(destinationChanges));
+        return new(id,number,company,salesOrderId,warehouseId,lines,changes,cancellation,destination,destinations);
     }
 
     public static PlannedFulfillment Create(FulfillmentId id, FulfillmentBusinessNumber number, CompanyId company,
@@ -104,7 +131,7 @@ public sealed class PlannedFulfillment
         if (copy.Any(x => x is not null && lines.Any(old => old.Id == x.Id && old.SalesOrderLineId != x.SalesOrderLineId)))
             throw new ArgumentException("Existing line identity cannot be reassigned.", nameof(proposed));
         var revised = Create(Id, BusinessNumber, Company, SalesOrderId, WarehouseId, copy, capacity);
-        return new(Id, BusinessNumber, Company, SalesOrderId, WarehouseId, revised.lines.ToArray(), warehouseHistory);
+        return new(Id, BusinessNumber, Company, SalesOrderId, WarehouseId, revised.lines.ToArray(), warehouseHistory, null, Destination, destinationHistory);
     }
     // Lifecycle and reservation eligibility must be established by the owner transaction.
     public PlannedFulfillment ChangeWarehouse(string warehouseId, ActorId actor, DateTimeOffset at)
@@ -113,7 +140,7 @@ public sealed class PlannedFulfillment
         InternalIdentityKeyV1.Validate(warehouseId); ArgumentNullException.ThrowIfNull(actor);
         if (warehouseId == WarehouseId) return this;
         return new(Id, BusinessNumber, Company, SalesOrderId, warehouseId, lines.ToArray(),
-            warehouseHistory.Append(new WarehouseChange(WarehouseId, warehouseId, actor, at)));
+            warehouseHistory.Append(new WarehouseChange(WarehouseId, warehouseId, actor, at)), null, Destination, destinationHistory);
     }
     // The transaction must verify no departure and coordinate inventory release before committing.
     public PlannedFulfillment Cancel(ActorId actor, DateTimeOffset at, string reason)
@@ -121,6 +148,15 @@ public sealed class PlannedFulfillment
         if (Cancellation is not null) throw new InvalidOperationException("Cancelled fulfillment is final.");
         ArgumentNullException.ThrowIfNull(actor); ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         return new(Id, BusinessNumber, Company, SalesOrderId, WarehouseId, lines.ToArray(), warehouseHistory,
-            new FulfillmentCancellation(actor, at, reason));
+            new FulfillmentCancellation(actor, at, reason),Destination,destinationHistory);
+    }
+    // The owner transaction establishes Planned state and absence of Departure.
+    public PlannedFulfillment ChangeDestination(FulfillmentDestination destination,ActorId actor,DateTimeOffset at)
+    {
+        if(Cancellation is not null) throw new InvalidOperationException("Cancelled fulfillment is final.");
+        ArgumentNullException.ThrowIfNull(destination); ArgumentNullException.ThrowIfNull(actor);
+        if(Equals(Destination,destination)) return this;
+        return new(Id,BusinessNumber,Company,SalesOrderId,WarehouseId,lines.ToArray(),warehouseHistory,null,destination,
+            destinationHistory.Append(new DestinationChange(Destination,destination,actor,at)));
     }
 }

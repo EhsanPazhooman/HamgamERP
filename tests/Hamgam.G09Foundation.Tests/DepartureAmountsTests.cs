@@ -1,10 +1,23 @@
 ﻿using Hamgam.Foundation.Contracts;
 using Hamgam.Inventory.Domain;
+using Hamgam.Inventory.Persistence;
 using Xunit;
 
 public class DepartureAmountsTests
 {
     private static Quantity Q(decimal value) => new(value, new("kg"));
+    [Fact] public void Partial_reservation_consumption_and_release_preserve_original_quantity()
+    {
+        static byte[] Bits(decimal value)=>decimal.GetBits(value).SelectMany(BitConverter.GetBytes).ToArray();
+        var consumed=new InventoryReservationFactRow { Sequence=0,Kind=1,DepartureId=[1],AmountBits=Bits(20) };
+        var released=new InventoryReservationFactRow { Sequence=1,Kind=2,AmountBits=Bits(30) };
+        Assert.Equal(30,SqlStockDepartureStore.ReservationRemaining(50,[consumed]));
+        Assert.Equal(0,SqlStockDepartureStore.ReservationRemaining(50,[consumed,released]));
+        released.AmountBits=Bits(31);
+        Assert.Throws<InvalidOperationException>(()=>SqlStockDepartureStore.ReservationRemaining(50,[consumed,released]));
+        released.AmountBits=Bits(30); released.DepartureId=[1];
+        Assert.Throws<InvalidOperationException>(()=>SqlStockDepartureStore.ReservationRemaining(50,[consumed,released]));
+    }
     [Fact] public void Partial_and_final_departures_calculate_without_delivery()
     {
         var first = DepartureAmounts.Calculate(Q(100), Q(0), Q(120), Q(60));

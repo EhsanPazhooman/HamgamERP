@@ -17,11 +17,29 @@ public enum ReservationPolicy { Required, Optional }
 public sealed record AvailableReservation(string Id, Quantity Remaining);
 public sealed record DepartureOwnerFacts(CompanyId Company, FulfillmentId Fulfillment, FulfillmentLineId Line, string GoodId,
     string WarehouseId, bool Executable, Quantity Allocated, Quantity Departed, Quantity OnHand,
-    ReservationPolicy? Policy, IReadOnlyList<AvailableReservation>? Reservations, StockDepartureId NewId);
+    ReservationPolicy? Policy, IReadOnlyList<AvailableReservation>? Reservations, StockDepartureId NewId, bool? DestinationReady = null, string? OwnerVersion = null,
+    string? SalesOrderId = null, string? SalesOrderLineId = null);
 public sealed record DepartureResult(DepartureCode Code, StockDeparture? Departure = null, FulfillmentVersion? Version = null, bool InProgress = false, bool Replayed = false);
 public interface IDepartureAuthorizer { ValueTask<bool> CanDepartAsync(IEffectiveContext context, CancellationToken ct); }
 // Attests the current stored complete snapshot, not a caller-provided destination flag.
 public interface IFulfillmentDestinationAuthority { ValueTask<bool?> HasCompleteSnapshotAsync(CompanyId company, FulfillmentId fulfillment, CancellationToken ct); }
+// Completeness is established by the destination owner; opaque byte presence alone
+// is not evidence that the captured business address is complete.
+public interface IFulfillmentDestinationCompleteness
+{
+    ValueTask<bool?> IsCompleteAsync(FulfillmentDestination destination,CancellationToken ct);
+}
+public sealed class StoredFulfillmentDestinationAuthority(IFulfillmentPlanReader reader,IFulfillmentDestinationCompleteness? completeness) : IFulfillmentDestinationAuthority
+{
+    public async ValueTask<bool?> HasCompleteSnapshotAsync(CompanyId company,FulfillmentId fulfillment,CancellationToken ct)
+    {
+        var result=await reader.FindAsync(company,fulfillment,ct);
+        if(result.Code!=PlanFulfillmentCode.Success || result.Fulfillment is null || result.Fulfillment.Company!=company || result.Fulfillment.Id!=fulfillment || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue)) return null;
+        var destination=result.Fulfillment.Destination;
+        if(destination is null) return false;
+        return completeness is null ? null : await completeness.IsCompleteAsync(destination,ct);
+    }
+}
 // Owner supplies the current same-company Good and Warehouse, and only reservations belonging
 // to this Fulfillment line and Warehouse. It revalidates facts/version inside its consistency boundary and atomically records
 // departure, stock deduction, reservation consumption, lifecycle and idempotency outcome.
@@ -56,7 +74,7 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
                 Interlocked.Increment(ref invocations);
                 if (facts is null || facts.Company != context.Company || facts.Fulfillment != fulfillment || facts.Line != line) return new(DepartureCode.NotFound);
                 if (!facts.Executable || facts.WarehouseId != warehouse) return new(DepartureCode.BusinessPrecondition);
-                var ready = await destination.HasCompleteSnapshotAsync(context.Company, fulfillment, token);
+                var ready = facts.DestinationReady ?? await destination.HasCompleteSnapshotAsync(context.Company, fulfillment, token);
                 if (ready is null || facts.Policy is null || facts.Reservations is null) return new(DepartureCode.TechnicalFailure);
                 if (ready != true || facts.Policy is not ReservationPolicy.Required and not ReservationPolicy.Optional) return new(DepartureCode.BusinessPrecondition);
                 try

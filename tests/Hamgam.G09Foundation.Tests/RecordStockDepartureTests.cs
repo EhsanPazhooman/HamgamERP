@@ -13,6 +13,15 @@ public class RecordStockDepartureTests
     private sealed class Access : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("actor"), new("c"))); }
     private sealed class Auth(bool allowed = true) : IDepartureAuthorizer { public ValueTask<bool> CanDepartAsync(IEffectiveContext c, CancellationToken ct) => ValueTask.FromResult(allowed); }
     private sealed class Destination(bool? ready = true) : IFulfillmentDestinationAuthority { public ValueTask<bool?> HasCompleteSnapshotAsync(CompanyId c, FulfillmentId f, CancellationToken ct) => ValueTask.FromResult(ready); }
+    private sealed class PlanReader(PlannedFulfillment plan) : IFulfillmentPlanReader { public ValueTask<PlanFulfillmentResult> FindAsync(CompanyId c,FulfillmentId id,CancellationToken ct)=>ValueTask.FromResult(new PlanFulfillmentResult(PlanFulfillmentCode.Success,plan,new("v"))); }
+    [Fact] public async Task Stored_destination_presence_is_not_assumed_complete()
+    {
+        var plan=PlannedFulfillment.Restore(new("f"),new("number"),new("c"),"so","wh",[new(new("l"),"sl",Q(1))],[],null);
+        var ct=TestContext.Current.CancellationToken;
+        Assert.False(await new StoredFulfillmentDestinationAuthority(new PlanReader(plan),null).HasCompleteSnapshotAsync(new("c"),new("f"),ct));
+        plan=plan.ChangeDestination(new([1],[2]),new("actor"),DateTimeOffset.UnixEpoch);
+        Assert.Null(await new StoredFulfillmentDestinationAuthority(new PlanReader(plan),null).HasCompleteSnapshotAsync(new("c"),new("f"),ct));
+    }
     private static Quantity Q(decimal amount) => new(amount, new("kg"));
     private sealed class Tx : IStockDepartureTransaction
     {
@@ -46,6 +55,14 @@ public class RecordStockDepartureTests
         Assert.Equal(DepartureCode.UnknownOutcome,(await Service(tx).ExecuteAsync(new("f"),new("l"),new("v1"),"key","wh",Q(1),DateTimeOffset.UtcNow,[],TestContext.Current.CancellationToken)).Code);
     }
     private static RecordStockDeparture Service(Tx tx, IFulfillmentDestinationAuthority? destination = null, bool allow = true) => new(new Access(), new Auth(allow), destination ?? new Destination(), tx);
+    [Fact] public async Task Transaction_bound_destination_result_takes_precedence_over_detached_read()
+    {
+        var tx=new Tx(); var ct=TestContext.Current.CancellationToken;
+        tx.Facts=tx.Facts with { DestinationReady=false };
+        Assert.Equal(DepartureCode.BusinessPrecondition,(await Service(tx,new Destination(true)).ExecuteAsync(new("f"),new("l"),new("v1"),"k1","wh",Q(1),DateTimeOffset.UnixEpoch,[],ct)).Code);
+        tx.Facts=tx.Facts with { DestinationReady=true };
+        Assert.Equal(DepartureCode.Success,(await Service(tx,new Destination(false)).ExecuteAsync(new("f"),new("l"),new("v1"),"k2","wh",Q(1),DateTimeOffset.UnixEpoch,[],ct)).Code);
+    }
     [Fact] public async Task Valid_partial_departure_replays_original_and_never_reexecutes()
     {
         var tx = new Tx(); var service = Service(tx); var at = DateTimeOffset.UtcNow; var ct = TestContext.Current.CancellationToken;

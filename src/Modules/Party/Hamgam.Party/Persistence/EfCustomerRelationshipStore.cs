@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,6 +9,7 @@ using Hamgam.Party.Contracts;
 using Hamgam.Party.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Hamgam.Party.Persistence;
 
@@ -45,18 +47,28 @@ public sealed class EfCustomerRelationshipStore(PartyDbContext db) : ICustomerRe
 
     public async ValueTask<CustomerRelationship?> FindByIdAsync(CompanyId company, CustomerRelationshipId id, CancellationToken cancellationToken)
     {
-        var rows = await WithHistory(ById(company, id)).ToListAsync(cancellationToken);
-        return MapRows(rows).SingleOrDefault();
+        return await ReadConsistentlyAsync(async () => MapRows(await WithHistory(ById(company, id)).ToListAsync(cancellationToken)).SingleOrDefault(), cancellationToken);
     }
     public async ValueTask<CustomerRelationship?> FindByPartyAsync(CompanyId company, PartyReference party, CancellationToken cancellationToken)
     {
-        var rows = await WithHistory(ByParty(company, party)).ToListAsync(cancellationToken);
-        return MapRows(rows).SingleOrDefault();
+        return await ReadConsistentlyAsync(async () => MapRows(await WithHistory(ByParty(company, party)).ToListAsync(cancellationToken)).SingleOrDefault(), cancellationToken);
     }
     public async ValueTask<IReadOnlyList<CustomerRelationship>> ListAsync(CompanyId company, CustomerRelationshipState? state, int limit, CancellationToken cancellationToken)
     {
-        var rows = await WithHistory(ListQuery(company, state, limit)).ToListAsync(cancellationToken);
-        return MapRows(rows);
+        return await ReadConsistentlyAsync(async () => MapRows(await WithHistory(ListQuery(company, state, limit)).ToListAsync(cancellationToken)), cancellationToken);
+    }
+    private async Task<T> ReadConsistentlyAsync<T>(Func<Task<T>> read, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is { } current)
+        {
+            if (current.GetDbTransaction().IsolationLevel != IsolationLevel.Serializable)
+                throw new InvalidOperationException("A serializable Party transaction is required for consistent history reads.");
+            return await read();
+        }
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var result = await read();
+        await transaction.CommitAsync(ct);
+        return result;
     }
     // SQL ordering inside TOP selects the window; explicit ordinal sorting here
     // preserves output order after the outer history join.

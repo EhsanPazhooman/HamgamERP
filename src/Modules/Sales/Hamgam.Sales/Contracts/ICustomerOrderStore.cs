@@ -1,5 +1,7 @@
 using System.Threading;
 using System.Threading.Tasks;
+using System;
+using System.Collections.Generic;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Domain;
 
@@ -17,4 +19,14 @@ public interface ICustomerOrderIdGenerator { CustomerOrderId NewId(); }
 public interface ICustomerOrderNumberIssuer
 {
     ValueTask<CustomerOrderBusinessNumber?> IssueAsync(CompanyId company, CancellationToken cancellationToken);
+}
+
+public enum AtomicOrderCreateStatus { Created, Replayed, Conflict, NumberExhausted, ReferenceUnavailable, PendingCommit, RecoveryUnavailable }
+public sealed record AtomicOrderCreateResult(AtomicOrderCreateStatus Status, CustomerOrder? Order = null);
+// Candidate seam: implementations must preserve the owner validation through commit.
+public interface IAtomicCustomerOrderCreator
+{
+    Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId orderId,
+        CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
+        Func<CancellationToken, Task<bool>> validateOwnerReferences, CancellationToken ct = default);
 }

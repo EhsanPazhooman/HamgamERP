@@ -1,0 +1,148 @@
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Data.Common;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Hamgam.Foundation.Contracts;
+using Hamgam.Sales.Contracts;
+using Hamgam.Sales.Domain;
+using Hamgam.Sales.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+
+namespace Hamgam.Application.Sales;
+
+public enum SalesMaterialAction { Derive, Commit }
+public enum SalesMaterialReplayStatus { New, Replay, Conflict, InProgress, Unknown }
+public sealed record SalesMaterialReplay(SalesMaterialReplayStatus Status, SalesOrderDraft? Order = null, SalesOrderVersion? Version = null);
+
+// Implementations must enlist in this exact transaction, bind action/company/actor,
+// target/version and key to the approved canonical request, and atomically retain
+// the original outcome and version. No policy or implementation is registered.
+public interface ISalesMaterialReplayStore
+{
+    Task<SalesMaterialReplay> BeginAsync(DbTransaction tx, SalesMaterialAction action, CompanyId company, ActorId actor, string target, string version, string key, CancellationToken ct);
+    Task CompleteAsync(DbTransaction tx, SalesMaterialAction action, CompanyId company, ActorId actor, string target, string version, string key, SalesOrderDraft order, SalesOrderVersion resultVersion, CancellationToken ct);
+}
+// Confirms all relevant owner facts (including CP-02 for Commit) and, for Commit,
+// verifies the captured Party and Product facts against those owners. The facts
+// must remain valid through the same commit boundary, independently of prechecks
+// and authorization. A detached or eventually consistent read is insufficient.
+public interface ISalesMaterialTransactionGuard
+{
+    Task<bool> ValidateAsync(DbTransaction tx, SalesMaterialAction action, SalesOrderDraft order, CancellationToken ct);
+}
+
+// These implementations are intentionally unregistered until replay and owner-consistency
+// bindings exist. Both the SQL mutations and the recorded outcome share one transaction.
+public sealed class SqlDeriveSalesOrderTransaction(SalesOrderPersistenceContext db, SqlSalesDraftStore drafts,
+    ISalesDraftNumberIssuer issuer, ISalesMaterialReplayStore replay, ISalesMaterialTransactionGuard guard) : IDerivedOrderTransaction
+{
+    public async ValueTask<DerivedOrderResult> ExecuteAsync(CompanyId company, ActorId actor, CustomerOrderId source, CustomerOrderVersion version, string key,
+        Func<CustomerOrder, DerivedOrderAllocation, CancellationToken, ValueTask<DerivedOrderResult>> decide, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is not null || db.ChangeTracker.Entries().Any()) return new(DerivedOrderCode.TechnicalFailure);
+        var committing = false;
+        try
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var sql = tx.GetDbTransaction();
+            var prior = await replay.BeginAsync(sql, SalesMaterialAction.Derive, company, actor, source.Value, version.OpaqueValue, key, ct);
+            if (prior.Status != SalesMaterialReplayStatus.New) return prior.Status switch {
+                SalesMaterialReplayStatus.Replay when prior.Order is not null && prior.Version is not null => new(DerivedOrderCode.Success, prior.Order, true, prior.Version),
+                SalesMaterialReplayStatus.Conflict => new(DerivedOrderCode.IdempotencyConflict), SalesMaterialReplayStatus.InProgress => new(DerivedOrderCode.InProgress), _ => new(DerivedOrderCode.UnknownOutcome) };
+            var sourceId = InternalIdentityKeyV1.Encode(source.Value); var companyId = InternalIdentityKeyV1.Encode(company.Value);
+            var header = await db.Headers.AsNoTracking().SingleOrDefaultAsync(x => x.Id == sourceId && x.Company == companyId, ct);
+            if (header is null) return new(DerivedOrderCode.NotFound);
+            var sourceLines = await db.Lines.AsNoTracking().Where(x => x.OrderId == sourceId).OrderBy(x => x.Position).ToArrayAsync(ct);
+            var facts = await db.Facts.AsNoTracking().Where(x => x.OrderId == sourceId).ToArrayAsync(ct);
+            var current = CustomerOrderReadMaterialMapper.Restore(SqlCustomerOrderReader.RestoreMaterial(header, sourceLines, facts));
+            if (!StringComparer.Ordinal.Equals(current.Version.OpaqueValue, version.OpaqueValue)) return new(DerivedOrderCode.StaleConflict);
+            if (current.Order.State != CustomerOrderState.Accepted || current.Order.Lines.Count == 0) return new(DerivedOrderCode.BusinessPrecondition);
+            if (await db.DraftHeaders.AnyAsync(x => x.Company == companyId && x.SourceOrder == sourceId, ct)) return new(DerivedOrderCode.DuplicateSource);
+            var allocation = await issuer.ReserveAsync(sql, company, ct);
+            if (allocation?.Number is null || allocation.EqualityKeyHash is not { Length: 32 }) throw new InvalidOperationException("Invalid number allocation.");
+            var id = new SalesOrderId(Guid.NewGuid().ToString("N"));
+            var lineIds = current.Order.Lines.ToDictionary(x => x.Id, _ => new SalesOrderLineId(Guid.NewGuid().ToString("N")));
+            var decision = await decide(current.Order, new(id, allocation.Number, lineIds), ct);
+            if (decision.Code != DerivedOrderCode.Success) return new(decision.Code);
+            var expected = SalesOrderDraft.Derive(id, company, allocation.Number, current.Order, lineIds);
+            if (!SalesOrderFacts.Equal(expected, decision.Order)) return new(DerivedOrderCode.TechnicalFailure);
+            if (!await guard.ValidateAsync(sql, SalesMaterialAction.Derive, expected, ct)) return new(DerivedOrderCode.BusinessPrecondition);
+            var orderId = InternalIdentityKeyV1.Encode(id.Value);
+            db.DraftHeaders.Add(new SalesDraftHeader { Id = orderId, Company = companyId, Number = allocation.Number.Value,
+                NumberKeyHash = allocation.EqualityKeyHash.ToArray(), SourceKind = 1, SourceOrder = sourceId,
+                Relationship = InternalIdentityKeyV1.Encode(expected.Relationship.Value), State = 0 });
+            db.DraftLines.AddRange(expected.Lines.Select((line, position) => SqlSalesDraftStore.Row(orderId, line, position)));
+            await db.SaveChangesAsync(ct);
+            var saved = await drafts.ReadSavedAsync(company, id, ct);
+            if (!SalesOrderFacts.Equal(expected, saved.Order) || string.IsNullOrWhiteSpace(saved.Version)) throw new InvalidOperationException("Inconsistent derived order readback.");
+            var resultVersion = new SalesOrderVersion(saved.Version);
+            await replay.CompleteAsync(sql, SalesMaterialAction.Derive, company, actor, source.Value, version.OpaqueValue, key, saved.Order!, resultVersion, ct);
+            await db.SaveChangesAsync(ct);
+            committing = true; await tx.CommitAsync(ct);
+            return new(DerivedOrderCode.Success, saved.Order, false, resultVersion);
+        }
+        catch (DbUpdateConcurrencyException) when (!committing) { return new(DerivedOrderCode.StaleConflict); }
+        catch (OperationCanceledException) when (!committing) { throw; }
+        catch (Exception) { return new(committing ? DerivedOrderCode.UnknownOutcome : DerivedOrderCode.TechnicalFailure); }
+        finally { db.ChangeTracker.Clear(); }
+    }
+}
+
+public sealed class SqlCommitSalesOrderTransaction(SalesOrderPersistenceContext db, SqlSalesDraftStore drafts,
+    ISalesMaterialReplayStore replay, ISalesMaterialTransactionGuard guard) : ICommitSalesOrderTransaction
+{
+    public async ValueTask<CommitSalesOrderResult> ExecuteAsync(CompanyId company, ActorId actor, SalesOrderId id, SalesOrderVersion version, string key,
+        Func<SalesOrderDraft, CancellationToken, ValueTask<CommitSalesOrderResult>> decide, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is not null || db.ChangeTracker.Entries().Any()) return new(CommitSalesOrderCode.TechnicalFailure);
+        var committing = false;
+        try
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var sql = tx.GetDbTransaction();
+            var prior = await replay.BeginAsync(sql, SalesMaterialAction.Commit, company, actor, id.Value, version.OpaqueValue, key, ct);
+            if (prior.Status != SalesMaterialReplayStatus.New) return prior.Status switch {
+                SalesMaterialReplayStatus.Replay when prior.Order is not null && prior.Version is not null => new(CommitSalesOrderCode.Success, prior.Order, true, prior.Version),
+                SalesMaterialReplayStatus.Conflict => new(CommitSalesOrderCode.IdempotencyConflict), SalesMaterialReplayStatus.InProgress => new(CommitSalesOrderCode.InProgress), _ => new(CommitSalesOrderCode.UnknownOutcome) };
+            var orderId = InternalIdentityKeyV1.Encode(id.Value); var companyId = InternalIdentityKeyV1.Encode(company.Value);
+            var header = await db.DraftHeaders.SingleOrDefaultAsync(x => x.Id == orderId && x.Company == companyId, ct);
+            if (header is null) return new(CommitSalesOrderCode.NotFound);
+            var lines = await db.DraftLines.AsNoTracking().Where(x => x.OrderId == orderId).OrderBy(x => x.Position).ToArrayAsync(ct);
+            var loaded = await drafts.RestoreWithFactsAsync(header, lines, ct); var before = loaded.Order!;
+            await drafts.ValidateSourceAsync(before, ct);
+            if (!StringComparer.Ordinal.Equals(loaded.Version, version.OpaqueValue)) return new(CommitSalesOrderCode.StaleConflict);
+            if (before.Commitment is not null) return new(CommitSalesOrderCode.BusinessPrecondition);
+            var decision = await decide(before, ct);
+            if (decision.Code != CommitSalesOrderCode.Success) return new(decision.Code);
+            var after = decision.Order; var fact = after?.Commitment;
+            if (after is null || fact?.Party is null || fact.Actor != actor || after.Id != before.Id || after.Company != before.Company ||
+                after.BusinessNumber != before.BusinessNumber || after.Source != before.Source || after.Relationship != before.Relationship || !after.Lines.SequenceEqual(before.Lines))
+                return new(CommitSalesOrderCode.TechnicalFailure);
+            if (!await guard.ValidateAsync(sql, SalesMaterialAction.Commit, after, ct)) return new(CommitSalesOrderCode.BusinessPrecondition);
+            header.State = 1;
+            db.Commitments.Add(new SalesCommitmentRow { OrderId = orderId, Actor = InternalIdentityKeyV1.Encode(fact.Actor.Value), At = fact.At,
+                PartyKind = (int)fact.Party.Kind, PartyId = InternalIdentityKeyV1.Encode(fact.Party.Id) });
+            db.CommitmentLines.AddRange(fact.Lines.Select(line => new SalesCommitmentLineRow { OrderId = orderId,
+                LineId = InternalIdentityKeyV1.Encode(line.Id.Value), SourceLine = line.SourceLineId is null ? null : InternalIdentityKeyV1.Encode(line.SourceLineId.Value),
+                Product = InternalIdentityKeyV1.Encode(line.Product.Value), QuantityBits = SqlSalesDraftStore.Bytes(line.Quantity.Amount),
+                Uom = InternalIdentityKeyV1.Encode(line.Quantity.Uom.Value), PriceBits = SqlSalesDraftStore.Bytes(line.Price.Amount),
+                Currency = line.Price.Currency.Value, ProductKind = (int)line.ProductKind! }));
+            await db.SaveChangesAsync(ct);
+            var saved = await drafts.ReadSavedAsync(company, id, ct);
+            if (!SalesOrderFacts.Equal(after, saved.Order) || string.IsNullOrWhiteSpace(saved.Version)) throw new InvalidOperationException("Inconsistent commitment readback.");
+            var resultVersion = new SalesOrderVersion(saved.Version);
+            await replay.CompleteAsync(sql, SalesMaterialAction.Commit, company, actor, id.Value, version.OpaqueValue, key, saved.Order!, resultVersion, ct);
+            await db.SaveChangesAsync(ct);
+            committing = true; await tx.CommitAsync(ct);
+            return new(CommitSalesOrderCode.Success, saved.Order, false, resultVersion);
+        }
+        catch (DbUpdateConcurrencyException) when (!committing) { return new(CommitSalesOrderCode.StaleConflict); }
+        catch (OperationCanceledException) when (!committing) { throw; }
+        catch (Exception) { return new(committing ? CommitSalesOrderCode.UnknownOutcome : CommitSalesOrderCode.TechnicalFailure); }
+        finally { db.ChangeTracker.Clear(); }
+    }
+}

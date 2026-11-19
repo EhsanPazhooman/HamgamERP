@@ -53,7 +53,7 @@ public sealed class MaintainPlannedFulfillment(IEffectiveContextAccessor? contex
             var actual = result.Fulfillment;
             if (expected is null || actual is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) ||
                 expected.Id != actual.Id || expected.Company != actual.Company || expected.BusinessNumber != actual.BusinessNumber || expected.SalesOrderId != actual.SalesOrderId ||
-                expected.WarehouseId != actual.WarehouseId || expected.Cancellation != actual.Cancellation || !expected.Lines.SequenceEqual(actual.Lines) || !expected.WarehouseHistory.SequenceEqual(actual.WarehouseHistory)) return new(PlanFulfillmentCode.UnknownOutcome);
+                expected.WarehouseId != actual.WarehouseId || expected.Cancellation != actual.Cancellation || !expected.Lines.SequenceEqual(actual.Lines) || !expected.WarehouseHistory.SequenceEqual(actual.WarehouseHistory) || !Equals(expected.Destination,actual.Destination) || !expected.DestinationHistory.SequenceEqual(actual.DestinationHistory)) return new(PlanFulfillmentCode.UnknownOutcome);
             return result;
         }
         catch (OperationCanceledException) { throw; }

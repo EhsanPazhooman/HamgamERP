@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -18,13 +19,66 @@ public interface ISalesCreateAuthorizer
 {
     ValueTask<bool> CanCreateCustomerOrderAsync(IEffectiveContext context, CancellationToken cancellationToken);
 }
-public enum CreateCustomerOrderCode { Success, ContextUnavailable, Unauthorized, InvalidInput, RelationshipNotFound, NumberIssuanceFailed, DuplicateNumber, IdentityConflict, TechnicalFailure, PersistenceFailed, PersistenceOutcomeUnknown }
+public enum CreateCustomerOrderCode { Success, ContextUnavailable, Unauthorized, InvalidInput, RelationshipNotFound, NumberIssuanceFailed, DuplicateNumber, IdentityConflict, TechnicalFailure, PersistenceFailed, PersistenceOutcomeUnknown, IdempotencyConflict }
 public sealed record CreateCustomerOrderResult(CreateCustomerOrderCode Code, CustomerOrder? Order = null);
 
 // SAL-01 candidate. No production authorization, issuer or storage binding is supplied.
 public sealed class CreateEmptyCustomerOrder(IEffectiveContextAccessor? contexts, ISalesCreateAuthorizer? authorizer,
     ICustomerRelationshipStore relationships, ICustomerOrderNumberIssuer issuer, ICustomerOrderIdGenerator ids, ICustomerOrderStore store, IProductStore? products = null)
 {
+    // Separate, unbound candidate; the host remains deny-all. SQL integration and
+    // transaction-consistent owner contracts must be verified before registration.
+    public async ValueTask<CreateCustomerOrderResult> ExecuteAtomicAsync(CustomerRelationshipId? relationshipId,
+        IReadOnlyList<CustomerOrderLine>? initialLines, string? idempotencyKey, IAtomicCustomerOrderCreator creator, CancellationToken ct = default)
+    {
+        if (contexts is null) return new(CreateCustomerOrderCode.ContextUnavailable);
+        var context = await contexts.GetAsync(ct);
+        if (context?.Actor is null || context.Company is null) return new(CreateCustomerOrderCode.ContextUnavailable);
+        if (authorizer is null || !await authorizer.CanCreateCustomerOrderAsync(context, ct)) return new(CreateCustomerOrderCode.Unauthorized);
+        if (relationshipId is null || initialLines is null || string.IsNullOrWhiteSpace(idempotencyKey) || creator is null) return new(CreateCustomerOrderCode.InvalidInput);
+        var lines = initialLines.ToArray();
+        if (lines.Any(x => x is null) || lines.Select(x => x.Id).Distinct().Count() != lines.Length) return new(CreateCustomerOrderCode.InvalidInput);
+        try
+        {
+            var orderId = ids.NewId();
+            var validationSucceeded = false;
+            var result = await creator.CreateAsync(context.Company, orderId, new CustomerRelationshipReference(relationshipId.Value), lines, idempotencyKey,
+                async token =>
+                {
+                    var relationship = await relationships.FindByIdAsync(context.Company, relationshipId, token);
+                    if (relationship is null || relationship.Company != context.Company || relationship.Id != relationshipId) return false;
+                    foreach (var line in lines)
+                    {
+                        if (products is null) return false;
+                        var product = await products.FindAsync(context.Company, new ProductId(line.Product.Value), token);
+                        if (product is null || product.Company != context.Company || product.Id.Value != line.Product.Value) return false;
+                    }
+                    validationSucceeded = true;
+                    return true;
+                }, ct);
+            if (result.Status is AtomicOrderCreateStatus.Created or AtomicOrderCreateStatus.Replayed)
+            {
+                var order = result.Order;
+                if (order is null || order.Company != context.Company || order.Relationship.Value != relationshipId.Value ||
+                    order.State != CustomerOrderState.Open || !order.Lines.SequenceEqual(lines) ||
+                    !CustomerOrderNumberPolicy.TryParseLookup(order.BusinessNumber.Value, out var sequence) ||
+                    !string.Equals(order.BusinessNumber.Value, "CO-" + sequence.ToString("D6", CultureInfo.InvariantCulture), StringComparison.Ordinal) ||
+                    (result.Status == AtomicOrderCreateStatus.Created && (order.Id != orderId || !validationSucceeded)))
+                    return new(CreateCustomerOrderCode.PersistenceOutcomeUnknown);
+            }
+            return result.Status switch
+            {
+                AtomicOrderCreateStatus.Created or AtomicOrderCreateStatus.Replayed => new(CreateCustomerOrderCode.Success, result.Order),
+                AtomicOrderCreateStatus.Conflict => new(CreateCustomerOrderCode.IdempotencyConflict),
+                AtomicOrderCreateStatus.NumberExhausted => new(CreateCustomerOrderCode.NumberIssuanceFailed),
+                AtomicOrderCreateStatus.PendingCommit => new(CreateCustomerOrderCode.PersistenceOutcomeUnknown),
+                AtomicOrderCreateStatus.ReferenceUnavailable => new(CreateCustomerOrderCode.RelationshipNotFound),
+                _ => new(CreateCustomerOrderCode.PersistenceOutcomeUnknown)
+            };
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(CreateCustomerOrderCode.PersistenceOutcomeUnknown); }
+    }
     public ValueTask<CreateCustomerOrderResult> ExecuteAsync(CustomerRelationshipId? relationshipId, CancellationToken ct = default) => ExecuteAsync(relationshipId, Array.Empty<CustomerOrderLine>(), ct);
     public async ValueTask<CreateCustomerOrderResult> ExecuteAsync(CustomerRelationshipId? relationshipId, IReadOnlyList<CustomerOrderLine>? initialLines, CancellationToken ct = default)
     {

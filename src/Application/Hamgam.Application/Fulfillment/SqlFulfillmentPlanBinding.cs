@@ -1,0 +1,182 @@
+using System;
+using System.Data.Common;
+using System.Threading;
+using System.Threading.Tasks;
+using Hamgam.Application.Party;
+using Hamgam.Application.Security;
+using Hamgam.Application.Sales;
+using Hamgam.Foundation.Contracts;
+using Hamgam.Fulfillment.Domain;
+using Hamgam.Fulfillment.Persistence;
+using Hamgam.Sales.Domain;
+
+namespace Hamgam.Application.Fulfillment;
+
+public sealed record FulfillmentPlanningOwnerFacts(SalesOrderDraft Order, SalesOrderVersion Version, PlanAllocation Allocation, byte[] NumberKeyHash);
+// The binding must use the supplied transaction and hold Sales commitment, executable
+// remaining, all open Fulfillment allocations and Warehouse validity through commit.
+// It must reserve the number in that transaction using an approved number policy.
+public interface IFulfillmentPlanningOwnerCoordinator
+{
+    Task<FulfillmentPlanningOwnerFacts?> ForCreateAsync(DbTransaction tx,CompanyId company,ActorId actor,SalesOrderId source,SalesOrderVersion version,CancellationToken ct);
+    Task<FulfillmentMaintenanceFacts?> ForMaintenanceAsync(DbTransaction tx,CompanyId company,ActorId actor,PlannedFulfillment plan,CancellationToken ct);
+    Task<bool> ValidateAsync(DbTransaction tx,CompanyId company,PlannedFulfillment plan,CancellationToken ct);
+}
+// The Inventory and Warehouse owners must verify current reservations and target
+// warehouse under this transaction and keep those facts valid through commit.
+public interface IFulfillmentWarehouseChangeGuard
+{
+    Task<bool> ValidateAsync(DbTransaction tx,CompanyId company,PlannedFulfillment before,PlannedFulfillment after,CancellationToken ct);
+}
+// Null from Begin means a new request. Any replay/conflict/in-progress result
+// is supplied by the approved owner implementation. Begin may acquire only its
+// replay lock; it must not acquire business-owner locks. Release and Complete
+// enlist in the same transaction and preserve the original outcome and version.
+public interface IFulfillmentCancellationCoordinator
+{
+    Task<CancelFulfillmentResult?> BeginAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string reason,CancellationToken ct);
+    Task<CancellationInventoryEvidence?> ReleaseReservationsAsync(DbTransaction tx,CompanyId company,ActorId actor,PlannedFulfillment fulfillment,CancellationToken ct);
+    Task CompleteAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string reason,PlannedFulfillment outcome,FulfillmentVersion resultVersion,CancellationToken ct);
+}
+public interface IFulfillmentPlanReader
+{
+    ValueTask<PlanFulfillmentResult> FindAsync(CompanyId company,FulfillmentId id,CancellationToken ct);
+}
+public interface IDestinationChangeAuthorizer { ValueTask<bool> CanChangeDestinationAsync(IEffectiveContext context,CancellationToken ct); }
+public sealed class ChangeFulfillmentDestination(IEffectiveContextAccessor? contexts,IDestinationChangeAuthorizer? authorizer,SqlFulfillmentPlanStore? store,TimeProvider clock)
+{
+    public async ValueTask<PlanFulfillmentResult> ExecuteAsync(FulfillmentId? id,FulfillmentVersion? version,FulfillmentDestination? destination,CancellationToken ct=default)
+    {
+        if(contexts is null) return new(PlanFulfillmentCode.ContextUnavailable);
+        IEffectiveContext? context;
+        try
+        {
+            context=await contexts.GetAsync(ct);
+            if(context?.Actor is null || context.Company is null) return new(PlanFulfillmentCode.ContextUnavailable);
+            if(authorizer is null || !await authorizer.CanChangeDestinationAsync(context,ct)) return new(PlanFulfillmentCode.Unauthorized);
+        }
+        catch(OperationCanceledException) { throw; }
+        catch(Exception) { return new(PlanFulfillmentCode.TechnicalFailure); }
+        if(id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || destination is null) return new(PlanFulfillmentCode.InvalidInput);
+        if(store is null || clock is null) return new(PlanFulfillmentCode.TechnicalFailure);
+        try { return SqlFulfillmentPlanBinding.Map(await store.ChangeDestinationAsync(context.Company,id,version.OpaqueValue,destination,context.Actor,clock.GetUtcNow(),ct),null); }
+        catch(OperationCanceledException) { throw; }
+        catch(Exception) { return new(PlanFulfillmentCode.UnknownOutcome); }
+    }
+}
+
+// Public application read applies the same trusted Company and read authorization
+// as the other Fulfillment visibility operations.
+public sealed class ReadFulfillmentPlan(IEffectiveContextAccessor? contexts, IFulfillmentProgressAuthorizer? authorizer, IFulfillmentPlanReader? reader)
+{
+    public async ValueTask<PlanFulfillmentResult> ExecuteAsync(FulfillmentId? id, CancellationToken ct = default)
+    {
+        if (contexts is null) return new(PlanFulfillmentCode.ContextUnavailable);
+        IEffectiveContext? context;
+        try
+        {
+            context = await contexts.GetAsync(ct);
+            if (context?.Actor is null || context.Company is null) return new(PlanFulfillmentCode.ContextUnavailable);
+            if (authorizer is null || !await authorizer.CanReadAsync(context, ct)) return new(PlanFulfillmentCode.Unauthorized);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(PlanFulfillmentCode.TechnicalFailure); }
+        if (id is null) return new(PlanFulfillmentCode.InvalidInput);
+        if (reader is null) return new(PlanFulfillmentCode.TechnicalFailure);
+        try
+        {
+            var result = await reader.FindAsync(context.Company, id, ct);
+            if (result.Code != PlanFulfillmentCode.Success) return new(result.Code);
+            if (result.Fulfillment is null || result.Fulfillment.Company != context.Company || result.Fulfillment.Id != id)
+                return new(PlanFulfillmentCode.NotFound);
+            if (result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue)) return new(PlanFulfillmentCode.TechnicalFailure);
+            return result;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new(PlanFulfillmentCode.TechnicalFailure); }
+    }
+}
+
+// Explicit binding, not registered until the authoritative coordinator and security exist.
+public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFulfillmentPlanningOwnerCoordinator? coordinator=null,IFulfillmentWarehouseChangeGuard? warehouseGuard=null,IFulfillmentCancellationCoordinator? cancellationCoordinator=null) : IPlanFulfillmentTransaction,IMaintainFulfillmentTransaction,IFulfillmentPlanReader,IWarehouseChangeTransaction,ICancelFulfillmentTransaction
+{
+    public async ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId company,ActorId actor,SalesOrderId source,SalesOrderVersion expectedSourceVersion,
+        Func<SalesOrderDraft,PlanAllocation,CancellationToken,ValueTask<PlanFulfillmentResult>> decide,CancellationToken ct)
+    {
+        if(coordinator is null) return new(PlanFulfillmentCode.TechnicalFailure);
+        PlanFulfillmentResult? rejected=null;
+        var result=await store.CreateAsync(company,source.Value,async (tx,token)=>
+        {
+            var facts=await coordinator.ForCreateAsync(tx,company,actor,source,expectedSourceVersion,token);
+            if(facts is null || facts.Order.Company!=company || facts.Order.Id!=source) { rejected=new(PlanFulfillmentCode.NotFound); return null; }
+            if(facts.Version!=expectedSourceVersion) { rejected=new(PlanFulfillmentCode.StaleConflict); return null; }
+            var outcome=await decide(facts.Order,facts.Allocation,token);
+            if(outcome.Code!=PlanFulfillmentCode.Success || outcome.Fulfillment is null) { rejected=outcome.Code==PlanFulfillmentCode.Success?new(PlanFulfillmentCode.UnknownOutcome):new(outcome.Code); return null; }
+            if(!await coordinator.ValidateAsync(tx,company,outcome.Fulfillment,token)) { rejected=new(PlanFulfillmentCode.BusinessPrecondition); return null; }
+            return new FulfillmentPlanCreation(outcome.Fulfillment,facts.NumberKeyHash);
+        },ct);
+        return Map(result,rejected);
+    }
+    public async ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,
+        Func<PlannedFulfillment,FulfillmentMaintenanceFacts,CancellationToken,ValueTask<PlanFulfillmentResult>> change,CancellationToken ct)
+    {
+        if(coordinator is null) return new(PlanFulfillmentCode.TechnicalFailure);
+        PlanFulfillmentResult? rejected=null;
+        var result=await store.MaintainAsync(company,id,version.OpaqueValue,async (tx,plan,token)=>
+        {
+            var facts=await coordinator.ForMaintenanceAsync(tx,company,actor,plan,token);
+            if(facts is null) { rejected=new(PlanFulfillmentCode.TechnicalFailure); return null; }
+            var outcome=await change(plan,facts,token);
+            if(outcome.Code!=PlanFulfillmentCode.Success || outcome.Fulfillment is null) { rejected=outcome.Code==PlanFulfillmentCode.Success?new(PlanFulfillmentCode.UnknownOutcome):new(outcome.Code); return null; }
+            if(!await coordinator.ValidateAsync(tx,company,outcome.Fulfillment,token)) { rejected=new(PlanFulfillmentCode.BusinessPrecondition); return null; }
+            return outcome.Fulfillment;
+        },ct);
+        return Map(result,rejected);
+    }
+    public async ValueTask<CancelFulfillmentResult> ExecuteAsync(CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string reason,
+        Func<PlannedFulfillment,bool,CancellationInventoryEvidence?,CancellationToken,ValueTask<CancelFulfillmentResult>> decide,CancellationToken ct)
+    {
+        if(cancellationCoordinator is null) return new(CancelFulfillmentCode.TechnicalFailure);
+        CancelFulfillmentResult? rejected=null;
+        var result=await store.CancelAsync(company,id,version.OpaqueValue,
+            async (tx,token)=> { rejected=await cancellationCoordinator.BeginAsync(tx,company,actor,id,version,key,reason,token); return rejected is null; },
+            async (tx,before,token)=>
+            {
+                var inventory=await cancellationCoordinator.ReleaseReservationsAsync(tx,company,actor,before,token);
+                var outcome=await decide(before,true,inventory,token);
+                if(outcome.Code!=CancelFulfillmentCode.Success || outcome.Fulfillment?.Cancellation is null) { rejected=outcome.Code==CancelFulfillmentCode.Success?new(CancelFulfillmentCode.UnknownOutcome):new(outcome.Code); return null; }
+                if(outcome.Fulfillment.Cancellation.Actor!=actor || outcome.Fulfillment.Cancellation.Reason!=reason) { rejected=new(CancelFulfillmentCode.TechnicalFailure); return null; }
+                return outcome.Fulfillment;
+            },
+            async (tx,outcome,resultVersion,token)=>await cancellationCoordinator.CompleteAsync(tx,company,actor,id,version,key,reason,outcome,new(resultVersion),token),ct);
+        return result.Status switch {
+            SqlPlanStatus.Success when result.Plan is not null && !string.IsNullOrWhiteSpace(result.Version)=>new(CancelFulfillmentCode.Success,result.Plan,new(result.Version)),
+            SqlPlanStatus.NotFound=>new(CancelFulfillmentCode.NotFound), SqlPlanStatus.Stale=>new(CancelFulfillmentCode.StaleConflict),
+            SqlPlanStatus.Rejected=>rejected??new(CancelFulfillmentCode.BusinessPrecondition), SqlPlanStatus.TechnicalFailure=>new(CancelFulfillmentCode.TechnicalFailure),
+            _=>new(CancelFulfillmentCode.UnknownOutcome) };
+    }
+    public async ValueTask<PlanFulfillmentResult> FindAsync(CompanyId company,FulfillmentId id,CancellationToken ct)=>Map(await store.FindAsync(company,id,ct),null);
+    public async ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,
+        Func<PlannedFulfillment,bool,CancellationToken,ValueTask<PlanFulfillmentResult>> change,CancellationToken ct)
+    {
+        if(warehouseGuard is null) return new(PlanFulfillmentCode.TechnicalFailure);
+        PlanFulfillmentResult? rejected=null;
+        var result=await store.ChangeWarehouseAsync(company,id,version.OpaqueValue,async (tx,before,token)=>
+        {
+            var outcome=await change(before,true,token);
+            if(outcome.Code!=PlanFulfillmentCode.Success || outcome.Fulfillment is null) { rejected=outcome.Code==PlanFulfillmentCode.Success?new(PlanFulfillmentCode.UnknownOutcome):new(outcome.Code); return null; }
+            var after=outcome.Fulfillment;
+            if(after.WarehouseHistory.Count>before.WarehouseHistory.Count && after.WarehouseHistory[^1].Actor!=actor) { rejected=new(PlanFulfillmentCode.TechnicalFailure); return null; }
+            if(!await warehouseGuard.ValidateAsync(tx,company,before,after,token)) { rejected=new(PlanFulfillmentCode.BusinessPrecondition); return null; }
+            return after;
+        },ct);
+        return Map(result,rejected);
+    }
+    internal static PlanFulfillmentResult Map(SqlPlanResult result,PlanFulfillmentResult? rejected)=>result.Status switch
+    {
+        SqlPlanStatus.Success when result.Plan is not null && !string.IsNullOrWhiteSpace(result.Version)=>new(PlanFulfillmentCode.Success,result.Plan,new(result.Version),result.State switch { FulfillmentStoredState.Planned=>FulfillmentProgressState.Planned,FulfillmentStoredState.InProgress=>FulfillmentProgressState.InProgress,FulfillmentStoredState.Cancelled=>FulfillmentProgressState.Cancelled,_=>null }),
+        SqlPlanStatus.NotFound=>new(PlanFulfillmentCode.NotFound), SqlPlanStatus.Stale=>new(PlanFulfillmentCode.StaleConflict),
+        SqlPlanStatus.Rejected=>rejected??new(PlanFulfillmentCode.BusinessPrecondition), SqlPlanStatus.TechnicalFailure=>new(PlanFulfillmentCode.TechnicalFailure),
+        _=>new(PlanFulfillmentCode.UnknownOutcome)
+    };
+}

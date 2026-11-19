@@ -72,7 +72,7 @@ public sealed class CancelPlannedFulfillment(IEffectiveContextAccessor? contexts
             if (actual is null || actual.Id != id || actual.Company != context.Company || actual.Cancellation is null || actual.Cancellation.Reason != reason ||
                 result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue)) return new(CancelFulfillmentCode.UnknownOutcome);
             if (!result.Replayed && (expected is null || actual.BusinessNumber != expected.BusinessNumber || actual.SalesOrderId != expected.SalesOrderId ||
-                actual.WarehouseId != expected.WarehouseId || actual.Cancellation != expected.Cancellation || !actual.Lines.SequenceEqual(expected.Lines) || !actual.WarehouseHistory.SequenceEqual(expected.WarehouseHistory)))
+                actual.WarehouseId != expected.WarehouseId || actual.Cancellation != expected.Cancellation || !actual.Lines.SequenceEqual(expected.Lines) || !actual.WarehouseHistory.SequenceEqual(expected.WarehouseHistory) || !Equals(actual.Destination,expected.Destination) || !actual.DestinationHistory.SequenceEqual(expected.DestinationHistory)))
                 return new(CancelFulfillmentCode.UnknownOutcome);
             if (result.Replayed && expected is not null) return new(CancelFulfillmentCode.UnknownOutcome);
             return result;

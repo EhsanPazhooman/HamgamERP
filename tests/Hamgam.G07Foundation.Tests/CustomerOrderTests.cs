@@ -15,6 +15,23 @@ public sealed class CustomerOrderTests
     private sealed class Access(IEffectiveContext? context) : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult(context); }
     private sealed class Auth(bool allowed) : ISalesCreateAuthorizer { public ValueTask<bool> CanCreateCustomerOrderAsync(IEffectiveContext context, CancellationToken ct) => ValueTask.FromResult(allowed); }
     private sealed class Issuer : ICustomerOrderNumberIssuer { public string Number = "number"; public bool Fail; public int Calls; public ValueTask<CustomerOrderBusinessNumber?> IssueAsync(CompanyId c, CancellationToken ct) { Calls++; return Fail ? throw new InvalidOperationException() : ValueTask.FromResult<CustomerOrderBusinessNumber?>(new(Number)); } }
+    private sealed class AtomicCandidate : IAtomicCustomerOrderCreator
+    {
+        public int Calls;
+        public bool Pending;
+        public bool Fail;
+        public async Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId id, CustomerRelationshipReference relationship,
+            IReadOnlyList<CustomerOrderLine> lines, string key, Func<CancellationToken, Task<bool>> validate, CancellationToken ct = default)
+        {
+            Calls++;
+            if (Fail) throw new InvalidOperationException("transaction failure");
+            if (!await validate(ct)) return new(AtomicOrderCreateStatus.ReferenceUnavailable);
+            if (Pending) return new(AtomicOrderCreateStatus.PendingCommit);
+            var order = new CustomerOrder(id, company, relationship, new("CO-000001"));
+            foreach (var line in lines) order = order.AddLine(line);
+            return new(AtomicOrderCreateStatus.Created, order);
+        }
+    }
     private sealed class Ids : ICustomerOrderIdGenerator { public string Id = "id"; public CustomerOrderId NewId() => new(Id); }
     private sealed class Orders : ICustomerOrderStore, ICustomerOrderReader
     {
@@ -52,6 +69,41 @@ public sealed class CustomerOrderTests
     {
         var r = new CustomerRelationship(new("relationship"), new PartyReference.Person(new("person")), company);
         return inactive ? r.Inactivate(new("actor"), TimeProvider.System) : r;
+    }
+    [Fact] public async Task Atomic_create_uses_owner_validation_and_does_not_call_the_separate_issuer()
+    {
+        var f = new Fixture(); var atomic = new AtomicCandidate();
+        var result = await f.Service().ExecuteAtomicAsync(new("relationship"), [], "request-key", atomic, TestContext.Current.CancellationToken);
+        Assert.Equal(CreateCustomerOrderCode.Success, result.Code); Assert.Equal("CO-000001", result.Order!.BusinessNumber.Value);
+        Assert.Equal(1, atomic.Calls); Assert.Equal(0, f.Issuer.Calls); Assert.Empty(f.Store.Rows);
+        f.Relationships.Result = null;
+        var failed = await f.Service().ExecuteAtomicAsync(new("relationship"), [], "another-key", atomic, TestContext.Current.CancellationToken);
+        Assert.Equal(CreateCustomerOrderCode.RelationshipNotFound, failed.Code);
+    }
+    [Fact] public async Task Atomic_create_does_not_report_success_before_caller_commit()
+    {
+        var f = new Fixture(); var atomic = new AtomicCandidate { Pending = true };
+        var result = await f.Service().ExecuteAtomicAsync(new("relationship"), [], "request-key", atomic, TestContext.Current.CancellationToken);
+        Assert.Equal(CreateCustomerOrderCode.PersistenceOutcomeUnknown, result.Code); Assert.Null(result.Order);
+    }
+    [Fact] public async Task Internal_order_transaction_failure_never_reports_success()
+    {
+        var f = new Fixture(); var writer = new AtomicCandidate { Fail = true };
+        var workflow = new InternalCreationWorkflow(null!, f.Service(), writer);
+        var result = await workflow.CreateEmptyOrderAsync(new("relationship"), "key", true, TestContext.Current.CancellationToken);
+        Assert.Equal(CreateCustomerOrderCode.PersistenceOutcomeUnknown, result.Code); Assert.Null(result.Order);
+    }
+    [Fact] public async Task Internal_composition_requires_confirmation_and_application_authorization()
+    {
+        var f = new Fixture(); var writer = new AtomicCandidate();
+        var workflow = new InternalCreationWorkflow(null!, f.Service(), writer);
+        Assert.Throws<InvalidOperationException>(() => { _ = workflow.CreateEmptyOrderAsync(new("relationship"), "key", false, TestContext.Current.CancellationToken); });
+        Assert.Equal(0, writer.Calls);
+        var denied = new InternalCreationWorkflow(null!, f.Service(auth: new Auth(false)), writer);
+        Assert.Equal(CreateCustomerOrderCode.Unauthorized, (await denied.CreateEmptyOrderAsync(new("relationship"), "key", true, TestContext.Current.CancellationToken)).Code);
+        Assert.Equal(0, writer.Calls);
+        var success = await workflow.CreateEmptyOrderAsync(new("relationship"), "key", true, TestContext.Current.CancellationToken);
+        Assert.Equal(CreateCustomerOrderCode.Success, success.Code); Assert.Equal(1, writer.Calls);
     }
     [Theory]
     [InlineData(false)] [InlineData(true)]

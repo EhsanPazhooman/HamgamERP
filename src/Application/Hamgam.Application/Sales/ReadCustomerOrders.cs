@@ -55,7 +55,14 @@ public sealed class ReadCustomerOrders(IEffectiveContextAccessor? contexts, ISal
     {
         var (context, error) = await Access(ct); if (context is null) return new(error);
         if (number is null) return new(CustomerOrderReadCode.InvalidQuery);
-        try { var found = await store.FindByNumberAsync(context.Company, number, ct); return found is null || found.Company != context.Company || found.BusinessNumber != number ? new(CustomerOrderReadCode.NotFound) : new(CustomerOrderReadCode.Success, View(found)); }
+        try
+        {
+            var found = await store.FindByNumberAsync(context.Company, number, ct);
+            var matches = found is not null && (CustomerOrderNumberPolicy.TryParseLookup(number.Value, out var requested)
+                ? CustomerOrderNumberPolicy.TryParseLookup(found.BusinessNumber.Value, out var actual) && actual == requested
+                : found.BusinessNumber == number);
+            return found is null || found.Company != context.Company || !matches ? new(CustomerOrderReadCode.NotFound) : new(CustomerOrderReadCode.Success, View(found));
+        }
         catch (OperationCanceledException) { throw; } catch (Exception) { return new(CustomerOrderReadCode.TechnicalFailure); }
     }
     // No filters or sort options are accepted by this typed API; only ID ascending is supported.
