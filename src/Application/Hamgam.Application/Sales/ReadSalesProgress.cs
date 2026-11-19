@@ -57,7 +57,7 @@ public sealed class ReadSalesProgress(IEffectiveContextAccessor? contexts, ISale
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return new(SalesOrderAccessCode.TechnicalFailure); }
         if (id is null) return new(SalesOrderAccessCode.InvalidInput);
-        if (orders is null || reader is null) return new(SalesOrderAccessCode.TechnicalFailure);
+        if (orders is null) return new(SalesOrderAccessCode.TechnicalFailure);
         try
         {
             var record = await orders.FindAsync(context.Company, id, ct);
@@ -65,6 +65,8 @@ public sealed class ReadSalesProgress(IEffectiveContextAccessor? contexts, ISale
             if (record.Version is null || string.IsNullOrWhiteSpace(record.Version.OpaqueValue)) return new(SalesOrderAccessCode.TechnicalFailure);
             var order = record.Order;
             if (order is null || order.Company != context.Company || order.Id != id) return new(SalesOrderAccessCode.NotFound);
+            if (order.Source is null) return new(SalesOrderAccessCode.Success, order.Commitment is null ? SalesProgress.Draft : SalesProgress.Committed, null, order);
+            if (reader is null) return new(SalesOrderAccessCode.TechnicalFailure);
             var facts = await reader.FindAsync(context.Company, order.Source, ct);
             var source = facts.Source;
             if (source is null || source.Company != context.Company || source.Id != order.Source || source.State != CustomerOrderState.Accepted ||

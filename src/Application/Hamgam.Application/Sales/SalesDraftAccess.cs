@@ -20,7 +20,9 @@ public interface ISalesDraftAuthorizer
     ValueTask<bool> CanReadAsync(IEffectiveContext context, CancellationToken ct);
 }
 // The Sales owner must load the company-scoped authoritative state and enforce the target
-// version atomically with the mutation. No durable implementation is supplied.
+// version atomically with the mutation. It must validate the resulting relationship,
+// products and units against their authoritative owners in the same transaction and
+// keep those facts valid through commit. No durable implementation is supplied.
 public interface ISalesDraftMaintenanceTransaction
 {
     ValueTask<SalesOrderAccessResult> ExecuteAsync(CompanyId company, SalesOrderId id, SalesOrderVersion version,
@@ -47,6 +49,19 @@ public sealed class SalesDraftAccess(IEffectiveContextAccessor? contexts, ISales
     ISalesDraftMaintenanceTransaction? transaction, ISalesOrderReader? reader, ISalesOrderNumberReader? numberReader = null, ISalesOrderCollectionReader? collectionReader = null)
 {
     public async ValueTask<SalesOrderAccessResult> SetPriceAsync(SalesOrderId? id, SalesOrderVersion? version, SalesOrderLineId? line, MonetaryAmount? price, CancellationToken ct = default)
+        => await MaintainAsync(id, version, line is null ? null : order => order.SetPrice(line, price), ct);
+
+    public async ValueTask<SalesOrderAccessResult> ChangeRelationshipAsync(SalesOrderId? id, SalesOrderVersion? version, CustomerRelationshipReference? relationship, CancellationToken ct = default)
+        => await MaintainAsync(id, version, relationship is null ? null : order => order.ChangeRelationship(relationship), ct);
+
+    public async ValueTask<SalesOrderAccessResult> PutDirectLineAsync(SalesOrderId? id, SalesOrderVersion? version, SalesOrderLineId? line,
+        CustomerOrderProductReference? product, Quantity? quantity, MonetaryAmount? price, CancellationToken ct = default)
+        => await MaintainAsync(id, version, line is null || product is null || quantity is null ? null : order => order.PutDirectLine(line, product, quantity, price), ct);
+
+    public async ValueTask<SalesOrderAccessResult> RemoveDirectLineAsync(SalesOrderId? id, SalesOrderVersion? version, SalesOrderLineId? line, CancellationToken ct = default)
+        => await MaintainAsync(id, version, line is null ? null : order => order.RemoveDirectLine(line), ct);
+
+    private async ValueTask<SalesOrderAccessResult> MaintainAsync(SalesOrderId? id, SalesOrderVersion? version, Func<SalesOrderDraft, SalesOrderDraft>? change, CancellationToken ct)
     {
         if (contexts is null) return new(SalesOrderAccessCode.ContextUnavailable);
         IEffectiveContext? context;
@@ -58,7 +73,7 @@ public sealed class SalesDraftAccess(IEffectiveContextAccessor? contexts, ISales
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return new(SalesOrderAccessCode.TechnicalFailure); }
-        if (id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || line is null) return new(SalesOrderAccessCode.InvalidInput);
+        if (id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || change is null) return new(SalesOrderAccessCode.InvalidInput);
         if (transaction is null) return new(SalesOrderAccessCode.TechnicalFailure);
         try
         {
@@ -67,8 +82,9 @@ public sealed class SalesDraftAccess(IEffectiveContextAccessor? contexts, ISales
             {
                 if (order.Company != context.Company || order.Id != id) return new(SalesOrderAccessCode.NotFound);
                 if (order.Commitment is not null) return new(SalesOrderAccessCode.BusinessPrecondition);
-                try { expected = order.SetPrice(line, price); }
+                try { expected = change(order); }
                 catch (ArgumentException) { return new(SalesOrderAccessCode.InvalidInput); }
+                catch (InvalidOperationException) { return new(SalesOrderAccessCode.BusinessPrecondition); }
                 return new(SalesOrderAccessCode.Success, expected);
             }, ct);
             if (result.Code != SalesOrderAccessCode.Success) return new(result.Code);

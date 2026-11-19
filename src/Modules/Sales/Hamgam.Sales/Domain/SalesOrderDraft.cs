@@ -21,7 +21,7 @@ public sealed record SalesOrderBusinessNumber
     public SalesOrderBusinessNumber(string value) { ArgumentException.ThrowIfNullOrWhiteSpace(value); Value = value; }
     public string Value { get; }
 }
-public sealed record DerivedSalesOrderLine(SalesOrderLineId Id, CustomerOrderLineId SourceLineId,
+public sealed record DerivedSalesOrderLine(SalesOrderLineId Id, CustomerOrderLineId? SourceLineId,
     CustomerOrderProductReference Product, Quantity Quantity, MonetaryAmount? Price);
 
 // Immutable draft. Source ownership across aggregate instances requires an authoritative Sales transaction.
@@ -29,7 +29,7 @@ public sealed class SalesOrderDraft
 {
     private readonly ReadOnlyCollection<DerivedSalesOrderLine> lines;
     private SalesOrderDraft(SalesOrderId id, CompanyId company, SalesOrderBusinessNumber number,
-        CustomerOrderId source, CustomerRelationshipReference relationship, IEnumerable<DerivedSalesOrderLine> lines, SalesCommitment? commitment = null)
+        CustomerOrderId? source, CustomerRelationshipReference relationship, IEnumerable<DerivedSalesOrderLine> lines, SalesCommitment? commitment = null)
     {
         Id = id; Company = company; BusinessNumber = number; Source = source; Relationship = relationship; Commitment = commitment;
         this.lines = Array.AsReadOnly(lines.ToArray());
@@ -37,7 +37,7 @@ public sealed class SalesOrderDraft
     public SalesOrderId Id { get; }
     public CompanyId Company { get; }
     public SalesOrderBusinessNumber BusinessNumber { get; }
-    public CustomerOrderId Source { get; }
+    public CustomerOrderId? Source { get; }
     public CustomerRelationshipReference Relationship { get; }
     public IReadOnlyList<DerivedSalesOrderLine> Lines => lines;
     public SalesCommitment? Commitment { get; }
@@ -45,26 +45,58 @@ public sealed class SalesOrderDraft
     // Historical rehydration validates stored facts without asking today's master data to
     // recreate an earlier authorization or inventing an Accepted Customer Order.
     public static SalesOrderDraft Restore(SalesOrderId id, CompanyId company, SalesOrderBusinessNumber number,
-        CustomerOrderId source, CustomerRelationshipReference relationship, IEnumerable<DerivedSalesOrderLine> material,
+        CustomerOrderId? source, CustomerRelationshipReference relationship, IEnumerable<DerivedSalesOrderLine> material,
         ActorId? actor = null, DateTimeOffset? at = null, CommittedPartyReference? party = null,
         IEnumerable<CommittedSalesLine>? committedMaterial = null)
     {
         ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(number);
-        ArgumentNullException.ThrowIfNull(source); ArgumentNullException.ThrowIfNull(relationship); ArgumentNullException.ThrowIfNull(material);
+        ArgumentNullException.ThrowIfNull(relationship); ArgumentNullException.ThrowIfNull(material);
         var copy = material.ToArray();
-        if (copy.Length == 0 || copy.Any(l => l is null || l.Id is null || l.SourceLineId is null || l.Product is null || l.Quantity is null || l.Quantity.Amount <= 0) ||
-            copy.Select(l => l.Id).Distinct().Count() != copy.Length || copy.Select(l => l.SourceLineId).Distinct().Count() != copy.Length)
+        if ((source is not null && copy.Length == 0) || copy.Any(l => l is null || l.Id is null || l.Product is null || l.Quantity is null || l.Quantity.Amount <= 0 || (source is null) != (l.SourceLineId is null)) ||
+            copy.Select(l => l.Id).Distinct().Count() != copy.Length || (source is not null && copy.Select(l => l.SourceLineId).Distinct().Count() != copy.Length))
             throw new ArgumentException("Invalid Sales Order material.", nameof(material));
         if (actor is null && at is null && party is null && committedMaterial is null) return new(id, company, number, source, relationship, copy);
         if (actor is null || at is null || party is null || string.IsNullOrWhiteSpace(party.Id) ||
             party.Kind is not CommittedPartyKind.Person and not CommittedPartyKind.Company || committedMaterial is null)
             throw new ArgumentException("Incomplete historical commitment.");
         var historical = committedMaterial.ToArray();
-        if (historical.Length != copy.Length || historical.Any(l => l is null || l.Id is null || l.SourceLineId is null || l.Product is null || l.Quantity is null || l.Price is null || l.ProductKind is not CommittedProductKind.Good and not CommittedProductKind.Service) ||
-            historical.Select(l => l.Id).Distinct().Count() != historical.Length || historical.Select(l => l.SourceLineId).Distinct().Count() != historical.Length ||
+        if (historical.Length == 0 || historical.Length != copy.Length || historical.Any(l => l is null || l.Id is null || (source is null) != (l.SourceLineId is null) || l.Product is null || l.Quantity is null || l.Price is null || l.ProductKind is not CommittedProductKind.Good and not CommittedProductKind.Service) ||
+            historical.Select(l => l.Id).Distinct().Count() != historical.Length || (source is not null && historical.Select(l => l.SourceLineId).Distinct().Count() != historical.Length) ||
             historical.Select(l => l.Price.Currency).Distinct().Count() != 1 || copy.Any(l => l.Price is null || !historical.Any(h => h.Id == l.Id && h.SourceLineId == l.SourceLineId && h.Product == l.Product && h.Quantity == l.Quantity && h.Price == l.Price)))
             throw new ArgumentException("Inconsistent historical commitment.", nameof(committedMaterial));
         return new(id, company, number, source, relationship, copy, new SalesCommitment(actor, at.Value, party, historical));
+    }
+
+    public static SalesOrderDraft CreateDirect(SalesOrderId id, CompanyId company, SalesOrderBusinessNumber number, CustomerRelationshipReference relationship) =>
+        Restore(id, company, number, null, relationship, Array.Empty<DerivedSalesOrderLine>());
+
+    public SalesOrderDraft ChangeRelationship(CustomerRelationshipReference relationship)
+    {
+        ArgumentNullException.ThrowIfNull(relationship);
+        EnsureDirectDraft();
+        return new(Id, Company, BusinessNumber, null, relationship, lines);
+    }
+
+    public SalesOrderDraft PutDirectLine(SalesOrderLineId id, CustomerOrderProductReference product, Quantity quantity, MonetaryAmount? price)
+    {
+        ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(product); ArgumentNullException.ThrowIfNull(quantity);
+        EnsureDirectDraft();
+        if (quantity.Amount <= 0) throw new ArgumentException("Quantity must be positive.", nameof(quantity));
+        var line = new DerivedSalesOrderLine(id, null, product, quantity, price);
+        return new(Id, Company, BusinessNumber, null, Relationship,
+            lines.Any(x => x.Id == id) ? lines.Select(x => x.Id == id ? line : x) : lines.Append(line));
+    }
+
+    public SalesOrderDraft RemoveDirectLine(SalesOrderLineId id)
+    {
+        ArgumentNullException.ThrowIfNull(id); EnsureDirectDraft();
+        if (!lines.Any(x => x.Id == id)) throw new ArgumentException("Line not found.", nameof(id));
+        return new(Id, Company, BusinessNumber, null, Relationship, lines.Where(x => x.Id != id));
+    }
+
+    private void EnsureDirectDraft()
+    {
+        if (Commitment is not null || Source is not null) throw new InvalidOperationException("Only direct drafts permit this edit.");
     }
 
     public static SalesOrderDraft Derive(SalesOrderId id, CompanyId company, SalesOrderBusinessNumber number,
@@ -105,7 +137,7 @@ public sealed class SalesOrderDraft
             !expectedProducts.SetEquals(context.ProductKinds.Keys) ||
             context.ProductKinds.Values.Any(x => x is not CommittedProductKind.Good and not CommittedProductKind.Service))
             throw new InvalidOperationException("Incomplete or inconsistent historical context.");
-        if (lines.Select(x => x.Id).Distinct().Count() != lines.Count || lines.Select(x => x.SourceLineId).Distinct().Count() != lines.Count)
+        if (lines.Select(x => x.Id).Distinct().Count() != lines.Count || (Source is not null && lines.Select(x => x.SourceLineId).Distinct().Count() != lines.Count))
             throw new InvalidOperationException("Invalid source provenance.");
         if (lines.Count == 0 || lines.Any(x => x.Price is null || x.Quantity.Amount <= 0 || !context.ValidProducts.Contains(x.Product)))
             throw new InvalidOperationException("Incomplete or invalid commitment lines.");

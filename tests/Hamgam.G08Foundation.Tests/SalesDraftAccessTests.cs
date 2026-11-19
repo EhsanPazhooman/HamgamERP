@@ -28,6 +28,23 @@ public class SalesDraftAccessTests
         var source = new CustomerOrder(new("co"), new("c"), new("rel"), new("n")).AddLine(new(new("a"), new("p"), new(1, new("kg")))).Accept(new("actor"), DateTimeOffset.UnixEpoch);
         return (source, SalesOrderDraft.Derive(new("so"), new("c"), new("n"), source, new Dictionary<CustomerOrderLineId, SalesOrderLineId> { [new("a")] = new("x") }));
     }
+    [Fact] public async Task Direct_maintenance_uses_owner_version_and_rejects_derived_scope_edits()
+    {
+        var (source, derived)=Make();
+        var direct=SalesOrderDraft.CreateDirect(new("so"),new("c"),new("number"),new("rel"));
+        var store=new Store(source,direct) { Version="v1", AdvanceVersion=true };
+        var service=new SalesDraftAccess(new Access(),new Auth(true),store,store);
+        var ct=TestContext.Current.CancellationToken;
+        var added=await service.PutDirectLineAsync(direct.Id,new("v1"),new("x"),new("p"),new(2,new("kg")),null,ct);
+        Assert.Equal(SalesOrderAccessCode.Success,added.Code); Assert.Null(Assert.Single(added.Order!.Lines).SourceLineId);
+        Assert.Equal(SalesOrderAccessCode.StaleConflict,(await service.RemoveDirectLineAsync(direct.Id,new("v1"),new("x"),ct)).Code);
+        var changed=await service.ChangeRelationshipAsync(direct.Id,added.Version,new("other"),ct);
+        Assert.Equal("other",changed.Order!.Relationship.Value);
+        Assert.Empty((await service.RemoveDirectLineAsync(direct.Id,changed.Version,new("x"),ct)).Order!.Lines);
+        store.Order=derived;
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition,(await service.ChangeRelationshipAsync(derived.Id,new(store.Version),new("other"),ct)).Code);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition,(await service.RemoveDirectLineAsync(derived.Id,new(store.Version),new("x"),ct)).Code);
+    }
     [Fact] public async Task Maintenance_and_read_are_scoped_and_versioned()
     {
         var (source, draft) = Make(); var store = new Store(source, draft); var service = new SalesDraftAccess(new Access(), new Auth(true), store, store); var ct = TestContext.Current.CancellationToken;
@@ -87,7 +104,7 @@ public class SalesDraftAccessTests
         var store = new Store(source, draft); var trace = new ReadSalesProgress(new Access(), new Auth(true), store, store); var ct = TestContext.Current.CancellationToken;
         var fromSource = await trace.ExecuteAsync(source.Id, ct); var fromOrder = await trace.BySalesOrderAsync(draft.Id, ct);
         Assert.Equal(SalesOrderAccessCode.Success, fromSource.Code); Assert.Equal(SalesOrderAccessCode.Success, fromOrder.Code);
-        Assert.Equal(new[] { "a", "b" }, fromOrder.Order!.Lines.Select(x => x.SourceLineId.Value));
+        Assert.Equal(new[] { "a", "b" }, fromOrder.Order!.Lines.Select(x => x.SourceLineId!.Value));
         Assert.Equal(CustomerOrderState.Accepted, fromSource.Source!.State);
         store.Source = new CustomerOrder(new("co"), new("foreign"), new("rel"), new("n")).AddLine(new(new("a"), new("p"), new(1, new("kg")))).Accept(new("actor"), DateTimeOffset.UnixEpoch);
         Assert.Equal(SalesOrderAccessCode.NotFound, (await trace.ExecuteAsync(source.Id, ct)).Code);

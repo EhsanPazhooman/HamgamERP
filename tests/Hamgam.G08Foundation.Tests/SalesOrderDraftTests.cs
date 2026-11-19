@@ -4,6 +4,25 @@ using Xunit;
 
 public class SalesOrderDraftTests
 {
+    [Fact] public void Direct_draft_edits_and_commit_preserve_direct_provenance()
+    {
+        var empty = SalesOrderDraft.CreateDirect(new("so"), new("company"), new("number"), new("old"));
+        Assert.Null(empty.Source); Assert.Empty(empty.Lines); Assert.Null(empty.Commitment);
+        var draft = empty.ChangeRelationship(new("relationship"))
+            .PutDirectLine(new("line"), new("product"), new(2, new("kg")), null);
+        Assert.Empty(empty.Lines); Assert.Null(draft.Lines[0].SourceLineId);
+        var context = new SalesCommitmentContext(new("company"), new("relationship"), true, true,
+            new[] { new CustomerOrderProductReference("product") }, new(CommittedPartyKind.Person, "person"),
+            new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [new("product")] = CommittedProductKind.Good });
+        Assert.Throws<InvalidOperationException>(() => draft.Commit(new("actor"), DateTimeOffset.UnixEpoch, context));
+        var committed = draft.SetPrice(new("line"), new(10, new("IRR"))).Commit(new("actor"), DateTimeOffset.UnixEpoch, context);
+        Assert.Null(committed.Commitment!.Lines[0].SourceLineId);
+        Assert.Throws<InvalidOperationException>(() => committed.RemoveDirectLine(new("line")));
+        Assert.Empty(draft.RemoveDirectLine(new("line")).Lines);
+        var derived = Derive(Source(), Map());
+        Assert.Throws<InvalidOperationException>(() => derived.ChangeRelationship(new("other")));
+        Assert.Throws<InvalidOperationException>(() => derived.PutDirectLine(new("extra"), new("product"), new(1, new("kg")), null));
+    }
     private static CustomerOrder Source(bool accept = true)
     {
         var order = new CustomerOrder(new("co"), new("company"), new("relationship"), new("number"))

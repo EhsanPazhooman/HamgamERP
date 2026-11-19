@@ -14,7 +14,7 @@ public sealed record SalesCommitmentContext(CompanyId Company, CustomerRelations
 public enum CommittedPartyKind { Person, Company }
 public enum CommittedProductKind { Good, Service }
 public sealed record CommittedPartyReference(CommittedPartyKind Kind, string Id);
-public sealed record CommittedSalesLine(SalesOrderLineId Id, CustomerOrderLineId SourceLineId,
+public sealed record CommittedSalesLine(SalesOrderLineId Id, CustomerOrderLineId? SourceLineId,
     CustomerOrderProductReference Product, Quantity Quantity, MonetaryAmount Price, CommittedProductKind? ProductKind);
 public sealed class SalesCommitment
 {

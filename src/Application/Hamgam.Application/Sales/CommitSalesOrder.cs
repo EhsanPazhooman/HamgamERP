@@ -48,7 +48,7 @@ public sealed class CommitSalesOrder(IEffectiveContextAccessor? contexts, ICommi
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return new(CommitSalesOrderCode.TechnicalFailure); }
         if (id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key)) return new(CommitSalesOrderCode.InvalidInput);
-        if (relationships is null || products is null || prerequisites is null || transaction is null || clock is null || sources is null) return new(CommitSalesOrderCode.TechnicalFailure);
+        if (relationships is null || products is null || prerequisites is null || transaction is null || clock is null) return new(CommitSalesOrderCode.TechnicalFailure);
         try
         {
             SalesOrderDraft? expected = null; var invoked = false;
@@ -58,13 +58,14 @@ public sealed class CommitSalesOrder(IEffectiveContextAccessor? contexts, ICommi
                 if (draft.Company != context.Company || draft.Id != id) return new(CommitSalesOrderCode.NotFound);
                 if (draft.Commitment is not null) return new(CommitSalesOrderCode.BusinessPrecondition);
                 // The transaction binding must keep this authoritative owner read consistent through commit.
-                var source = await sources.FindByIdAsync(context.Company, draft.Source, token);
-                if (source is null || source.Company != context.Company || source.Id != draft.Source ||
+                if (draft.Source is not null && sources is null) return new(CommitSalesOrderCode.TechnicalFailure);
+                var source = draft.Source is null ? null : await sources!.FindByIdAsync(context.Company, draft.Source, token);
+                if (draft.Source is not null && (source is null || source.Company != context.Company || source.Id != draft.Source ||
                     source.State != CustomerOrderState.Accepted || source.Relationship != draft.Relationship ||
                     source.Lines.Count == 0 || source.Lines.Count != draft.Lines.Count ||
                     draft.Lines.Select(x => x.SourceLineId).Distinct().Count() != draft.Lines.Count ||
                     draft.Lines.Any(line => !source.Lines.Any(original => original.Id == line.SourceLineId &&
-                        original.Product == line.Product && original.Quantity == line.Quantity)))
+                        original.Product == line.Product && original.Quantity == line.Quantity))))
                     return new(CommitSalesOrderCode.BusinessPrecondition);
                 var relationship = await relationships.FindByIdAsync(context.Company, new CustomerRelationshipId(draft.Relationship.Value), token);
                 if (relationship is null || relationship.Company != context.Company || relationship.Id.Value != draft.Relationship.Value || !relationship.CanCreateEffectiveCommitment)
