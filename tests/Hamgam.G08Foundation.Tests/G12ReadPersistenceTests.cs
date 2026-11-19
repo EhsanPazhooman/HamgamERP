@@ -3,9 +3,31 @@ using Hamgam.Sales.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 using Hamgam.Foundation.Contracts;
+using System.Data;
+using System.Data.Common;
 
 public class G12ReadPersistenceTests
 {
+    private sealed class UnenlistedTransaction : DbTransaction
+    {
+        public override IsolationLevel IsolationLevel=>IsolationLevel.Serializable;
+        protected override DbConnection? DbConnection=>null;
+        public override void Commit()=>throw new NotSupportedException();
+        public override void Rollback()=>throw new NotSupportedException();
+    }
+    private sealed class UnusedReferences : ISalesDraftReferenceValidator
+    {
+        public bool Called;
+        public Task<bool> ValidateAsync(DbTransaction tx,SalesOrderDraft order,CancellationToken ct) { Called=true; return Task.FromResult(true); }
+    }
+    [Fact] public void Material_reference_validation_requires_the_enlisted_sales_transaction()
+    {
+        using var db=new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer().Options);
+        using var tx=new UnenlistedTransaction(); var references=new UnusedReferences();
+        var store=new SqlSalesDraftStore(db,references); var order=G12SalesReadMapper.Sales(Row()).Order;
+        Assert.Throws<InvalidOperationException>(()=>{ _=store.ValidateReferencesAsync(tx,order,TestContext.Current.CancellationToken); });
+        Assert.False(references.Called);
+    }
     [Fact] public void Sales_owner_rows_rehydrate_direct_and_reject_invalid_derived_provenance()
     {
         static byte[] Key(string value) => InternalIdentityKeyV1.Encode(value);

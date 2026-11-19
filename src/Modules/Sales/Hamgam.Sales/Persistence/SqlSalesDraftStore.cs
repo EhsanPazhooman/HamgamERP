@@ -31,6 +31,15 @@ public interface ISalesDraftReferenceValidator
 // Not registered: a trusted caller must authorize Company and Actor before entry.
 public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDraftReferenceValidator validator)
 {
+    // Material commands reuse the same Party, Product and UoM owner validation
+    // as Draft maintenance, under their existing Sales transaction.
+    public Task<bool> ValidateReferencesAsync(DbTransaction transaction,SalesOrderDraft order,CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction); ArgumentNullException.ThrowIfNull(order);
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable)
+            throw new InvalidOperationException("The active Sales serializable transaction is required.");
+        return validator.ValidateAsync(transaction,order,ct);
+    }
     public async Task<SqlSalesDraftResult> CreateDirectAsync(CompanyId company, SalesOrderId id,
         CustomerRelationshipReference relationship, System.Collections.Generic.IReadOnlyList<DerivedSalesOrderLine> lines, ISalesDraftNumberIssuer issuer, CancellationToken ct = default)
     {

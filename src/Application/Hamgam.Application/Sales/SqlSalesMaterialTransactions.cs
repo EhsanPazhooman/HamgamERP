@@ -70,7 +70,7 @@ public sealed class SqlDeriveSalesOrderTransaction(SalesOrderPersistenceContext 
             if (decision.Code != DerivedOrderCode.Success) return new(decision.Code);
             var expected = SalesOrderDraft.Derive(id, company, allocation.Number, current.Order, lineIds);
             if (!SalesOrderFacts.Equal(expected, decision.Order)) return new(DerivedOrderCode.TechnicalFailure);
-            if (!await guard.ValidateAsync(sql, SalesMaterialAction.Derive, expected, ct)) return new(DerivedOrderCode.BusinessPrecondition);
+            if (!await drafts.ValidateReferencesAsync(sql,expected,ct) || !await guard.ValidateAsync(sql, SalesMaterialAction.Derive, expected, ct)) return new(DerivedOrderCode.BusinessPrecondition);
             var orderId = InternalIdentityKeyV1.Encode(id.Value);
             db.DraftHeaders.Add(new SalesDraftHeader { Id = orderId, Company = companyId, Number = allocation.Number.Value,
                 NumberKeyHash = allocation.EqualityKeyHash.ToArray(), SourceKind = 1, SourceOrder = sourceId,
@@ -122,7 +122,7 @@ public sealed class SqlCommitSalesOrderTransaction(SalesOrderPersistenceContext 
             if (after is null || fact?.Party is null || fact.Actor != actor || after.Id != before.Id || after.Company != before.Company ||
                 after.BusinessNumber != before.BusinessNumber || after.Source != before.Source || after.Relationship != before.Relationship || !after.Lines.SequenceEqual(before.Lines))
                 return new(CommitSalesOrderCode.TechnicalFailure);
-            if (!await guard.ValidateAsync(sql, SalesMaterialAction.Commit, after, ct)) return new(CommitSalesOrderCode.BusinessPrecondition);
+            if (!await drafts.ValidateReferencesAsync(sql,after,ct) || !await guard.ValidateAsync(sql, SalesMaterialAction.Commit, after, ct)) return new(CommitSalesOrderCode.BusinessPrecondition);
             header.State = 1;
             db.Commitments.Add(new SalesCommitmentRow { OrderId = orderId, Actor = InternalIdentityKeyV1.Encode(fact.Actor.Value), At = fact.At,
                 PartyKind = (int)fact.Party.Kind, PartyId = InternalIdentityKeyV1.Encode(fact.Party.Id) });
