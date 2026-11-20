@@ -150,7 +150,9 @@ if(configured && demoSecurity is not null)
     planEnabled=Has(typeof(IPlanFulfillmentAuthorizer)) && Has(typeof(IFulfillmentPlanningOwnerCoordinator)) && Has(typeof(ISalesTerminationCoverageReader)) && !string.IsNullOrWhiteSpace(connectionString);
     // A separate owner-supplied authorizer is mandatory. SAL-01/SAL-04 grants
     // never imply permission to change a Fulfillment destination.
-    destinationEnabled=Has(typeof(IDestinationChangeAuthorizer)) && !string.IsNullOrWhiteSpace(connectionString);
+    // The current destination writer stores opaque bytes without consulting a
+    // destination authority. Do not expose it until that owner is integrated.
+    destinationEnabled=false;
     // Delivery requires an independently supplied action authorizer and the
     // owner binding responsible for replay, numbering and historical facts.
     deliveryEnabled=Has(typeof(IDeliveryAuthorizer)) && Has(typeof(IFulfillmentDeliveryCoordinator)) && Has(typeof(IHistoricalDestinationAuthority)) && !string.IsNullOrWhiteSpace(connectionString);
