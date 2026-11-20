@@ -17,7 +17,7 @@ namespace Hamgam.Application.Inventory;
 // Fulfillments remain unverified; no reservation fact is synthesized.
 public sealed class SqlInventoryReservationCoverage : IFulfillmentInventoryReservationAuthority
 {
-    private const string LastCoveredMigration="20261120193613_AddFulfillmentReservationCoverage";
+    private const string LastCoveredMigration="20261120202319_AddReservationRequestOutcomes";
     private static async Task<bool> SchemaIsCoveredAsync(InventoryDbContext db,CancellationToken ct)
     {
         var applied=(await db.Database.GetAppliedMigrationsAsync(ct)).Order(StringComparer.Ordinal).ToArray();

@@ -19,8 +19,13 @@ public sealed record InventoryDepartureDecision(StockDeparture Departure,Quantit
 public sealed record VersionedOnHand(Quantity Quantity,string Version);
 public sealed record InventoryReservationBalance(string Id,string Fulfillment,string Line,Quantity Remaining);
 public sealed record InventoryReservationRelease(string Id,Quantity Quantity);
+public sealed record InventoryStockSituation(Quantity OnHand,Quantity ActiveReserved,Quantity Reservable,IReadOnlyList<InventoryReservationView> Reservations);
 public sealed record InventoryReservationEvent(bool IsConsumption,string? DepartureId,Quantity Quantity,ActorId Actor,DateTimeOffset At);
-public sealed record InventoryReservationView(string Id,CompanyId Company,string Fulfillment,string Line,string Warehouse,string Good,Quantity Original,Quantity Remaining,ActorId CreatedBy,DateTimeOffset CreatedAt,string Version,IReadOnlyList<InventoryReservationEvent> History);
+public sealed record InventoryReservationView(string Id,CompanyId Company,string Fulfillment,string Line,string Warehouse,string Good,Quantity Original,Quantity Remaining,ActorId CreatedBy,DateTimeOffset CreatedAt,string Version,IReadOnlyList<InventoryReservationEvent> History)
+{
+    public Quantity Consumed => new(History.Where(x=>x.IsConsumption).Sum(x=>x.Quantity.Amount),Original.Uom);
+    public Quantity Released => new(History.Where(x=>!x.IsConsumption).Sum(x=>x.Quantity.Amount),Original.Uom);
+}
 
 // Not registered: replay, reservation consumption and Fulfillment lifecycle must
 // be coordinated by their owners in the supplied transaction before activation.
@@ -77,6 +82,8 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
                 db.ReservationFacts.Add(new() { ReservationId=selected.Row.Id,Sequence=selected.Next,Kind=1,DepartureId=Key(fact.Id.Value),AmountBits=Bytes(mapping.Quantity.Amount),Actor=Key(fact.Actor.Value),At=fact.OccurredAt });
             }
             if(active.Sum(x=>x.Remaining)-consumed>amounts.RemainingOnHand.Amount) throw new InvalidOperationException("Departure would leave reservations above on-hand.");
+            if(active.Where(x=>x.Row.Fulfillment.SequenceEqual(fulfillmentKey) && x.Row.Line.SequenceEqual(lineKey)).Sum(x=>x.Remaining)-consumed>amounts.RemainingUndeparted.Amount)
+                throw new InvalidOperationException("Departure would leave reservations above the undeparted line quantity.");
             stock.AmountBits=Bytes(amounts.RemainingOnHand.Amount);
             var id=Key(fact.Id.Value);
             db.Departures.Add(new() { Id=id,Company=owner,Fulfillment=fulfillmentKey,Line=lineKey,Good=product,Warehouse=wh,Uom=Key(fact.Quantity.Uom.Value),AmountBits=Bytes(fact.Quantity.Amount),Actor=Key(fact.Actor.Value),OccurredAt=fact.OccurredAt });
@@ -217,6 +224,28 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
         var history=facts.Select(x=>new InventoryReservationEvent(x.Kind==1,x.DepartureId is null?null:Unkey(x.DepartureId),new(Decimal(x.AmountBits),unit),new(Unkey(x.Actor)),x.At)).ToArray();
         var result=new InventoryReservationView(id,company,Unkey(row.Fulfillment),Unkey(row.Line),Unkey(row.Warehouse),Unkey(row.Good),new(amount,unit),new(remaining,unit),new(Unkey(row.CreatedBy)),row.CreatedAt,Convert.ToBase64String(row.Version),Array.AsReadOnly(history));
         await tx.CommitAsync(ct); return result;
+    }
+    public async Task<InventoryStockSituation?> ReadStockSituationAsync(CompanyId company,string warehouse,string good,CancellationToken ct=default)
+    {
+        if(db.Database.CurrentTransaction is not null || db.ChangeTracker.Entries().Any()) throw new InvalidOperationException("An empty Inventory context is required.");
+        await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        var owner=Key(company.Value); var wh=Key(warehouse); var product=Key(good);
+        var stock=await db.OnHand.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Warehouse==wh && x.Good==product,ct);
+        if(stock is null) return null;
+        var unit=new UomId(Unkey(stock.Uom)); var onHand=Decimal(stock.AmountBits);
+        if(onHand<0 || stock.Version is not {Length:8}) throw new InvalidOperationException("Invalid on-hand record.");
+        var rows=await db.Reservations.AsNoTracking().Where(x=>x.Company==owner && x.Warehouse==wh && x.Good==product).ToArrayAsync(ct);
+        var views=new List<InventoryReservationView>();
+        foreach(var row in rows) {
+            if(!row.Uom.SequenceEqual(stock.Uom) || row.Version is not {Length:8}) throw new InvalidOperationException("Invalid reservation scope.");
+            var events=await db.ReservationFacts.AsNoTracking().Where(x=>x.ReservationId==row.Id).OrderBy(x=>x.Sequence).ToArrayAsync(ct);
+            var original=Decimal(row.OriginalBits); var remaining=ReservationRemaining(original,events); await ValidateReservationFactsAsync(row,events,ct);
+            var history=events.Select(x=>new InventoryReservationEvent(x.Kind==1,x.DepartureId is null?null:Unkey(x.DepartureId),new(Decimal(x.AmountBits),unit),new(Unkey(x.Actor)),x.At)).ToArray();
+            views.Add(new(Unkey(row.Id),company,Unkey(row.Fulfillment),Unkey(row.Line),warehouse,good,new(original,unit),new(remaining,unit),new(Unkey(row.CreatedBy)),row.CreatedAt,Convert.ToBase64String(row.Version),Array.AsReadOnly(history)));
+        }
+        var active=views.Sum(x=>x.Remaining.Amount);
+        if(active>onHand) throw new InvalidOperationException("Reservations exceed on-hand.");
+        await tx.CommitAsync(ct); return new(new(onHand,unit),new(active,unit),new(onHand-active,unit),views.AsReadOnly());
     }
     public async Task<IReadOnlyList<StockDeparture>> ReadLineHistoryAsync(CompanyId company,string fulfillment,string line,CancellationToken ct=default)
     {

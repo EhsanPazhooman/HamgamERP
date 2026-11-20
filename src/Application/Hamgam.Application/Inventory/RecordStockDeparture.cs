@@ -82,12 +82,13 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
                 if (ready != true || facts.Policy is not ReservationPolicy.Required and not ReservationPolicy.Optional) return ValueTask.FromResult(new DepartureResult(DepartureCode.BusinessPrecondition));
                 try
                 {
-                    _ = DepartureAmounts.Calculate(facts.Allocated, facts.Departed, facts.OnHand, quantity);
+                    var amounts = DepartureAmounts.Calculate(facts.Allocated, facts.Departed, facts.OnHand, quantity);
                     expected = new(facts.NewId, context.Company, fulfillment.Value, line.Value, facts.GoodId, warehouse, quantity, context.Actor, occurrence, requested);
                     if (facts.Reservations.Any(x => x is null || string.IsNullOrWhiteSpace(x.Id) || x.Remaining is null || x.Remaining.Amount <= 0) ||
                         facts.Reservations.Select(x => x.Id).Distinct(StringComparer.Ordinal).Count() != facts.Reservations.Count ||
                         requested.Any(x => !facts.Reservations.Any(r => r.Id == x.ReservationId && r.Remaining.Uom == x.Quantity.Uom && r.Remaining.Amount >= x.Quantity.Amount)) ||
-                        (facts.Policy == ReservationPolicy.Required && requested.Sum(x => x.Quantity.Amount) != quantity.Amount))
+                        (facts.Policy == ReservationPolicy.Required && requested.Sum(x => x.Quantity.Amount) != quantity.Amount) ||
+                        facts.Reservations.Sum(x => x.Remaining.Amount)-requested.Sum(x => x.Quantity.Amount)>amounts.RemainingUndeparted.Amount)
                     { expected = null; return ValueTask.FromResult(new DepartureResult(DepartureCode.BusinessPrecondition)); }
                     return ValueTask.FromResult(new DepartureResult(DepartureCode.Success, expected, InProgress: true));
                 }

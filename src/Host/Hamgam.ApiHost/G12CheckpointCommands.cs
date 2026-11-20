@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Data;
+using System.Text.Json;
 using Hamgam.Application.Fulfillment;
 using Hamgam.Application.Inventory;
 using Hamgam.Application.Party;
@@ -28,6 +29,8 @@ public sealed record DestinationRequest(string ExpectedVersion,string Context,st
 public sealed record DepartureReservationRequest(string ReservationId,string Amount,string Uom);
 public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt,DepartureReservationRequest[]? Reservations=null);
 public sealed record DeliveryRequest(string ExpectedVersion,string IdempotencyKey,string Receiver,DateTimeOffset OccurredAt);
+public sealed record ReservationRequest(string ExpectedVersion,string IdempotencyKey,string? LineId,string? WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt);
+public sealed record ReservationPolicyRequest(string IdempotencyKey,long ExpectedRevision,string Policy,DateTimeOffset OccurredAt);
 
 // Deliberately excluded from MVC discovery and not mapped by the production host.
 // These adapters never accept actor or company from the request; each application
@@ -35,6 +38,42 @@ public sealed record DeliveryRequest(string ExpectedVersion,string IdempotencyKe
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    public async Task<IActionResult> ReservationPolicy(ReservationPolicyRequest? request,bool recovery,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlReservationPolicyCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
+        ReservationCommandResult result;
+        if(request is null) result=await coordinator.ReadAsync(ct);
+        else {
+            if(!Enum.TryParse<ReservationPolicy>(request.Policy,false,out var policy) || !Enum.IsDefined(policy)) return Result("InvalidInput");
+            result=await coordinator.ChangeAsync(new(request.IdempotencyKey,request.ExpectedRevision,policy,request.OccurredAt),recovery,ct);
+        }
+        if(result.Code!="Success" || result.ResultJson is null) return Result(result.Code);
+        using var document=JsonDocument.Parse(result.ResultJson);
+        return Ok(new { policy=document.RootElement.Clone(),replayed=result.Replayed });
+    }
+    public async Task<IActionResult> Reservation(string action,string id,ReservationRequest request,bool recovery,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlReservationCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
+        try {
+            var command=new ReservationCommand(action,request.IdempotencyKey,id,request.LineId,request.ExpectedVersion,request.WarehouseId,Quantity(request.Amount,request.Uom),request.OccurredAt);
+            var result=await coordinator.ExecuteAsync(command,recovery,ct);
+            if(result.Code!="Success" || result.ResultJson is null) return Result(result.Code);
+            using var document=JsonDocument.Parse(result.ResultJson);
+            return Ok(new { reservation=document.RootElement.Clone(),replayed=result.Replayed });
+        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    public async Task<IActionResult> ReadReservation(string id,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlReservationCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
+        try { var view=await coordinator.ReadAsync(id,ct); return view is null ? Result("NotFound") : Ok(SqlReservationCoordinator.Present(view)); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    public async Task<IActionResult> ReadStockSituation(string warehouse,string good,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlReservationCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
+        try { var view=await coordinator.ReadStockAsync(warehouse,good,ct); return view is null ? Result("NotFound") : Ok(SqlReservationCoordinator.PresentStock(view)); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
     private async ValueTask<bool> HasContext(CancellationToken ct)
     {
         var accessor=services.GetService<IEffectiveContextAccessor>();

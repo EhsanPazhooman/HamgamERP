@@ -211,6 +211,31 @@ namespace Hamgam.Inventory.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Hamgam.Inventory.Persistence.InventoryReservationRequestRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("RequestBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<string>("ResultJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.ToTable("ReservationRequests", "inventory");
+                });
+
             modelBuilder.Entity("Hamgam.Inventory.Persistence.InventoryReservationRow", b =>
                 {
                     b.Property<byte[]>("Id")

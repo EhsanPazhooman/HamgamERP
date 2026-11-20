@@ -24,6 +24,7 @@ public sealed record FulfillmentCreateCorrelation(byte[] KeyBytes,byte[] Request
 public sealed record FulfillmentPlanCreation(PlannedFulfillment Plan, byte[] NumberKeyHash);
 public sealed record FulfillmentNumberAllocation(FulfillmentBusinessNumber Number,byte[] NumberKeyHash);
 public sealed record FulfillmentDepartureMaterial(PlannedFulfillment Fulfillment,FulfillmentAllocation Line,string Version,bool InProgress);
+public sealed class StaleFulfillmentVersionException() : InvalidOperationException("Fulfillment version is stale.");
 public sealed record FulfillmentPlanningHistory(IReadOnlyList<PlannedFulfillment> Open, IReadOnlyList<SuccessfulDelivery> Delivered);
 
 // All source/capacity/warehouse/number checks supplied by the caller must use the
@@ -59,7 +60,8 @@ public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
         var header=await LoadForUpdateAsync(owner,key,ct);
         if(header is null) return null;
         await LockSourceAsync(company,Unkey(header.SalesOrderId),ct);
-        if(header.Version is not {Length:8} || !StringComparer.Ordinal.Equals(Convert.ToBase64String(header.Version),expectedVersion)) throw new InvalidOperationException("Fulfillment version is stale.");
+        if(header.Version is not {Length:8}) throw new InvalidOperationException("Fulfillment version is invalid.");
+        if(!StringComparer.Ordinal.Equals(Convert.ToBase64String(header.Version),expectedVersion)) throw new StaleFulfillmentVersionException();
         if(header.State is not (0 or 1) || (warehouse is not null && !header.WarehouseId.SequenceEqual(Key(warehouse)))) throw new InvalidOperationException("Fulfillment is not executable from this warehouse.");
         var lines=await db.PlanLines.AsNoTracking().Where(x=>x.FulfillmentId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
         var warehouses=await db.WarehouseHistory.AsNoTracking().Where(x=>x.FulfillmentId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);

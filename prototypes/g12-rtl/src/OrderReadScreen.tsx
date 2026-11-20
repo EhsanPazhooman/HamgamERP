@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CustomerOrderFacts, DeliveryDocumentFacts, DeliveryDocumentResult, OrderReadResult, OrderView, SalesOrderFacts } from './order-read-client';
 import {CheckpointCommands, CheckpointHttpCommands, type CheckpointCommandService} from './CheckpointCommands';
+import {ReservationWorkspace} from './ReservationWorkspace';
 
 export interface OrderReadService {
   customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
@@ -55,6 +56,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
       <div className="heading"><div><p className="eyebrow">سفارش‌ها و اجرای تعهد</p><h1>سفارش مشتری و فروش</h1></div></div>
       <section className="card primary" aria-label="خواندن سفارش‌ها">
         <CheckpointCommands commands={reads.commands ?? authorizedCommands} onDocument={id=>{setDocument(null);setDocumentId(id);}} />
+        {reads.commandTransport && <ReservationWorkspace send={reads.commandTransport} />}
         <form onSubmit={readCustomer}><label htmlFor="read-customer-id">شناسهٔ سفارش مشتری</label><div className="form-row"><input id="read-customer-id" dir="ltr" value={customerId} onChange={e=>setCustomerId(e.target.value)} /><button className="button" disabled={loading}>خواندن سفارش مشتری</button></div></form>
         {loading && <p role="status">در حال خواندن اطلاعات…</p>}{error && <p role="alert">{messages[error]}</p>}
         {!customer && !sales && !loading && !error && <p>شناسه‌ای برای نمایش انتخاب نشده است.</p>}
