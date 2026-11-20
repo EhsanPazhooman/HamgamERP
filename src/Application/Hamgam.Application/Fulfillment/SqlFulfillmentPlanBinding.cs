@@ -110,7 +110,7 @@ public sealed class ReadFulfillmentPlan(IEffectiveContextAccessor? contexts, IFu
 }
 
 // Explicit binding, not registered until the authoritative coordinator and security exist.
-public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFulfillmentPlanningOwnerCoordinator? coordinator=null,IFulfillmentWarehouseChangeGuard? warehouseGuard=null,IFulfillmentCancellationCoordinator? cancellationCoordinator=null,IFulfillmentDeliveryCoordinator? deliveryCoordinator=null) : IPlanFulfillmentTransaction,IMaintainFulfillmentTransaction,IFulfillmentPlanReader,IWarehouseChangeTransaction,ICancelFulfillmentTransaction,IDeliveryTransaction,IDeliveryHistoryReader
+public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFulfillmentPlanningOwnerCoordinator? coordinator=null,IFulfillmentWarehouseChangeGuard? warehouseGuard=null,IFulfillmentCancellationCoordinator? cancellationCoordinator=null,IFulfillmentDeliveryCoordinator? deliveryCoordinator=null) : IPlanFulfillmentTransaction,ICorrelatedPlanFulfillmentTransaction,IMaintainFulfillmentTransaction,IFulfillmentPlanReader,IWarehouseChangeTransaction,ICancelFulfillmentTransaction,IDeliveryTransaction,IDeliveryHistoryReader
 {
     public async ValueTask<DeliveryResult> ExecuteAsync(CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence,Func<DeliveryOwnerFacts,CancellationToken,ValueTask<DeliveryResult>> decide,CancellationToken ct)
     {
@@ -140,6 +140,14 @@ public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFul
     private static DeliveryHistoryFacts? History(SqlDeliveryMaterial? material)=>material is null ? null : new(material.Delivery,material.Document);
     public async ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId company,ActorId actor,SalesOrderId source,SalesOrderVersion expectedSourceVersion,
         Func<SalesOrderDraft,PlanAllocation,CancellationToken,ValueTask<PlanFulfillmentResult>> decide,CancellationToken ct)
+        => await CreateAsync(company,actor,source,expectedSourceVersion,null,decide,ct);
+    public async ValueTask<PlanFulfillmentResult> ExecuteCorrelatedAsync(CompanyId company,ActorId actor,SalesOrderId source,SalesOrderVersion version,FulfillmentCreateCorrelation correlation,
+        Func<SalesOrderDraft,PlanAllocation,CancellationToken,ValueTask<PlanFulfillmentResult>> decide,CancellationToken ct)
+        => await CreateAsync(company,actor,source,version,correlation,decide,ct);
+    public async ValueTask<PlanFulfillmentResult> RecoverAsync(CompanyId company,FulfillmentCreateCorrelation correlation,CancellationToken ct)
+        => Map(await store.RecoverCreateAsync(company,correlation,ct),null);
+    private async ValueTask<PlanFulfillmentResult> CreateAsync(CompanyId company,ActorId actor,SalesOrderId source,SalesOrderVersion expectedSourceVersion,FulfillmentCreateCorrelation? correlation,
+        Func<SalesOrderDraft,PlanAllocation,CancellationToken,ValueTask<PlanFulfillmentResult>> decide,CancellationToken ct)
     {
         if(coordinator is null) return new(PlanFulfillmentCode.TechnicalFailure);
         PlanFulfillmentResult? rejected=null;
@@ -153,7 +161,7 @@ public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFul
             if(outcome.Code!=PlanFulfillmentCode.Success || outcome.Fulfillment is null) { rejected=outcome.Code==PlanFulfillmentCode.Success?new(PlanFulfillmentCode.UnknownOutcome):new(outcome.Code); return null; }
             if(!await coordinator.ValidateAsync(tx,company,outcome.Fulfillment,token)) { rejected=new(PlanFulfillmentCode.BusinessPrecondition); return null; }
             return new FulfillmentPlanCreation(outcome.Fulfillment,number.NumberKeyHash);
-        },ct);
+        },ct,correlation);
         return Map(result,rejected);
     }
     public async ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,
@@ -213,9 +221,9 @@ public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFul
     }
     internal static PlanFulfillmentResult Map(SqlPlanResult result,PlanFulfillmentResult? rejected)=>result.Status switch
     {
-        SqlPlanStatus.Success when result.Plan is not null && !string.IsNullOrWhiteSpace(result.Version)=>new(PlanFulfillmentCode.Success,result.Plan,new(result.Version),result.State switch { FulfillmentStoredState.Planned=>FulfillmentProgressState.Planned,FulfillmentStoredState.InProgress=>FulfillmentProgressState.InProgress,FulfillmentStoredState.Completed=>FulfillmentProgressState.Completed,FulfillmentStoredState.Cancelled=>FulfillmentProgressState.Cancelled,_=>null }),
+        SqlPlanStatus.Success when result.Plan is not null && !string.IsNullOrWhiteSpace(result.Version)=>new(PlanFulfillmentCode.Success,result.Plan,new(result.Version),result.State switch { FulfillmentStoredState.Planned=>FulfillmentProgressState.Planned,FulfillmentStoredState.InProgress=>FulfillmentProgressState.InProgress,FulfillmentStoredState.Completed=>FulfillmentProgressState.Completed,FulfillmentStoredState.Cancelled=>FulfillmentProgressState.Cancelled,_=>null },result.Replayed),
         SqlPlanStatus.NotFound=>new(PlanFulfillmentCode.NotFound), SqlPlanStatus.Stale=>new(PlanFulfillmentCode.StaleConflict),
-        SqlPlanStatus.Rejected=>rejected??new(PlanFulfillmentCode.BusinessPrecondition), SqlPlanStatus.TechnicalFailure=>new(PlanFulfillmentCode.TechnicalFailure),
+        SqlPlanStatus.Rejected=>rejected??new(PlanFulfillmentCode.BusinessPrecondition), SqlPlanStatus.CorrelationConflict=>new(PlanFulfillmentCode.CorrelationConflict), SqlPlanStatus.TechnicalFailure=>new(PlanFulfillmentCode.TechnicalFailure),
         _=>new(PlanFulfillmentCode.UnknownOutcome)
     };
 }

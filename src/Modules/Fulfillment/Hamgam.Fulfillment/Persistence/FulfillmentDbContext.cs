@@ -9,6 +9,7 @@ namespace Hamgam.Fulfillment.Persistence;
 public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> options) : DbContext(options)
 {
     internal DbSet<FulfillmentPlanRow> Plans => Set<FulfillmentPlanRow>();
+    internal DbSet<FulfillmentCreateRequestRow> CreateRequests => Set<FulfillmentCreateRequestRow>();
     internal DbSet<FulfillmentPlanLineRow> PlanLines => Set<FulfillmentPlanLineRow>();
     internal DbSet<FulfillmentSourceLockRow> SourceLocks => Set<FulfillmentSourceLockRow>();
     internal DbSet<FulfillmentNumberCounterRow> NumberCounters => Set<FulfillmentNumberCounterRow>();
@@ -29,6 +30,13 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         h.Property(x=>x.WarehouseId).HasColumnType("varbinary(258)").IsRequired(); h.Property(x=>x.Number).IsRequired();
         h.Property(x=>x.NumberKeyHash).HasColumnType("binary(32)").IsRequired(); h.Property(x=>x.Version).IsRowVersion();
         h.HasIndex(x=>new { x.Company,x.NumberKeyHash }).IsUnique(); h.HasIndex(x=>new { x.Company,x.SalesOrderId });
+        var request=modelBuilder.Entity<FulfillmentCreateRequestRow>(); request.ToTable("FulfillmentCreateRequests");
+        request.HasKey(x=>new { x.Company,x.KeyHash }); request.Property(x=>x.Company).HasColumnType("varbinary(258)");
+        request.Property(x=>x.KeyHash).HasColumnType("binary(32)"); request.Property(x=>x.KeyBytes).IsRequired();
+        request.Property(x=>x.RequestBytes).IsRequired(); request.Property(x=>x.Outcome).IsRequired();
+        request.Property(x=>x.ResultVersion).HasColumnType("binary(8)").IsRequired();
+        request.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)").IsRequired();
+        request.HasOne<FulfillmentPlanRow>().WithMany().HasForeignKey(x=>x.FulfillmentId).OnDelete(DeleteBehavior.Restrict);
         var l=modelBuilder.Entity<FulfillmentPlanLineRow>(); l.ToTable("FulfillmentLines"); l.HasKey(x=>new { x.FulfillmentId,x.Id });
         l.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)"); l.Property(x=>x.Id).HasColumnType("varbinary(258)");
         l.Property(x=>x.SalesLineId).HasColumnType("varbinary(258)").IsRequired(); l.Property(x=>x.Uom).HasColumnType("varbinary(258)").IsRequired();
@@ -80,6 +88,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         if(ChangeTracker.Entries<FulfillmentPlanLineRow>().Any(e=>e.State==EntityState.Modified && e.Property(x=>x.SalesLineId).IsModified))
             throw new InvalidOperationException("Fulfillment line provenance is immutable.");
         if(ChangeTracker.Entries<FulfillmentSourceLockRow>().Any(e=>e.State==EntityState.Deleted)) throw new InvalidOperationException("Planning source locks cannot be deleted.");
+        if(ChangeTracker.Entries<FulfillmentCreateRequestRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Fulfillment creation outcomes are immutable.");
         if(ChangeTracker.Entries<FulfillmentNumberCounterRow>().Any(e=>e.State==EntityState.Deleted || (e.State==EntityState.Modified && e.Property(x=>x.LastNumber).CurrentValue<=e.Property(x=>x.LastNumber).OriginalValue)))
             throw new InvalidOperationException("Fulfillment number counters cannot decrease or be deleted.");
         if(ChangeTracker.Entries<DeliveryDocumentNumberCounterRow>().Any(e=>e.State==EntityState.Deleted || (e.State==EntityState.Modified && e.Property(x=>x.LastNumber).CurrentValue<=e.Property(x=>x.LastNumber).OriginalValue)))
@@ -93,6 +102,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess,CancellationToken cancellationToken=default) { ValidateOwnership(); return base.SaveChangesAsync(acceptAllChangesOnSuccess,cancellationToken); }
 }
 internal sealed class FulfillmentPlanRow { public byte[] Id {get;set;}=[]; public byte[] Company {get;set;}=[]; public byte[] SalesOrderId {get;set;}=[]; public string Number {get;set;}=""; public byte[] NumberKeyHash {get;set;}=[]; public byte[] WarehouseId {get;set;}=[]; public int State {get;set;} public byte[]? DestinationContext {get;set;} public byte[]? Destination {get;set;} public byte[] Version {get;set;}=[]; }
+internal sealed class FulfillmentCreateRequestRow { public byte[] Company {get;set;}=[]; public byte[] KeyHash {get;set;}=[]; public byte[] KeyBytes {get;set;}=[]; public byte[] RequestBytes {get;set;}=[]; public byte[] FulfillmentId {get;set;}=[]; public byte[] Outcome {get;set;}=[]; public byte[] ResultVersion {get;set;}=[]; }
 internal sealed class FulfillmentPlanLineRow { public byte[] FulfillmentId {get;set;}=[]; public byte[] Id {get;set;}=[]; public int Position {get;set;} public byte[] SalesLineId {get;set;}=[]; public byte[] QuantityBits {get;set;}=[]; public byte[] Uom {get;set;}=[]; }
 internal sealed class FulfillmentSourceLockRow { public byte[] Company {get;set;}=[]; public byte[] SalesOrderId {get;set;}=[]; public long Revision {get;set;} }
 internal sealed class FulfillmentNumberCounterRow { public byte[] Company {get;set;}=[]; public long LastNumber {get;set;} }

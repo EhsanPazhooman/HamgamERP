@@ -222,6 +222,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCommit(id,request,ct)));
         if(planEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments",async (HttpContext http,PlanRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Plan(request,ct)));
+        if(planEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/recover-create",async (HttpContext http,PlanRequest request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.RecoverPlan(request,ct)));
         if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/destination",async (HttpContext http,string id,DestinationRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Destination(id,request,ct)));
         if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/delivery",async (HttpContext http,string id,DeliveryRequest request,CancellationToken ct) =>

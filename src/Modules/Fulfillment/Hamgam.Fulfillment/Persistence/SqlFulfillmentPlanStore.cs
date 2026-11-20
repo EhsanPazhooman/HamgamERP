@@ -7,6 +7,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Foundation.Contracts;
@@ -16,9 +17,10 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Hamgam.Fulfillment.Persistence;
 
-public enum SqlPlanStatus { Success, NotFound, Stale, Rejected, TechnicalFailure, UnknownOutcome }
+public enum SqlPlanStatus { Success, NotFound, Stale, Rejected, TechnicalFailure, UnknownOutcome, CorrelationConflict }
 public enum FulfillmentStoredState { Planned, InProgress, Completed, Cancelled }
-public sealed record SqlPlanResult(SqlPlanStatus Status, PlannedFulfillment? Plan=null, string? Version=null, FulfillmentStoredState? State=null);
+public sealed record SqlPlanResult(SqlPlanStatus Status, PlannedFulfillment? Plan=null, string? Version=null, FulfillmentStoredState? State=null, bool Replayed=false);
+public sealed record FulfillmentCreateCorrelation(byte[] KeyBytes,byte[] RequestBytes);
 public sealed record FulfillmentPlanCreation(PlannedFulfillment Plan, byte[] NumberKeyHash);
 public sealed record FulfillmentNumberAllocation(FulfillmentBusinessNumber Number,byte[] NumberKeyHash);
 public sealed record FulfillmentDepartureMaterial(PlannedFulfillment Fulfillment,FulfillmentAllocation Line,string Version,bool InProgress);
@@ -134,12 +136,17 @@ public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
         return new(open.AsReadOnly(),delivered.AsReadOnly());
     }
     public async Task<SqlPlanResult> CreateAsync(CompanyId company,string salesOrderId,
-        Func<DbTransaction,CancellationToken,Task<FulfillmentPlanCreation?>> decide,CancellationToken ct=default)
+        Func<DbTransaction,CancellationToken,Task<FulfillmentPlanCreation?>> decide,CancellationToken ct=default,FulfillmentCreateCorrelation? correlation=null)
     {
         EnsureClean(); var committing=false;
         try
         {
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            if(correlation is not null)
+            {
+                var prior=await ReadCreateRequestAsync(company,correlation,ct);
+                if(prior is not null) return prior;
+            }
             await LockSourceAsync(company,salesOrderId,ct);
             var created=await decide(tx.GetDbTransaction(),ct);
             if(created is null) return new(SqlPlanStatus.Rejected);
@@ -152,11 +159,51 @@ public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
             await db.SaveChangesAsync(ct);
             var saved=await ReadInsideAsync(company,plan.Id,ct);
             if(!Same(plan,saved.Plan)) throw new InvalidOperationException("Inconsistent planning readback.");
+            if(correlation is not null)
+            {
+                if(string.IsNullOrWhiteSpace(saved.Version)) throw new InvalidOperationException("Missing creation version.");
+                db.CreateRequests.Add(new() { Company=Key(company.Value),KeyHash=SHA256.HashData(correlation.KeyBytes),KeyBytes=correlation.KeyBytes.ToArray(),RequestBytes=correlation.RequestBytes.ToArray(),FulfillmentId=id,Outcome=CaptureCreation(plan),ResultVersion=Convert.FromBase64String(saved.Version) });
+                await db.SaveChangesAsync(ct);
+            }
             committing=true; await tx.CommitAsync(ct); return saved;
         }
         catch(OperationCanceledException) when(!committing) { throw; }
         catch(Exception) { return new(committing?SqlPlanStatus.UnknownOutcome:SqlPlanStatus.TechnicalFailure); }
         finally { db.ChangeTracker.Clear(); }
+    }
+    public async Task<SqlPlanResult> RecoverCreateAsync(CompanyId company,FulfillmentCreateCorrelation correlation,CancellationToken ct=default)
+    {
+        EnsureClean();
+        try {
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            var result=await ReadCreateRequestAsync(company,correlation,ct) ?? new SqlPlanResult(SqlPlanStatus.UnknownOutcome);
+            await tx.CommitAsync(ct); return result;
+        } finally { db.ChangeTracker.Clear(); }
+    }
+    private sealed record CreationLine(string Id,string Source,decimal Amount,string Uom);
+    private sealed record CreationSnapshot(string Id,string Company,string Number,string Source,string Warehouse,CreationLine[] Lines,byte[]? Context,byte[]? Address,string? Actor,DateTimeOffset? At);
+    private static byte[] CaptureCreation(PlannedFulfillment p)
+    {
+        if(p.DestinationHistory.Count>1 || p.WarehouseHistory.Count!=0 || p.Cancellation is not null) throw new InvalidOperationException("Invalid creation snapshot.");
+        var change=p.DestinationHistory.SingleOrDefault();
+        return JsonSerializer.SerializeToUtf8Bytes(new CreationSnapshot(p.Id.Value,p.Company.Value,p.BusinessNumber.Value,p.SalesOrderId,p.WarehouseId,
+            p.Lines.Select(x=>new CreationLine(x.Id.Value,x.SalesOrderLineId,x.Quantity.Amount,x.Quantity.Uom.Value)).ToArray(),p.Destination?.Context.ToArray(),p.Destination?.Address.ToArray(),change?.Actor.Value,change?.At));
+    }
+    private async Task<SqlPlanResult?> ReadCreateRequestAsync(CompanyId company,FulfillmentCreateCorrelation correlation,CancellationToken ct)
+    {
+        if(correlation.KeyBytes is not {Length:>0} || correlation.RequestBytes is not {Length:>0}) throw new ArgumentException("Invalid creation correlation.");
+        var owner=Key(company.Value); var hash=SHA256.HashData(correlation.KeyBytes);
+        var row=await db.CreateRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
+        if(row is null) return null;
+        if(!row.KeyBytes.SequenceEqual(correlation.KeyBytes) || !row.RequestBytes.SequenceEqual(correlation.RequestBytes)) return new(SqlPlanStatus.CorrelationConflict);
+        try {
+            var s=JsonSerializer.Deserialize<CreationSnapshot>(row.Outcome) ?? throw new InvalidOperationException();
+            var destination=s.Context is null && s.Address is null ? null : s.Context is not null && s.Address is not null ? new FulfillmentDestination(s.Context,s.Address) : throw new InvalidOperationException();
+            var changes=destination is null && s.Actor is null && s.At is null ? Array.Empty<DestinationChange>() : destination is not null && s.Actor is not null && s.At is not null ? [new DestinationChange(null,destination,new(s.Actor),s.At.Value)] : throw new InvalidOperationException();
+            var plan=PlannedFulfillment.Restore(new(s.Id),new(s.Number),new(s.Company),s.Source,s.Warehouse,s.Lines.Select(x=>new FulfillmentAllocation(new(x.Id),x.Source,new(x.Amount,new(x.Uom)))),[],null,destination,changes);
+            if(plan.Company!=company || !Key(plan.Id.Value).SequenceEqual(row.FulfillmentId) || row.ResultVersion.Length!=8) throw new InvalidOperationException();
+            return new(SqlPlanStatus.Success,plan,Convert.ToBase64String(row.ResultVersion),FulfillmentStoredState.Planned,true);
+        } catch(Exception e) when(e is JsonException or ArgumentException or InvalidOperationException or NullReferenceException) { return new(SqlPlanStatus.UnknownOutcome); }
     }
     public async Task<SqlPlanResult> MaintainAsync(CompanyId company,FulfillmentId id,string version,
         Func<DbTransaction,PlannedFulfillment,CancellationToken,Task<PlannedFulfillment?>> change,CancellationToken ct=default)

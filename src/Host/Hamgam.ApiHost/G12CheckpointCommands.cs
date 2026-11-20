@@ -22,7 +22,7 @@ public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,st
 public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines);
 public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey);
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
-public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines);
+public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
 public sealed record DestinationRequest(string ExpectedVersion,string ContextBase64,string AddressBase64);
 public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt);
 public sealed record DeliveryRequest(string ExpectedVersion,string IdempotencyKey,string Receiver,DateTimeOffset OccurredAt);
@@ -44,7 +44,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     private IActionResult Result(string code,object? body=null) => code switch {
         "Success" when body is not null => Ok(body), "Success" => StatusCode(503,new { code="UnknownOutcome" }), "InvalidInput" => BadRequest(new { code }),
         "Unauthorized" => StatusCode(403,new { code }), "NotFound" or "RelationshipNotFound" => NotFound(new { code="NotFound" }),
-        "StaleConflict" or "IdempotencyConflict" or "DuplicateSource" or "IdentityConflict" or "DuplicateNumber" or "InProgress" => Conflict(new { code }),
+        "StaleConflict" or "IdempotencyConflict" or "CorrelationConflict" or "DuplicateSource" or "IdentityConflict" or "DuplicateNumber" or "InProgress" => Conflict(new { code }),
         "BusinessPrecondition" => UnprocessableEntity(new { code }),
         "UnknownOutcome" or "PersistenceOutcomeUnknown" => StatusCode(503,new { code="UnknownOutcome" }),
         _ => StatusCode(503,new { code="TechnicalFailure" }) };
@@ -190,10 +190,19 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     public async Task<IActionResult> Plan(PlanRequest request,CancellationToken ct)
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<PlanFulfillment>(); if(service is null) return Result("TechnicalFailure");
-        try { var lines=request.Lines.Select(l=>new FulfillmentAllocation(new(l.LineId),l.ProductOrSalesLineId,Quantity(l.Amount,l.Uom))).ToArray();
-            var r=await service.ExecuteAsync(new(request.SalesOrderId),new(request.ExpectedVersion),new(request.WarehouseId),lines,ct);
+        try { if(string.IsNullOrWhiteSpace(request.RequestKey) || request.Lines is null) return Result("InvalidInput"); var lines=request.Lines.Select(l=>new FulfillmentAllocation(new(l.LineId),l.ProductOrSalesLineId,Quantity(l.Amount,l.Uom))).ToArray();
+            var r=await service.ExecuteWithDestinationAsync(new(request.SalesOrderId),new(request.ExpectedVersion),new(request.WarehouseId),lines,null,ct,request.RequestKey);
             return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null?null:PlannedResult(r.Fulfillment,r.Version)); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("fulfillments/recover-create")]
+    public async Task<IActionResult> RecoverPlan(PlanRequest request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<PlanFulfillment>(); if(service is null) return Result("TechnicalFailure");
+        try { if(string.IsNullOrWhiteSpace(request.RequestKey) || request.Lines is null) return Result("InvalidInput"); var lines=request.Lines.Select(l=>new FulfillmentAllocation(new(l.LineId),l.ProductOrSalesLineId,Quantity(l.Amount,l.Uom))).ToArray();
+            var r=await service.ExecuteWithDestinationAsync(new(request.SalesOrderId),new(request.ExpectedVersion),new(request.WarehouseId),lines,null,ct,request.RequestKey,true);
+            return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null || !r.Replayed?null:PlannedResult(r.Fulfillment,r.Version));
+        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("fulfillments/{id}/destination")]
     public async Task<IActionResult> Destination(string id,DestinationRequest request,CancellationToken ct)
