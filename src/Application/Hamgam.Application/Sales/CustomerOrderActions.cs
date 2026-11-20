@@ -132,7 +132,7 @@ public sealed class CustomerOrderActions(IEffectiveContextAccessor? contexts, IS
                 expected = order.Accept(context.Actor, clock.GetUtcNow());
                 return new(CustomerOrderActionCode.Success, expected);
             }, ct);
-            if (result.Code == CustomerOrderActionCode.Success && (result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.State != CustomerOrderState.Accepted || result.Order.Acceptance is null || result.Order.Acceptance.Actor != context.Actor || (result.Replayed && decisionInvoked) || (!result.Replayed && (expected is null || !SameState(expected, result.Order))))) return new(CustomerOrderActionCode.UnknownOutcome);
+            if (result.Code == CustomerOrderActionCode.Success && (result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.State != CustomerOrderState.Accepted || result.Order.Acceptance is null || (result.Replayed && decisionInvoked) || (!result.Replayed && (result.Order.Acceptance.Actor != context.Actor || expected is null || !SameState(expected, result.Order))))) return new(CustomerOrderActionCode.UnknownOutcome);
             return result.Code == CustomerOrderActionCode.Success ? result : FailureOnly(result.Code);
         }
         catch (OperationCanceledException) { throw; }

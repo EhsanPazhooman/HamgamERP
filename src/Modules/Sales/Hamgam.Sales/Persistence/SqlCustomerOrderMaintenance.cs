@@ -1,7 +1,9 @@
 using System;
 using System.Data;
 using System.Data.Common;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Foundation.Contracts;
@@ -12,7 +14,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Hamgam.Sales.Persistence;
 
-public enum SqlMaintenanceStatus { Committed, NotFound, Stale, Rejected, InvalidReference, TechnicalFailure, UnknownOutcome }
+public enum SqlMaintenanceStatus { Committed, Replayed, IdempotencyConflict, NotFound, Stale, Rejected, InvalidReference, TechnicalFailure, UnknownOutcome }
 public sealed record SqlMaintenanceResult(SqlMaintenanceStatus Status, CustomerOrder? Order = null, CustomerOrderVersion? Version = null);
 
 // Unregistered candidate: reference validation must use the supplied transaction,
@@ -22,7 +24,7 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
 {
     // Replay, eligibility and result retention are supplied by approved owner
     // bindings and must use this transaction. This writer never chooses their policy.
-    public async Task<SqlMaintenanceResult> AcceptAsync(CompanyId company, CustomerOrderId id, CustomerOrderVersion version,
+    public async Task<SqlMaintenanceResult> AcceptAsync(CompanyId company, CustomerOrderId id, CustomerOrderVersion version, string idempotencyKey,
         Func<DbTransaction,CancellationToken,Task<bool>> begin,
         Func<CustomerOrder,CancellationToken,Task<CustomerOrder?>> decide,
         Func<DbTransaction,CustomerOrder,CancellationToken,Task<bool>> validate,
@@ -31,13 +33,28 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
         ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(version);
         ArgumentNullException.ThrowIfNull(begin); ArgumentNullException.ThrowIfNull(decide); ArgumentNullException.ThrowIfNull(validate); ArgumentNullException.ThrowIfNull(complete);
         if(string.IsNullOrWhiteSpace(version.OpaqueValue)) throw new ArgumentException("Version is required.",nameof(version));
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
         if(db.Database.CurrentTransaction is not null || db.ChangeTracker.Entries().Any()) throw new InvalidOperationException("An empty context without an active transaction is required.");
         var committing=false;
         try
         {
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct); var sql=tx.GetDbTransaction();
-            if(!await begin(sql,ct)) return new(SqlMaintenanceStatus.Rejected);
             var owner=InternalIdentityKeyV1.Encode(company.Value); var key=InternalIdentityKeyV1.Encode(id.Value);
+            var keyBytes=Encode(idempotencyKey); var requestBytes=Encode(id.Value,version.OpaqueValue); var keyHash=SHA256.HashData(keyBytes);
+            var prior=await db.AcceptanceRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==keyHash,ct);
+            if(prior is not null)
+            {
+                if(!prior.KeyBytes.SequenceEqual(keyBytes) || !prior.RequestBytes.SequenceEqual(requestBytes)) return new(SqlMaintenanceStatus.IdempotencyConflict);
+                if(!prior.OrderId.SequenceEqual(key) || prior.ResultVersion is not {Length:8}) return new(SqlMaintenanceStatus.UnknownOutcome);
+                var priorHeader=await db.Headers.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Id==key,ct);
+                if(priorHeader is null) return new(SqlMaintenanceStatus.UnknownOutcome);
+                var priorLines=await db.Lines.AsNoTracking().Where(x=>x.OrderId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
+                var priorFacts=await db.Facts.AsNoTracking().Where(x=>x.OrderId==key).ToArrayAsync(ct);
+                var restored=CustomerOrderReadMaterialMapper.Restore(SqlCustomerOrderReader.RestoreMaterial(priorHeader,priorLines,priorFacts));
+                if(restored.Order.State!=CustomerOrderState.Accepted || restored.Order.Acceptance is null) return new(SqlMaintenanceStatus.UnknownOutcome);
+                return new(SqlMaintenanceStatus.Replayed,restored.Order,new(Convert.ToBase64String(prior.ResultVersion)));
+            }
+            if(!await begin(sql,ct)) return new(SqlMaintenanceStatus.Rejected);
             var header=await db.Headers.SingleOrDefaultAsync(x=>x.Company==owner && x.Id==key,ct);
             if(header is null) return new(SqlMaintenanceStatus.NotFound);
             var lines=await db.Lines.Where(x=>x.OrderId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
@@ -60,6 +77,9 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
                 saved.Order.BusinessNumber!=accepted.BusinessNumber || saved.Order.Relationship!=accepted.Relationship || !saved.Order.Lines.SequenceEqual(accepted.Lines) || string.IsNullOrWhiteSpace(saved.Version.OpaqueValue))
                 throw new InvalidOperationException("Acceptance readback differs from the decision.");
             await complete(sql,saved.Order,saved.Version,ct);
+            var resultBytes=Convert.FromBase64String(saved.Version.OpaqueValue);
+            if(resultBytes.Length!=8) throw new InvalidOperationException("Invalid acceptance result version.");
+            db.AcceptanceRequests.Add(new SalesAcceptanceRequest { Company=owner,KeyHash=keyHash,KeyBytes=keyBytes,RequestBytes=requestBytes,OrderId=key,ResultVersion=resultBytes,CommittedAt=DateTimeOffset.UtcNow });
             await db.SaveChangesAsync(ct);
             committing=true; await tx.CommitAsync(ct);
             return new(SqlMaintenanceStatus.Committed,saved.Order,saved.Version);
@@ -68,6 +88,13 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
         catch(OperationCanceledException) when(!committing) { throw; }
         catch(Exception) { return new(committing?SqlMaintenanceStatus.UnknownOutcome:SqlMaintenanceStatus.TechnicalFailure); }
         finally { db.ChangeTracker.Clear(); }
+    }
+    // Versioned exact UTF-16 code-unit encoding avoids culture-dependent request matching.
+    internal static byte[] Encode(params string[] values)
+    {
+        using var stream=new MemoryStream(); using var writer=new BinaryWriter(stream);
+        writer.Write((byte)1); foreach(var value in values) { writer.Write(value.Length); foreach(var c in value) writer.Write((ushort)c); }
+        return stream.ToArray();
     }
     public async Task<SqlMaintenanceResult> ExecuteAsync(CompanyId company, CustomerOrderId id,
         CustomerOrderVersion version, Func<CustomerOrder, CancellationToken, Task<CustomerOrder?>> change,

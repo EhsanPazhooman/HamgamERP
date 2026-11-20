@@ -18,6 +18,7 @@ public sealed class SalesOrderPersistenceModelTests
         Assert.NotNull(db.Model.FindEntityType(typeof(SalesOrderFact)));
         Assert.NotNull(db.Model.FindEntityType(typeof(SalesNumberCounter)));
         Assert.NotNull(db.Model.FindEntityType(typeof(SalesCreateRequest)));
+        Assert.NotNull(db.Model.FindEntityType(typeof(SalesAcceptanceRequest)));
     }
 
     [Fact]
@@ -25,7 +26,7 @@ public sealed class SalesOrderPersistenceModelTests
     {
         using var db = new SalesOrderPersistenceDesignTimeFactory().CreateDbContext([]);
         var sql = db.GetService<IMigrator>().GenerateScript();
-        foreach (var name in new[] { "[sales].[CustomerOrders]", "[sales].[CustomerOrderLines]", "[sales].[CustomerOrderHistory]", "[sales].[CustomerOrderNumberCounters]", "[sales].[CustomerOrderCreateRequests]", "[sales].[__EFMigrationsHistory]" }) Assert.Contains(name, sql);
+        foreach (var name in new[] { "[sales].[CustomerOrders]", "[sales].[CustomerOrderLines]", "[sales].[CustomerOrderHistory]", "[sales].[CustomerOrderNumberCounters]", "[sales].[CustomerOrderCreateRequests]", "[sales].[CustomerOrderAcceptanceRequests]", "[sales].[__EFMigrationsHistory]" }) Assert.Contains(name, sql);
         Assert.DoesNotContain("DROP TABLE", sql, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("DELETE FROM", sql, StringComparison.OrdinalIgnoreCase);
     }
@@ -41,5 +42,13 @@ public sealed class SalesOrderPersistenceModelTests
         var counter = new SalesNumberCounter { Company = [1], LastNumber = 5 };
         db.Attach(counter); counter.LastNumber = 4;
         Assert.Throws<InvalidOperationException>(() => db.SaveChanges());
+    }
+    [Fact]
+    public void Acceptance_replay_evidence_cannot_be_deleted()
+    {
+        using var db = new SalesOrderPersistenceDesignTimeFactory().CreateDbContext([]);
+        var evidence=new SalesAcceptanceRequest { Company=[1],KeyHash=new byte[32],KeyBytes=[2],RequestBytes=[3],OrderId=[4],ResultVersion=new byte[8] };
+        db.Attach(evidence); db.Remove(evidence);
+        Assert.Throws<InvalidOperationException>(()=>db.SaveChanges());
     }
 }

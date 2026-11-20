@@ -23,6 +23,40 @@ namespace Hamgam.Sales.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.SalesAcceptanceRequest", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<DateTimeOffset>("CommittedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("OrderId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("RequestBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("ResultVersion")
+                        .IsRequired()
+                        .HasColumnType("binary(8)");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.HasIndex("OrderId");
+
+                    b.ToTable("CustomerOrderAcceptanceRequests", "sales");
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesCommitmentLineRow", b =>
                 {
                     b.Property<byte[]>("OrderId")
@@ -345,6 +379,15 @@ namespace Hamgam.Sales.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("CustomerOrderLines", "sales");
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.SalesAcceptanceRequest", b =>
+                {
+                    b.HasOne("Hamgam.Sales.Persistence.SalesOrderHeader", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesCommitmentLineRow", b =>

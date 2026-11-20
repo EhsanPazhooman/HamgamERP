@@ -12,6 +12,12 @@ using Xunit;
 
 public sealed class SqlCustomerOrderMaintenanceTests
 {
+    [Fact] public void Acceptance_request_encoding_preserves_field_boundaries_and_exact_code_units()
+    {
+        Assert.Equal(SqlCustomerOrderMaintenance.Encode("order","version"),SqlCustomerOrderMaintenance.Encode("order","version"));
+        Assert.NotEqual(SqlCustomerOrderMaintenance.Encode("ab","c"),SqlCustomerOrderMaintenance.Encode("a","bc"));
+        Assert.NotEqual(SqlCustomerOrderMaintenance.Encode("order","A"),SqlCustomerOrderMaintenance.Encode("order","a"));
+    }
     private sealed record Context(ActorId Actor,CompanyId Company) : IEffectiveContext;
     private sealed class ForeignContext : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct)=>ValueTask.FromResult<IEffectiveContext?>(new Context(new("actor"),new("other"))); }
     private sealed class UnusedAcceptance : ICustomerOrderAcceptanceCoordinator
@@ -63,7 +69,7 @@ public sealed class SqlCustomerOrderMaintenanceTests
     {
         var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer("Server=unused;Database=unused").AddInterceptors(new RefuseConnection()).Options;
         await using var db=new SalesOrderPersistenceContext(options); var called=false;
-        var result=await new SqlCustomerOrderMaintenance(db).AcceptAsync(new("company"),new("order"),new("version"),
+        var result=await new SqlCustomerOrderMaintenance(db).AcceptAsync(new("company"),new("order"),new("version"),"key",
             (tx,ct)=>{ called=true; return Task.FromResult(true); },
             (order,ct)=>{ called=true; return Task.FromResult<Hamgam.Sales.Domain.CustomerOrder?>(order); },
             (tx,order,ct)=>{ called=true; return Task.FromResult(true); },

@@ -13,6 +13,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
     internal DbSet<SalesOrderLine> Lines => Set<SalesOrderLine>();
     internal DbSet<SalesNumberCounter> Counters => Set<SalesNumberCounter>();
     internal DbSet<SalesCreateRequest> Requests => Set<SalesCreateRequest>();
+    internal DbSet<SalesAcceptanceRequest> AcceptanceRequests => Set<SalesAcceptanceRequest>();
     internal DbSet<SalesOrderFact> Facts => Set<SalesOrderFact>();
     internal DbSet<SalesDraftHeader> DraftHeaders => Set<SalesDraftHeader>();
     internal DbSet<SalesDraftLine> DraftLines => Set<SalesDraftLine>();
@@ -50,6 +51,12 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         r.Property(x => x.OrderId).HasColumnType("varbinary(258)").IsRequired();
         r.Property(x => x.OriginalVersion).HasColumnType("binary(8)");
         r.HasOne<SalesOrderHeader>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+        var ar = model.Entity<SalesAcceptanceRequest>();
+        ar.ToTable("CustomerOrderAcceptanceRequests"); ar.HasKey(x => new { x.Company, x.KeyHash });
+        ar.Property(x => x.Company).HasColumnType("varbinary(258)"); ar.Property(x => x.KeyHash).HasColumnType("binary(32)");
+        ar.Property(x => x.KeyBytes).HasColumnType("varbinary(max)").IsRequired(); ar.Property(x => x.RequestBytes).HasColumnType("varbinary(max)").IsRequired();
+        ar.Property(x => x.OrderId).HasColumnType("varbinary(258)").IsRequired(); ar.Property(x => x.ResultVersion).HasColumnType("binary(8)").IsRequired();
+        ar.HasOne<SalesOrderHeader>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
         var f = model.Entity<SalesOrderFact>();
         f.ToTable("CustomerOrderHistory", t => t.HasCheckConstraint("CK_CustomerOrderHistory_State", "[State] IN (1,2)"));
         f.HasKey(x => x.Id); f.Property(x => x.OrderId).HasColumnType("varbinary(258)").IsRequired();
@@ -102,6 +109,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         ChangeTracker.DetectChanges();
         if (ChangeTracker.Entries<SalesOrderFact>().Any(e => e.State is EntityState.Modified or EntityState.Deleted) ||
             ChangeTracker.Entries<SalesCreateRequest>().Any(e => e.State is EntityState.Modified or EntityState.Deleted) ||
+            ChangeTracker.Entries<SalesAcceptanceRequest>().Any(e => e.State is EntityState.Modified or EntityState.Deleted) ||
             ChangeTracker.Entries<SalesOrderHeader>().Any(e => e.State == EntityState.Deleted ||
                 (e.State == EntityState.Modified && (e.Property(x => x.Company).IsModified || e.Property(x => x.NumberSequence).IsModified))))
             throw new InvalidOperationException("Order number ownership, history and creation outcomes are immutable.");
@@ -129,6 +137,7 @@ internal sealed class SalesOrderHeader { public byte[] Id { get; set; } = []; pu
 internal sealed class SalesOrderLine { public byte[] OrderId { get; set; } = []; public int Position { get; set; } public byte[] LineId { get; set; } = []; public byte[] Product { get; set; } = []; public byte[] Uom { get; set; } = []; public byte[] QuantityBits { get; set; } = []; }
 internal sealed class SalesNumberCounter { public byte[] Company { get; set; } = []; public long LastNumber { get; set; } }
 internal sealed class SalesCreateRequest { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] OrderId { get; set; } = []; public byte[]? OriginalVersion { get; set; } public DateTimeOffset CommittedAt { get; set; } }
+internal sealed class SalesAcceptanceRequest { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] OrderId { get; set; } = []; public byte[] ResultVersion { get; set; } = []; public DateTimeOffset CommittedAt { get; set; } }
 internal sealed class SalesOrderFact { public long Id { get; set; } public byte[] OrderId { get; set; } = []; public int State { get; set; } public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } public string? Reason { get; set; } }
 internal sealed class SalesDraftHeader { public byte[] Id { get; set; } = []; public byte[] Company { get; set; } = []; public string Number { get; set; } = ""; public byte[] NumberKeyHash { get; set; } = []; public int SourceKind { get; set; } public byte[]? SourceOrder { get; set; } public byte[] Relationship { get; set; } = []; public int State { get; set; } public byte[] Version { get; set; } = []; }
 internal sealed class SalesDraftLine { public byte[] OrderId { get; set; } = []; public byte[] LineId { get; set; } = []; public int Position { get; set; } public byte[]? SourceLine { get; set; } public byte[] Product { get; set; } = []; public byte[] Uom { get; set; } = []; public byte[] QuantityBits { get; set; } = []; public byte[]? PriceBits { get; set; } public string? Currency { get; set; } }
