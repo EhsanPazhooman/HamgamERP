@@ -52,7 +52,7 @@ public sealed class CustomerOrderLifecycleTests
     // Test-only serialized model: it does not establish SQL concurrency or durable replay.
     private sealed class Store : ICustomerOrderStore, ICustomerOrderReader, ICustomerOrderMaintenanceTransaction, ICustomerOrderAcceptanceTransaction
     {
-        public CustomerOrder? Order; public int Version = 1; public bool Malformed; public bool Unknown; public bool Leak; public int Calls;
+        public CustomerOrder? Order; public int Version = 1; public bool Malformed; public bool Unknown; public bool Leak; public bool OmitAcceptanceVersion; public int Calls;
         private readonly Dictionary<string, (CustomerOrderId Id, CustomerOrderVersion Version, CustomerOrderActionResult Result)> outcomes = new();
         public ValueTask<CreateOrderStoreResult> TryCreateAsync(CustomerOrder o, CancellationToken ct) { Order = o; return ValueTask.FromResult(CreateOrderStoreResult.Created); }
         public ValueTask<CustomerOrder?> FindByIdAsync(CompanyId c, CustomerOrderId id, CancellationToken ct) => ValueTask.FromResult(Order?.Company == c && Order.Id == id ? Order : null);
@@ -75,7 +75,7 @@ public sealed class CustomerOrderLifecycleTests
             var scoped = c.Value + ":" + key;
             if (outcomes.TryGetValue(scoped, out var previous)) return previous.Id == id && previous.Version == version ? previous.Result with { Replayed = true } : new(CustomerOrderActionCode.IdempotencyConflict);
             var result = await ExecuteAsync(c, id, version, action, ct);
-            if (result.Code == CustomerOrderActionCode.Success) outcomes[scoped] = (id, version, result);
+            if (result.Code == CustomerOrderActionCode.Success) { result=result with { Version=OmitAcceptanceVersion ? null : new(Version.ToString()) }; outcomes[scoped] = (id, version, result); }
             return result;
         }
     }
@@ -87,6 +87,15 @@ public sealed class CustomerOrderLifecycleTests
         public CreateEmptyCustomerOrder Create() => new(Access, Auth, Party, Issuer, new Ids(), Store, Products);
     }
     private static CustomerOrderLine Line(string id, decimal amount = 1) => new(new(id), new("product"), new(amount, new("unit")));
+    [Fact] public async Task Acceptance_without_authoritative_version_remains_unknown()
+    {
+        var f=new Fixture(); var ct=TestContext.Current.CancellationToken;
+        await f.Create().ExecuteAsync(new("rel"),new[] { Line("line") },ct);
+        f.Store.OmitAcceptanceVersion=true;
+        var result=await f.Actions(new Prerequisites(true)).AcceptAsync(new("order"),new("1"),"key",ct);
+        Assert.Equal(CustomerOrderActionCode.UnknownOutcome,result.Code);
+        Assert.Null(result.Order);
+    }
     [Fact] public async Task Populated_create_preserves_independent_repeated_product_lines_and_reads()
     {
         var f = new Fixture(); var ct = TestContext.Current.CancellationToken;
