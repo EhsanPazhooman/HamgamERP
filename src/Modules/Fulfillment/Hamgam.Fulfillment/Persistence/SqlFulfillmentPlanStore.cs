@@ -22,6 +22,7 @@ public sealed record SqlPlanResult(SqlPlanStatus Status, PlannedFulfillment? Pla
 public sealed record FulfillmentPlanCreation(PlannedFulfillment Plan, byte[] NumberKeyHash);
 public sealed record FulfillmentNumberAllocation(FulfillmentBusinessNumber Number,byte[] NumberKeyHash);
 public sealed record FulfillmentDepartureMaterial(PlannedFulfillment Fulfillment,FulfillmentAllocation Line,string Version,bool InProgress);
+public sealed record FulfillmentPlanningHistory(IReadOnlyList<PlannedFulfillment> Open, IReadOnlyList<SuccessfulDelivery> Delivered);
 
 // All source/capacity/warehouse/number checks supplied by the caller must use the
 // supplied transaction and remain valid until commit. Not a security boundary.
@@ -104,6 +105,33 @@ public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
             if(plan.Cancellation is null) plans.Add(plan);
         }
         return plans.AsReadOnly();
+    }
+    // Read only after the source lock is held. Reconcile completed plans with their
+    // immutable delivery and document before using them as capacity evidence.
+    public async Task<FulfillmentPlanningHistory> ReadPlanningHistoryAsync(DbTransaction transaction,CompanyId company,string salesOrderId,FulfillmentId? exclude,CancellationToken ct)
+    {
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable)
+            throw new InvalidOperationException("The active Fulfillment serializable transaction is required.");
+        var owner=Key(company.Value); var source=Key(salesOrderId);
+        var headers=await db.Plans.AsNoTracking().Where(x=>x.Company==owner && x.SalesOrderId==source).ToArrayAsync(ct);
+        var open=new List<PlannedFulfillment>(); var delivered=new List<SuccessfulDelivery>();
+        foreach(var header in headers)
+        {
+            var id=new FulfillmentId(Unkey(header.Id));
+            var result=await ReadInsideAsync(company,id,ct);
+            if(result.Plan is null || result.State is null) throw new InvalidOperationException("Fulfillment history is incomplete.");
+            if(result.State==FulfillmentStoredState.Completed)
+            {
+                var material=await ReadDeliveryInsideAsync(company,id.Value,0,ct);
+                if(material is null) throw new InvalidOperationException("Completed Fulfillment has no delivery.");
+                delivered.Add(material.Delivery);
+            }
+            else if(result.State is FulfillmentStoredState.Planned or FulfillmentStoredState.InProgress)
+            {
+                if(exclude is null || id!=exclude) open.Add(result.Plan);
+            }
+        }
+        return new(open.AsReadOnly(),delivered.AsReadOnly());
     }
     public async Task<SqlPlanResult> CreateAsync(CompanyId company,string salesOrderId,
         Func<DbTransaction,CancellationToken,Task<FulfillmentPlanCreation?>> decide,CancellationToken ct=default)

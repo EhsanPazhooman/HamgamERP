@@ -81,6 +81,9 @@ builder.Services.AddScoped(services => {
 });
 builder.Services.AddDbContext<FulfillmentDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddScoped<SqlFulfillmentPlanStore>();
+builder.Services.AddScoped<IFulfillmentPlanningOwnerCoordinator>(services => new SqlFulfillmentPlanningCoordinator(
+    services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetRequiredService<ISalesDraftReferenceValidator>(),
+    services.GetService<ISalesTerminationCoverageReader>()));
 builder.Services.AddScoped<SqlStockDepartureStore>();
 builder.Services.AddScoped(services => {
     var replay=services.GetService<IFulfillmentCancellationCoordinator>();
