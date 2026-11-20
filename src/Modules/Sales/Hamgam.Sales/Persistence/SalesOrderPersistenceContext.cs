@@ -21,6 +21,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
     internal DbSet<SalesDraftNumberCounter> DraftNumberCounters => Set<SalesDraftNumberCounter>();
     internal DbSet<SalesCommitmentRow> Commitments => Set<SalesCommitmentRow>();
     internal DbSet<SalesCommitmentLineRow> CommitmentLines => Set<SalesCommitmentLineRow>();
+    internal DbSet<SalesCheckpointCoverageRow> CheckpointCoverage => Set<SalesCheckpointCoverageRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -108,6 +109,12 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         fact.Property(x => x.Uom).HasColumnType("varbinary(258)").IsRequired(); fact.Property(x => x.QuantityBits).HasColumnType("binary(16)").IsRequired();
         fact.Property(x => x.PriceBits).HasColumnType("binary(16)").IsRequired(); fact.Property(x => x.Currency).IsRequired();
         fact.HasOne<SalesCommitmentRow>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+        var coverage = model.Entity<SalesCheckpointCoverageRow>();
+        coverage.ToTable("CheckpointCommitmentCoverage"); coverage.HasKey(x => x.OrderId);
+        coverage.Property(x => x.OrderId).HasColumnType("varbinary(258)");
+        coverage.Property(x => x.Version).HasColumnType("binary(8)").IsRequired();
+        coverage.Property(x => x.SnapshotHash).HasColumnType("binary(32)").IsRequired();
+        coverage.HasOne<SalesCommitmentRow>().WithOne().HasForeignKey<SalesCheckpointCoverageRow>(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
     }
 
     private void ValidateImmutability()
@@ -134,6 +141,8 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         if (ChangeTracker.Entries<SalesCommitmentRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted) ||
             ChangeTracker.Entries<SalesCommitmentLineRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
             throw new InvalidOperationException("Sales commitment facts are immutable.");
+        if (ChangeTracker.Entries<SalesCheckpointCoverageRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
+            throw new InvalidOperationException("Checkpoint commitment coverage is immutable.");
     }
     public override int SaveChanges(bool acceptAllChangesOnSuccess) { ValidateImmutability(); return base.SaveChanges(acceptAllChangesOnSuccess); }
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
@@ -152,3 +161,4 @@ internal sealed class SalesDraftLine { public byte[] OrderId { get; set; } = [];
 internal sealed class SalesDraftNumberCounter { public byte[] Company { get; set; } = []; public long LastNumber { get; set; } }
 internal sealed class SalesCommitmentRow { public byte[] OrderId { get; set; } = []; public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } public int PartyKind { get; set; } public byte[] PartyId { get; set; } = []; }
 internal sealed class SalesCommitmentLineRow { public byte[] OrderId { get; set; } = []; public byte[] LineId { get; set; } = []; public byte[]? SourceLine { get; set; } public byte[] Product { get; set; } = []; public byte[] QuantityBits { get; set; } = []; public byte[] Uom { get; set; } = []; public byte[] PriceBits { get; set; } = []; public string Currency { get; set; } = ""; public int ProductKind { get; set; } }
+internal sealed class SalesCheckpointCoverageRow { public byte[] OrderId { get; set; } = []; public byte[] Version { get; set; } = []; public byte[] SnapshotHash { get; set; } = []; }

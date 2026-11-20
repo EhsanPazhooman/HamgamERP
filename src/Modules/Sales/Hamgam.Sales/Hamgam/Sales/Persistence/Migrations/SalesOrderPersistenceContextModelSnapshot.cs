@@ -57,6 +57,24 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.ToTable("CustomerOrderAcceptanceRequests", "sales");
                 });
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.SalesCheckpointCoverageRow", b =>
+                {
+                    b.Property<byte[]>("OrderId")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("SnapshotHash")
+                        .IsRequired()
+                        .HasColumnType("binary(32)");
+
+                    b.Property<byte[]>("Version")
+                        .IsRequired()
+                        .HasColumnType("binary(8)");
+
+                    b.HasKey("OrderId");
+
+                    b.ToTable("CheckpointCommitmentCoverage", "sales");
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesCommitmentLineRow", b =>
                 {
                     b.Property<byte[]>("OrderId")
@@ -421,6 +439,15 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.HasOne("Hamgam.Sales.Persistence.SalesOrderHeader", null)
                         .WithMany()
                         .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.SalesCheckpointCoverageRow", b =>
+                {
+                    b.HasOne("Hamgam.Sales.Persistence.SalesCommitmentRow", null)
+                        .WithOne()
+                        .HasForeignKey("Hamgam.Sales.Persistence.SalesCheckpointCoverageRow", "OrderId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

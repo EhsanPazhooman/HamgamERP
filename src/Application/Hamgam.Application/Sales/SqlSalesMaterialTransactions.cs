@@ -211,6 +211,12 @@ public sealed class SqlCommitSalesOrderTransaction(SalesOrderPersistenceContext 
             var saved = await drafts.ReadSavedAsync(company, id, ct);
             if (!SalesOrderFacts.Equal(after, saved.Order) || string.IsNullOrWhiteSpace(saved.Version)) throw new InvalidOperationException("Inconsistent commitment readback.");
             var resultVersion = new SalesOrderVersion(saved.Version);
+            // This certificate covers only this bounded Good-only lifecycle. Any
+            // future termination or finalization writer must advance the Sales
+            // header version in its transaction before recording its facts.
+            if (saved.Order!.Commitment!.Lines.All(x => x.ProductKind == CommittedProductKind.Good))
+                db.CheckpointCoverage.Add(new SalesCheckpointCoverageRow { OrderId=orderId, Version=Convert.FromBase64String(saved.Version),
+                    SnapshotHash=SHA256.HashData(SqlSalesMaterialReplayStore.CaptureSnapshot(saved.Order)) });
             await replay.CompleteAsync(sql, SalesMaterialAction.Commit, company, actor, id.Value, version.OpaqueValue, key, saved.Order!, resultVersion, ct);
             await db.SaveChangesAsync(ct);
             committing = true; await tx.CommitAsync(ct);
