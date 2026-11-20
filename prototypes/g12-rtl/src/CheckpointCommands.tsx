@@ -21,7 +21,7 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
       const response=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});
       if(response.ok) {
         const body=await response.json() as {actions?:unknown};
-        if(Array.isArray(body?.actions) && body.actions.every(a=>a==='create' || a==='accept' || a==='destination'))
+        if(Array.isArray(body?.actions) && body.actions.every(a=>a==='create' || a==='accept' || a==='destination' || a==='deliver'))
           return new CheckpointHttpCommands(send,new Set<CheckpointAction>(body.actions));
       }
     } catch { /* An unavailable capability source grants nothing. */ }

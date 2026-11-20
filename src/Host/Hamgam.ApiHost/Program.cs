@@ -110,7 +110,7 @@ builder.Services.AddScoped(services => new ChangeFulfillmentDestination(services
     services.GetService<IDestinationChangeAuthorizer>(), services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetService<TimeProvider>() ?? TimeProvider.System));
 
 var configured=DevelopmentCustomerOrderSecurity.TryLoad(builder.Configuration,builder.Environment.IsDevelopment(),out var demoSecurity,out var demoDiagnostic);
-var createEnabled=false; var acceptEnabled=false; var destinationEnabled=false;
+var createEnabled=false; var acceptEnabled=false; var destinationEnabled=false; var deliveryEnabled=false;
 if(configured && demoSecurity is not null)
 {
     // The approved checkpoint binding is available only with both explicitly
@@ -127,7 +127,10 @@ if(configured && demoSecurity is not null)
     // A separate owner-supplied authorizer is mandatory. SAL-01/SAL-04 grants
     // never imply permission to change a Fulfillment destination.
     destinationEnabled=Has(typeof(IDestinationChangeAuthorizer)) && !string.IsNullOrWhiteSpace(connectionString);
-    if(createEnabled || acceptEnabled || destinationEnabled)
+    // Delivery requires an independently supplied action authorizer and the
+    // owner binding responsible for replay, numbering and historical facts.
+    deliveryEnabled=Has(typeof(IDeliveryAuthorizer)) && Has(typeof(IFulfillmentDeliveryCoordinator)) && Has(typeof(IHistoricalDestinationAuthority)) && !string.IsNullOrWhiteSpace(connectionString);
+    if(createEnabled || acceptEnabled || destinationEnabled || deliveryEnabled)
     {
         builder.Services.AddSingleton<IExternalActorDirectory>(demoSecurity);
         builder.Services.AddSingleton<IInstanceCompanyResolver>(demoSecurity);
@@ -140,7 +143,7 @@ if(configured && demoSecurity is not null)
 var app = builder.Build();
 if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentUom:Enabled"],out var uomRequested) && uomRequested && !uomConfigured)
     app.Logger.LogWarning("{Diagnostic}",uomDiagnostic);
-if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var demoRequested) && demoRequested && (!configured || (!createEnabled && !acceptEnabled && !destinationEnabled)))
+if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var demoRequested) && demoRequested && (!configured || (!createEnabled && !acceptEnabled && !destinationEnabled && !deliveryEnabled)))
     app.Logger.LogWarning("{Diagnostic}",demoDiagnostic);
 if (args.Contains("--customer-order-create", StringComparer.Ordinal))
 {
@@ -159,7 +162,7 @@ if (args.Contains("--verify-database", StringComparer.Ordinal))
     Environment.ExitCode = await DatabaseVerification.RunAsync(app.Services);
     return;
 }
-if(createEnabled || acceptEnabled || destinationEnabled)
+if(createEnabled || acceptEnabled || destinationEnabled || deliveryEnabled)
 {
     app.UseRouting(); app.UseAuthentication();
 #pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
@@ -172,6 +175,7 @@ if(createEnabled || acceptEnabled || destinationEnabled)
                 if(createEnabled && await security.CanCreateCustomerOrderAsync(context,ct)) actions.Add("create");
                 if(acceptEnabled && await security.CanAcceptAsync(context,ct)) actions.Add("accept");
                 if(destinationEnabled && await http.RequestServices.GetRequiredService<IDestinationChangeAuthorizer>().CanChangeDestinationAsync(context,ct)) actions.Add("destination");
+                if(deliveryEnabled && await http.RequestServices.GetRequiredService<IDeliveryAuthorizer>().CanDeliverAsync(context,ct)) actions.Add("deliver");
                 return Results.Ok(new { actions });
             } catch(OperationCanceledException) { throw; } catch(Exception) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
         });
@@ -183,6 +187,8 @@ if(createEnabled || acceptEnabled || destinationEnabled)
             await AuthenticatedCommand(http,ct,controller=>controller.Accept(id,request,ct)));
         if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/destination",async (HttpContext http,string id,DestinationRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Destination(id,request,ct)));
+        if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/delivery",async (HttpContext http,string id,DeliveryRequest request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.Deliver(id,request,ct)));
     });
 #pragma warning restore ASP0014
 }

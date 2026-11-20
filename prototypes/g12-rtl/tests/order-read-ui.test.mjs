@@ -46,7 +46,7 @@ test('derivation exposes actual source-line identities and rejects incomplete pr
 test('checkpoint capability discovery grants only server-authorized G07 actions',async()=>{
   const enabled=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','accept']}));
   assert.equal(enabled.enabled('create'),true);assert.equal(enabled.enabled('accept'),true);assert.equal(enabled.enabled('depart'),false);
-  const invalid=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','deliver']}));assert.equal(invalid.enabled('create'),false);
+  const invalid=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','depart']}));assert.equal(invalid.enabled('create'),false);
   const unavailable=await CheckpointHttpCommands.fromAuthorizedHost(async()=>new Response('',{status:503}));assert.equal(unavailable.enabled('accept'),false);
 });
 test('destination capability requires an explicit server grant',async()=>{
@@ -54,6 +54,12 @@ test('destination capability requires an explicit server grant',async()=>{
   assert.equal(granted.enabled('destination'),true);assert.equal(granted.enabled('create'),false);
   const absent=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create']}));
   assert.equal(absent.enabled('destination'),false);
+});
+test('delivery capability requires an explicit server grant',async()=>{
+  const granted=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['deliver']}));
+  assert.equal(granted.enabled('deliver'),true);assert.equal(granted.enabled('destination'),false);
+  const absent=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create']}));
+  assert.equal(absent.enabled('deliver'),false);
 });
 test('orders workspace connects only host-authorized G07 actions',async()=>{
   const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async commandTransport(path){assert.equal(path,'/candidate/checkpoint/capabilities');return Response.json({actions:['create','accept']});}};
