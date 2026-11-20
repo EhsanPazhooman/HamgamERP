@@ -83,6 +83,7 @@ builder.Services.AddScoped(services => {
     ICommitSalesOrderTransaction? tx=replay is not null && guard is not null ? new SqlCommitSalesOrderTransaction(services.GetRequiredService<SalesOrderPersistenceContext>(),services.GetRequiredService<SqlSalesDraftStore>(),replay,guard) : null;
     return new CommitSalesOrder(services.GetService<IEffectiveContextAccessor>(),services.GetService<ICommitSalesOrderAuthorizer>(),services.GetRequiredService<ICustomerRelationshipStore>(),services.GetRequiredService<IProductStore>(),services.GetService<ISalesCommitPrerequisites>(),tx,services.GetService<TimeProvider>() ?? TimeProvider.System,services.GetRequiredService<ICustomerOrderReader>());
 });
+builder.Services.AddScoped(s=>new RecoverSalesCommitment(s.GetService<IEffectiveContextAccessor>(),s.GetService<ICommitSalesOrderAuthorizer>(),s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetService<ISalesMaterialReplayStore>()));
 builder.Services.AddDbContext<FulfillmentDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddScoped<SqlFulfillmentPlanStore>();
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
@@ -216,7 +217,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(commitEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/commit",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Commit(id,request,ct)));
         if(commitEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-commit",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
-            await AuthenticatedCommand(http,ct,controller=>controller.Commit(id,request,ct)));
+            await AuthenticatedCommand(http,ct,controller=>controller.RecoverCommit(id,request,ct)));
         if(planEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments",async (HttpContext http,PlanRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Plan(request,ct)));
         if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/destination",async (HttpContext http,string id,DestinationRequest request,CancellationToken ct) =>

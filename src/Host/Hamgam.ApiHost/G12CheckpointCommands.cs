@@ -152,6 +152,13 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
+    [HttpPost("sales-orders/{id}/recover-commit")]
+    public async Task<IActionResult> RecoverCommit(string id,VersionedCommand request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<RecoverSalesCommitment>(); if(service is null) return Result("TechnicalFailure");
+        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
     [HttpPost("sales-orders/{id}/line-price")]
     public async Task<IActionResult> SetPrice(string id,SalesPriceRequest request,CancellationToken ct)
     {
