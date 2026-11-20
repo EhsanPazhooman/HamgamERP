@@ -61,6 +61,12 @@ test('delivery capability requires an explicit server grant',async()=>{
   const absent=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create']}));
   assert.equal(absent.enabled('deliver'),false);
 });
+test('derivation capability requires an explicit server grant',async()=>{
+  const granted=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['derive']}));
+  assert.equal(granted.enabled('derive'),true);assert.equal(granted.enabled('commit'),false);
+  const absent=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['accept']}));
+  assert.equal(absent.enabled('derive'),false);
+});
 test('orders workspace connects only host-authorized G07 actions',async()=>{
   const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async commandTransport(path){assert.equal(path,'/candidate/checkpoint/capabilities');return Response.json({actions:['create','accept']});}};
   render(React.createElement(App,{orderReads:reads}));
