@@ -105,7 +105,7 @@ public class SequentialDepartureTests
         {
             if (outcomes.TryGetValue(key, out var old)) return old.Version == v.OpaqueValue && old.Amount == q.Amount && old.When == when ? old.Result with { Replayed = true } : new(DepartureCode.IdempotencyConflict);
             if (v.OpaqueValue != $"v{Version}") return new(DepartureCode.StaleConflict);
-            var facts = new DepartureOwnerFacts(Plan?.Company ?? c, Plan?.Id ?? f, Plan?.Lines[0].Id ?? l, Source?.Commitment?.Lines[0].Product.Value ?? "good", Plan?.WarehouseId ?? wh, true, Plan?.Lines[0].Quantity ?? Q(10), Q(Departed), Q(OnHand), ReservationPolicy.Optional, [], new($"d{Version}"));
+            var facts = new DepartureOwnerFacts(Plan?.Company ?? c, Plan?.Id ?? f, Plan?.Lines[0].Id ?? l, Source?.Commitment?.Lines[0].Product.Value ?? "good", Plan?.WarehouseId ?? wh, true, Plan?.Lines[0].Quantity ?? Q(10), Q(Departed), Q(OnHand), ReservationPolicy.Optional, [], new($"d{Version}"), DestinationReady: true);
             var r = await decide(facts, ct); if (r.Code != DepartureCode.Success) return r;
             Departed += q.Amount; OnHand -= q.Amount; Writes++; Version++;
             var recorded = r with { Version = new($"v{Version}") }; outcomes.Add(key, (v.OpaqueValue, q.Amount, when, recorded)); return recorded;

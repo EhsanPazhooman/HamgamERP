@@ -69,14 +69,16 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
         try
         {
             StockDeparture? expected = null; var invocations = 0;
-            var result = await transaction.ExecuteAsync(context.Company, context.Actor, fulfillment, line, version, key, warehouse, quantity, occurrence, requested, async (facts, token) =>
+            var result = await transaction.ExecuteAsync(context.Company, context.Actor, fulfillment, line, version, key, warehouse, quantity, occurrence, requested, (facts, token) =>
             {
                 Interlocked.Increment(ref invocations);
-                if (facts is null || facts.Company != context.Company || facts.Fulfillment != fulfillment || facts.Line != line) return new(DepartureCode.NotFound);
-                if (!facts.Executable || facts.WarehouseId != warehouse) return new(DepartureCode.BusinessPrecondition);
-                var ready = facts.DestinationReady ?? await destination.HasCompleteSnapshotAsync(context.Company, fulfillment, token);
-                if (ready is null || facts.Policy is null || facts.Reservations is null) return new(DepartureCode.TechnicalFailure);
-                if (ready != true || facts.Policy is not ReservationPolicy.Required and not ReservationPolicy.Optional) return new(DepartureCode.BusinessPrecondition);
+                if (facts is null || facts.Company != context.Company || facts.Fulfillment != fulfillment || facts.Line != line) return ValueTask.FromResult(new DepartureResult(DepartureCode.NotFound));
+                if (!facts.Executable || facts.WarehouseId != warehouse) return ValueTask.FromResult(new DepartureResult(DepartureCode.BusinessPrecondition));
+                // A detached read cannot establish that destination remains valid
+                // until stock and Fulfillment changes commit together.
+                var ready = facts.DestinationReady;
+                if (ready is null || facts.Policy is null || facts.Reservations is null) return ValueTask.FromResult(new DepartureResult(DepartureCode.TechnicalFailure));
+                if (ready != true || facts.Policy is not ReservationPolicy.Required and not ReservationPolicy.Optional) return ValueTask.FromResult(new DepartureResult(DepartureCode.BusinessPrecondition));
                 try
                 {
                     _ = DepartureAmounts.Calculate(facts.Allocated, facts.Departed, facts.OnHand, quantity);
@@ -85,11 +87,11 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
                         facts.Reservations.Select(x => x.Id).Distinct(StringComparer.Ordinal).Count() != facts.Reservations.Count ||
                         requested.Any(x => !facts.Reservations.Any(r => r.Id == x.ReservationId && r.Remaining.Uom == x.Quantity.Uom && r.Remaining.Amount >= x.Quantity.Amount)) ||
                         (facts.Policy == ReservationPolicy.Required && requested.Sum(x => x.Quantity.Amount) != quantity.Amount))
-                    { expected = null; return new(DepartureCode.BusinessPrecondition); }
-                    return new(DepartureCode.Success, expected, InProgress: true);
+                    { expected = null; return ValueTask.FromResult(new DepartureResult(DepartureCode.BusinessPrecondition)); }
+                    return ValueTask.FromResult(new DepartureResult(DepartureCode.Success, expected, InProgress: true));
                 }
-                catch (ArgumentException) { expected = null; return new(DepartureCode.InvalidInput); }
-                catch (InvalidOperationException) { expected = null; return new(DepartureCode.BusinessPrecondition); }
+                catch (ArgumentException) { expected = null; return ValueTask.FromResult(new DepartureResult(DepartureCode.InvalidInput)); }
+                catch (InvalidOperationException) { expected = null; return ValueTask.FromResult(new DepartureResult(DepartureCode.BusinessPrecondition)); }
             }, ct);
             if (result is null) return new(DepartureCode.UnknownOutcome);
             if (result.Code != DepartureCode.Success) return new(result.Code);

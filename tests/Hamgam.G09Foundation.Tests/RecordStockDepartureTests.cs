@@ -35,7 +35,7 @@ public class RecordStockDepartureTests
     private static Quantity Q(decimal amount) => new(amount, new("kg"));
     private sealed class Tx : IStockDepartureTransaction
     {
-        public DepartureOwnerFacts Facts = new(new("c"), new("f"), new("l"), "good", "wh", true, Q(10), Q(0), Q(20), ReservationPolicy.Optional, [], new("d"));
+        public DepartureOwnerFacts Facts = new(new("c"), new("f"), new("l"), "good", "wh", true, Q(10), Q(0), Q(20), ReservationPolicy.Optional, [], new("d"), DestinationReady:true);
         public bool Unknown, InvokeBeforeReplay, RepeatDecision; public int Calls;
         // This partition is a controlled test assumption, not an approved key-scope policy.
         private readonly Dictionary<string, (string Company, string Actor, string Fulfillment, string Line, string Version, string Warehouse, Quantity Quantity, DateTimeOffset Occurrence, ReservationConsumption[] Mapping, DepartureResult Result)> saved = new();
@@ -72,6 +72,8 @@ public class RecordStockDepartureTests
         Assert.Equal(DepartureCode.BusinessPrecondition,(await Service(tx,new Destination(true)).ExecuteAsync(new("f"),new("l"),new("v1"),"k1","wh",Q(1),DateTimeOffset.UnixEpoch,[],ct)).Code);
         tx.Facts=tx.Facts with { DestinationReady=true };
         Assert.Equal(DepartureCode.Success,(await Service(tx,new Destination(false)).ExecuteAsync(new("f"),new("l"),new("v1"),"k2","wh",Q(1),DateTimeOffset.UnixEpoch,[],ct)).Code);
+        tx.Facts=tx.Facts with { DestinationReady=null };
+        Assert.Equal(DepartureCode.TechnicalFailure,(await Service(tx,new Destination(true)).ExecuteAsync(new("f"),new("l"),new("v1"),"k3","wh",Q(1),DateTimeOffset.UnixEpoch,[],ct)).Code);
     }
     [Fact] public async Task Valid_partial_departure_replays_original_and_never_reexecutes()
     {
@@ -86,8 +88,9 @@ public class RecordStockDepartureTests
         var tx = new Tx(); var ct = TestContext.Current.CancellationToken; var when = DateTimeOffset.UtcNow;
         Assert.Equal(DepartureCode.BusinessPrecondition, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(11), when, [], ct)).Code);
         tx.Facts = tx.Facts with { OnHand = Q(2) }; Assert.Equal(DepartureCode.BusinessPrecondition, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(3), when, [], ct)).Code);
-        Assert.Equal(DepartureCode.BusinessPrecondition, (await Service(tx, new Destination(false)).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(1), when, [], ct)).Code);
-        Assert.Equal(DepartureCode.TechnicalFailure, (await Service(tx, new Destination(null)).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(1), when, [], ct)).Code);
+        tx.Facts = tx.Facts with { DestinationReady = false }; Assert.Equal(DepartureCode.BusinessPrecondition, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(1), when, [], ct)).Code);
+        tx.Facts = tx.Facts with { DestinationReady = null }; Assert.Equal(DepartureCode.TechnicalFailure, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(1), when, [], ct)).Code);
+        tx.Facts = tx.Facts with { DestinationReady = true };
         Assert.Equal(DepartureCode.BusinessPrecondition, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "other", Q(1), when, [], ct)).Code);
         tx.Facts = tx.Facts with { Company = new("other") }; Assert.Equal(DepartureCode.NotFound, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(1), when, [], ct)).Code);
     }
