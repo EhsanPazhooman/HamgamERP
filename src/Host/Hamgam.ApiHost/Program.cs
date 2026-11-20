@@ -51,7 +51,9 @@ builder.Services.AddScoped<CustomerOrderActions>(services => {
     return new CustomerOrderActions(context,services.GetService<ISalesOrderActionAuthorizer>(),services.GetRequiredService<ICustomerRelationshipStore>(),services.GetRequiredService<IProductStore>(),
         services.GetService<ICustomerOrderAcceptancePrerequisites>(),services.GetRequiredService<ICustomerOrderMaintenanceTransaction>(),acceptance,services.GetService<TimeProvider>() ?? TimeProvider.System);
 });
-builder.Services.AddScoped<ISalesDraftReferenceValidator, SqlSalesDraftReferenceValidator>();
+builder.Services.AddScoped<SqlSalesDraftReferenceValidator>();
+builder.Services.AddScoped<ISalesDraftReferenceValidator>(services => services.GetRequiredService<SqlSalesDraftReferenceValidator>());
+builder.Services.AddScoped<ISalesMaterialTransactionGuard>(services => services.GetRequiredService<SqlSalesDraftReferenceValidator>());
 builder.Services.AddScoped<SqlSalesDraftStore>();
 builder.Services.AddScoped<SqlSalesDraftBinding>();
 builder.Services.AddScoped<ISalesOrderReader>(services => services.GetRequiredService<SqlSalesDraftBinding>());

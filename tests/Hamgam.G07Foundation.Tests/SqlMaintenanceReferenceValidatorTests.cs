@@ -1,5 +1,7 @@
 using System.Data;
 using System.Data.Common;
+using Hamgam.Application.Sales;
+using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Domain;
 using Microsoft.Extensions.Configuration;
 using Xunit;
@@ -34,5 +36,17 @@ public sealed class SqlMaintenanceReferenceValidatorTests
         await using var tx=new InvalidTransaction();
         var line=new CustomerOrderLine(new("l"),new("p"),new(1,new("u")));
         await Assert.ThrowsAsync<InvalidOperationException>(()=>validator!.ValidateAsync(tx,new("c"),line,TestContext.Current.CancellationToken));
+    }
+    [Fact] public async Task DerivedSalesGuardRequiresOwnerTransactionAndDoesNotApproveCommitment()
+    {
+        var source=new CustomerOrder(new("order"),new("company"),new("relationship"),new("CO-000001"))
+            .AddLine(new(new("line"),new("product"),new Quantity(1,new("unit"))))
+            .Accept(new("actor"),DateTimeOffset.UnixEpoch);
+        var draft=SalesOrderDraft.Derive(new("sales"),new("company"),new("number"),source,
+            new Dictionary<CustomerOrderLineId,SalesOrderLineId> { [new("line")]=new("sales-line") });
+        var guard=new SqlSalesDraftReferenceValidator(new SqlCustomerOrderMaintenanceReferenceValidator(null));
+        await using var tx=new InvalidTransaction();
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>guard.ValidateAsync(tx,SalesMaterialAction.Derive,draft,TestContext.Current.CancellationToken));
+        Assert.False(await guard.ValidateAsync(tx,SalesMaterialAction.Commit,draft,TestContext.Current.CancellationToken));
     }
 }
