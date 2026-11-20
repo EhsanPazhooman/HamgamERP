@@ -9,10 +9,11 @@ public class CheckpointDestinationSnapshotTests
     public async Task TypedSnapshotMustContainBothValues()
     {
         var owner=new CheckpointDestinationSnapshot();
-        var destination=CheckpointDestinationSnapshot.Create("Customer delivery", "Tehran, Example street, 10");
+        var destination=CheckpointDestinationSnapshot.Create("Customer delivery", "Tehran", "Example street, 10");
         Assert.True(await owner.IsCompleteAsync(destination,CancellationToken.None));
-        Assert.Throws<ArgumentException>(()=>CheckpointDestinationSnapshot.Create(" ","address"));
-        Assert.Throws<ArgumentException>(()=>CheckpointDestinationSnapshot.Create("context"," "));
+        Assert.Throws<ArgumentException>(()=>CheckpointDestinationSnapshot.Create(" ","locality","address"));
+        Assert.Throws<ArgumentException>(()=>CheckpointDestinationSnapshot.Create("context"," ","address"));
+        Assert.Throws<ArgumentException>(()=>CheckpointDestinationSnapshot.Create("context","locality"," "));
         var opaque=new FulfillmentDestination(Encoding.UTF8.GetBytes("context"),Encoding.UTF8.GetBytes("address"));
         Assert.False(await owner.IsCompleteAsync(opaque,CancellationToken.None));
     }

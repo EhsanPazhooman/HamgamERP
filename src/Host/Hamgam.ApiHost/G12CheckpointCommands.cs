@@ -23,7 +23,7 @@ public sealed record CustomerCreateRequest(string RelationshipId,string Idempote
 public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey);
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
-public sealed record DestinationRequest(string ExpectedVersion,string Context,string FullAddress);
+public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
 public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt);
 public sealed record DeliveryRequest(string ExpectedVersion,string IdempotencyKey,string Receiver,DateTimeOffset OccurredAt);
 
@@ -208,7 +208,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     public async Task<IActionResult> Destination(string id,DestinationRequest request,CancellationToken ct)
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<ChangeFulfillmentDestination>(); if(service is null) return Result("TechnicalFailure");
-        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),CheckpointDestinationSnapshot.Create(request.Context,request.FullAddress),ct);
+        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),CheckpointDestinationSnapshot.Create(request.Context,request.Locality,request.FullAddress),ct);
             var saved=r.Fulfillment?.Destination;
             return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null || saved is null?null:new { id=r.Fulfillment.Id.Value,version=r.Version.OpaqueValue,
                 destination=new { contextBase64=Convert.ToBase64String(saved.Context.ToArray()),addressBase64=Convert.ToBase64String(saved.Address.ToArray()) } }); }
@@ -218,7 +218,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     public async Task<IActionResult> RecoverDestination(string id,DestinationRequest request,CancellationToken ct)
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<ChangeFulfillmentDestination>(); if(service is null) return Result("TechnicalFailure");
-        try { var r=await service.RecoverAsync(new(id),CheckpointDestinationSnapshot.Create(request.Context,request.FullAddress),ct); var saved=r.Fulfillment?.Destination;
+        try { var r=await service.RecoverAsync(new(id),CheckpointDestinationSnapshot.Create(request.Context,request.Locality,request.FullAddress),ct); var saved=r.Fulfillment?.Destination;
             return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null || saved is null?null:new { id=r.Fulfillment.Id.Value,version=r.Version.OpaqueValue,
                 destination=new { contextBase64=Convert.ToBase64String(saved.Context.ToArray()),addressBase64=Convert.ToBase64String(saved.Address.ToArray()) } });
         } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }

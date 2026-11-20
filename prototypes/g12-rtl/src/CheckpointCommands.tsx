@@ -1,7 +1,7 @@
 import {useRef,useState} from 'react';
 
 export type CheckpointAction = 'create'|'accept'|'derive'|'price'|'commit'|'plan'|'destination'|'depart'|'deliver';
-type Fields = {relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;price:string;currency:string;version:string;key:string;context:string;address:string;receiver:string;occurredAt:string};
+type Fields = {relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;price:string;currency:string;version:string;key:string;context:string;locality:string;address:string;receiver:string;occurredAt:string};
 export type CheckpointCommandResult = {kind:'success';body:Record<string,unknown>} | {kind:'failure';code:string};
 export interface CheckpointCommandService {
   enabled(action:CheckpointAction):boolean;
@@ -14,7 +14,7 @@ export interface CheckpointCommandService {
   recoverDestination?(fields:Fields):Promise<CheckpointCommandResult>;
 }
 const actions:ReadonlyArray<[CheckpointAction,string]>=[['create','ایجاد سفارش مشتری'],['accept','پذیرش سفارش مشتری'],['derive','ایجاد سفارش فروش مشتق'],['price','ثبت قیمت خط فروش'],['commit','ثبت تعهد فروش'],['plan','برنامه‌ریزی اجرا'],['destination','ثبت مقصد'],['depart','ثبت خروج کالا'],['deliver','ثبت تحویل موفق']];
-const fields:ReadonlyArray<[keyof Fields,string]>=[['relationship','رابطهٔ مشتری'],['customer','شناسهٔ سفارش مشتری'],['sales','شناسهٔ سفارش فروش'],['fulfillment','شناسهٔ اجرا'],['line','شناسهٔ خط'],['sourceLine','شناسهٔ خط فروش'],['product','شناسهٔ کالا'],['warehouse','شناسهٔ انبار'],['amount','مقدار'],['uom','واحد'],['price','قیمت واحد'],['currency','ارز'],['version','نسخهٔ مورد انتظار'],['key','کلید فرمان'],['context','زمینهٔ مقصد'],['address','نشانی کامل مقصد'],['receiver','دریافت‌کننده'],['occurredAt','زمان وقوع (ISO 8601)']];
+const fields:ReadonlyArray<[keyof Fields,string]>=[['relationship','رابطهٔ مشتری'],['customer','شناسهٔ سفارش مشتری'],['sales','شناسهٔ سفارش فروش'],['fulfillment','شناسهٔ اجرا'],['line','شناسهٔ خط'],['sourceLine','شناسهٔ خط فروش'],['product','شناسهٔ کالا'],['warehouse','شناسهٔ انبار'],['amount','مقدار'],['uom','واحد'],['price','قیمت واحد'],['currency','ارز'],['version','نسخهٔ مورد انتظار'],['key','کلید فرمان'],['context','زمینهٔ مقصد'],['locality','شهر یا محدوده مقصد'],['address','نشانی کامل مقصد'],['receiver','دریافت‌کننده'],['occurredAt','زمان وقوع (ISO 8601)']];
 const initial=Object.fromEntries(fields.map(([name])=>[name,''])) as Fields;
 function validDerivation(value:Record<string,unknown>,customer:string):boolean {
   const lines=value.lines;
@@ -93,7 +93,7 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
   async recoverDestination(f:Fields):Promise<CheckpointCommandResult> {
     if(!this.enabled('destination')) return {kind:'failure',code:'Unavailable'};
     try {
-      const response=await this.send(`/candidate/checkpoint/fulfillments/${encodeURIComponent(f.fulfillment)}/recover-destination`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:f.version,context:f.context,fullAddress:f.address})});
+      const response=await this.send(`/candidate/checkpoint/fulfillments/${encodeURIComponent(f.fulfillment)}/recover-destination`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:f.version,context:f.context,locality:f.locality,fullAddress:f.address})});
       const value=await response.json().catch(()=>null) as Record<string,unknown>|null;
       if(response.ok && value && value.id===f.fulfillment && typeof value.version==='string' && value.version.trim()) return {kind:'success',body:value};
       return {kind:'failure',code:typeof value?.code==='string'?value.code:response.status===403?'Unauthorized':'UnknownOutcome'};
@@ -108,7 +108,7 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
       accept:[`customer-orders/${encodeURIComponent(f.customer)}/accept`,version],derive:[`customer-orders/${encodeURIComponent(f.customer)}/derive-sales-order`,version],
       price:[`sales-orders/${encodeURIComponent(f.sales)}/line-price`,{expectedVersion:f.version,lineId:f.sourceLine,amount:f.price,currency:f.currency}],
       commit:[`sales-orders/${encodeURIComponent(f.sales)}/commit`,version],plan:['fulfillments',{salesOrderId:f.sales,expectedVersion:f.version,warehouseId:f.warehouse,requestKey:f.key,lines:[line]}],
-      destination:[`fulfillments/${encodeURIComponent(f.fulfillment)}/destination`,{expectedVersion:f.version,context:f.context,fullAddress:f.address}],
+      destination:[`fulfillments/${encodeURIComponent(f.fulfillment)}/destination`,{expectedVersion:f.version,context:f.context,locality:f.locality,fullAddress:f.address}],
       depart:[`fulfillments/${encodeURIComponent(f.fulfillment)}/departures`,{...version,lineId:f.line,warehouseId:f.warehouse,amount:f.amount,uom:f.uom,occurredAt:f.occurredAt}],
       deliver:[`fulfillments/${encodeURIComponent(f.fulfillment)}/delivery`,{...version,receiver:f.receiver,occurredAt:f.occurredAt}]};
     try {
