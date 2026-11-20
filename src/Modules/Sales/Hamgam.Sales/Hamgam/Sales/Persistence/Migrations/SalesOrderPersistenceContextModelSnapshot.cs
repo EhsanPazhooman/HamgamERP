@@ -23,6 +23,32 @@ namespace Hamgam.Sales.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.CheckpointApprovalPolicyRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<string>("Action")
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("Actor")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Requirement")
+                        .HasColumnType("int");
+
+                    b.HasKey("Company", "Action", "Revision");
+
+                    b.ToTable("CheckpointApprovalPolicyHistory", "configuration");
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesAcceptanceRequest", b =>
                 {
                     b.Property<byte[]>("Company")

@@ -41,6 +41,9 @@ if(uomConfigured && developmentUom is not null && !builder.Services.Any(x=>x.Ser
 // These components are resolvable for controlled composition. No route is mapped;
 // absent identity, operation authorization, number issuance and UoM remain fail-closed.
 builder.Services.AddScoped(services => new SqlCustomerOrderMaintenanceReferenceValidator(services.GetService<ICustomerOrderUnitReferenceValidator>()));
+builder.Services.AddScoped<SqlCheckpointApprovalPolicy>();
+builder.Services.AddScoped<ISalesCommitPrerequisites>(s=>s.GetRequiredService<SqlCheckpointApprovalPolicy>());
+builder.Services.AddScoped<ICustomerOrderAcceptancePrerequisites>(s=>s.GetRequiredService<SqlCheckpointApprovalPolicy>());
 builder.Services.AddScoped<SqlCustomerOrderMaintenance>();
 builder.Services.AddScoped<ICustomerOrderMaintenanceTransaction>(services => new SqlCustomerOrderMaintenanceAdapter(services.GetRequiredService<SqlCustomerOrderMaintenance>(),services.GetRequiredService<SqlCustomerOrderMaintenanceReferenceValidator>()));
 builder.Services.AddScoped<CustomerOrderActions>(services => {
@@ -119,7 +122,7 @@ builder.Services.AddScoped(services => new ChangeFulfillmentDestination(services
     services.GetService<IDestinationChangeAuthorizer>(), services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetService<TimeProvider>() ?? TimeProvider.System));
 
 var configured=DevelopmentCustomerOrderSecurity.TryLoad(builder.Configuration,builder.Environment.IsDevelopment(),out var demoSecurity,out var demoDiagnostic);
-var createEnabled=false; var acceptEnabled=false; var deriveEnabled=false; var priceEnabled=false; var planEnabled=false; var destinationEnabled=false; var deliveryEnabled=false;
+var createEnabled=false; var acceptEnabled=false; var deriveEnabled=false; var priceEnabled=false; var commitEnabled=false; var planEnabled=false; var destinationEnabled=false; var deliveryEnabled=false;
 if(configured && demoSecurity is not null)
 {
     // The approved checkpoint binding is available only with both explicitly
@@ -141,6 +144,7 @@ if(configured && demoSecurity is not null)
     deriveEnabled=Has(typeof(IDerivedOrderAuthorizer)) && Has(typeof(ISalesMaterialReplayStore)) && Has(typeof(ISalesMaterialTransactionGuard)) &&
         (Has(typeof(ISalesDraftNumberIssuer)) || Has(typeof(ISalesDraftNumberPolicy))) && Has(typeof(ICustomerOrderUnitReferenceValidator)) && !string.IsNullOrWhiteSpace(connectionString);
     priceEnabled=Has(typeof(ISalesDraftAuthorizer)) && Has(typeof(ICustomerOrderUnitReferenceValidator)) && !string.IsNullOrWhiteSpace(connectionString);
+    commitEnabled=Has(typeof(ICommitSalesOrderAuthorizer)) && Has(typeof(ISalesCommitPrerequisites)) && Has(typeof(ISalesMaterialReplayStore)) && Has(typeof(ISalesMaterialTransactionGuard)) && Has(typeof(ICustomerOrderUnitReferenceValidator)) && !string.IsNullOrWhiteSpace(connectionString);
     planEnabled=Has(typeof(IPlanFulfillmentAuthorizer)) && Has(typeof(IFulfillmentPlanningOwnerCoordinator)) && Has(typeof(ISalesTerminationCoverageReader)) && !string.IsNullOrWhiteSpace(connectionString);
     // A separate owner-supplied authorizer is mandatory. SAL-01/SAL-04 grants
     // never imply permission to change a Fulfillment destination.
@@ -148,13 +152,13 @@ if(configured && demoSecurity is not null)
     // Delivery requires an independently supplied action authorizer and the
     // owner binding responsible for replay, numbering and historical facts.
     deliveryEnabled=Has(typeof(IDeliveryAuthorizer)) && Has(typeof(IFulfillmentDeliveryCoordinator)) && Has(typeof(IHistoricalDestinationAuthority)) && !string.IsNullOrWhiteSpace(connectionString);
-    if(!createEnabled && !acceptEnabled && !deriveEnabled && !priceEnabled && !planEnabled && !destinationEnabled && !deliveryEnabled)
+    if(!createEnabled && !acceptEnabled && !deriveEnabled && !priceEnabled && !commitEnabled && !planEnabled && !destinationEnabled && !deliveryEnabled)
         demoDiagnostic="Development command routes disabled: required owner bindings are unavailable.";
 }
 var app = builder.Build();
 if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentUom:Enabled"],out var uomRequested) && uomRequested && !uomConfigured)
     app.Logger.LogWarning("{Diagnostic}",uomDiagnostic);
-if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var demoRequested) && demoRequested && (!configured || (!createEnabled && !acceptEnabled && !deriveEnabled && !priceEnabled && !planEnabled && !destinationEnabled && !deliveryEnabled)))
+if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var demoRequested) && demoRequested && (!configured || (!createEnabled && !acceptEnabled && !deriveEnabled && !priceEnabled && !commitEnabled && !planEnabled && !destinationEnabled && !deliveryEnabled)))
     app.Logger.LogWarning("{Diagnostic}",demoDiagnostic);
 if (args.Contains("--customer-order-create", StringComparer.Ordinal))
 {
@@ -173,7 +177,7 @@ if (args.Contains("--verify-database", StringComparer.Ordinal))
     Environment.ExitCode = await DatabaseVerification.RunAsync(app.Services);
     return;
 }
-if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || planEnabled || destinationEnabled || deliveryEnabled)
+if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnabled || planEnabled || destinationEnabled || deliveryEnabled)
 {
     app.UseRouting(); app.UseAuthentication();
 #pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
@@ -187,6 +191,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || planEnable
                 if(acceptEnabled && await security.CanAcceptAsync(context,ct)) actions.Add("accept");
                 if(deriveEnabled && await http.RequestServices.GetRequiredService<IDerivedOrderAuthorizer>().CanDeriveAsync(context,ct)) actions.Add("derive");
                 if(priceEnabled && await http.RequestServices.GetRequiredService<ISalesDraftAuthorizer>().CanMaintainAsync(context,ct)) actions.Add("price");
+                if(commitEnabled && await http.RequestServices.GetRequiredService<ICommitSalesOrderAuthorizer>().CanCommitAsync(context,ct)) actions.Add("commit");
                 if(planEnabled && await http.RequestServices.GetRequiredService<IPlanFulfillmentAuthorizer>().CanPlanAsync(context,ct)) actions.Add("plan");
                 if(destinationEnabled && await http.RequestServices.GetRequiredService<IDestinationChangeAuthorizer>().CanChangeDestinationAsync(context,ct)) actions.Add("destination");
                 if(deliveryEnabled && await http.RequestServices.GetRequiredService<IDeliveryAuthorizer>().CanDeliverAsync(context,ct)) actions.Add("deliver");
@@ -207,6 +212,10 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || planEnable
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDerivation(id,request,ct)));
         if(priceEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/line-price",async (HttpContext http,string id,SalesPriceRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.SetPrice(id,request,ct)));
+        if(commitEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/commit",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.Commit(id,request,ct)));
+        if(commitEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-commit",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.Commit(id,request,ct)));
         if(planEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments",async (HttpContext http,PlanRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Plan(request,ct)));
         if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/destination",async (HttpContext http,string id,DestinationRequest request,CancellationToken ct) =>

@@ -7,7 +7,7 @@ using Hamgam.Sales.Persistence;
 // References and derivation are checked against their owners in the caller's
 // transaction. Commitment remains closed until a transaction-bound CP-02 and
 // historical snapshot authority is supplied.
-public sealed class SqlSalesDraftReferenceValidator(SqlCustomerOrderMaintenanceReferenceValidator validator) : ISalesDraftReferenceValidator, ISalesMaterialTransactionGuard
+public sealed class SqlSalesDraftReferenceValidator(SqlCustomerOrderMaintenanceReferenceValidator validator,SqlCheckpointApprovalPolicy? policy=null) : ISalesDraftReferenceValidator, ISalesMaterialTransactionGuard
 {
     public Task<bool> ValidateAsync(DbTransaction transaction, SalesOrderDraft order, CancellationToken ct)
     {
@@ -17,6 +17,8 @@ public sealed class SqlSalesDraftReferenceValidator(SqlCustomerOrderMaintenanceR
     public async Task<bool> ValidateAsync(DbTransaction transaction, SalesMaterialAction action, SalesOrderDraft order, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(order);
+        if(action==SalesMaterialAction.Commit)
+            return policy is not null && await validator.ValidateCommitmentAsync(transaction,order,ct) && await policy.IsEligibleAsync(transaction,order.Company,"SAL-10",ct);
         if(action != SalesMaterialAction.Derive || order.Source is null || order.Commitment is not null || order.Lines.Count == 0) return false;
         return await ValidateAsync(transaction, order, ct);
     }

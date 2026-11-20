@@ -69,6 +69,29 @@ public sealed class SqlCustomerOrderMaintenanceReferenceValidator(ICustomerOrder
         return ValidateReferencesAsync(transaction,order.Company,order.Relationship,order.Lines,ct,requireActive:true,requireGood:requireGood);
     }
 
+    public async Task<bool> ValidateCommitmentAsync(DbTransaction transaction,SalesOrderDraft order,CancellationToken ct)
+    {
+        if(order.Commitment?.Party is null || order.Commitment.Lines.Count==0 || transaction.Connection is not SqlConnection connection ||
+           connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable) return false;
+        var lines=order.Lines.Select(x=>new CustomerOrderLine(new(x.Id.Value),x.Product,x.Quantity)).ToArray();
+        if(!await ValidateReferencesAsync(transaction,order.Company,order.Relationship,lines,ct,requireActive:true,requireGood:true)) return false;
+        await using var partyDb=new PartyDbContext(new DbContextOptionsBuilder<PartyDbContext>().UseSqlServer(connection).Options);
+        await using var productDb=new ProductDbContext(new DbContextOptionsBuilder<ProductDbContext>().UseSqlServer(connection).Options);
+        await partyDb.Database.UseTransactionAsync(transaction,ct); await productDb.Database.UseTransactionAsync(transaction,ct);
+        var relationship=await new EfCustomerRelationshipStore(partyDb).FindByIdAsync(order.Company,new CustomerRelationshipId(order.Relationship.Value),ct);
+        var expected=relationship?.Party switch {
+            PartyReference.Person p => new CommittedPartyReference(CommittedPartyKind.Person,p.Id.Value),
+            PartyReference.Company c => new CommittedPartyReference(CommittedPartyKind.Company,c.Id.Value), _ => null };
+        if(expected is null || expected!=order.Commitment.Party) return false;
+        var products=new EfProductStore(productDb);
+        foreach(var line in order.Commitment.Lines)
+        {
+            var product=await products.FindAsync(order.Company,new ProductId(line.Product.Value),ct);
+            if(product is null || product.Kind!=ProductKind.Good || line.ProductKind!=CommittedProductKind.Good) return false;
+        }
+        return true;
+    }
+
     public async Task<bool> ValidateReferencesAsync(DbTransaction transaction, CompanyId company,
         CustomerRelationshipReference relationshipReference, IReadOnlyList<CustomerOrderLine> lines, CancellationToken ct,bool requireActive=false,bool requireGood=false)
     {
