@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,10 +13,10 @@ using Hamgam.Sales.Domain;
 
 namespace Hamgam.Application.Fulfillment;
 
-public sealed record FulfillmentPlanningOwnerFacts(SalesOrderDraft Order, SalesOrderVersion Version, PlanAllocation Allocation, byte[] NumberKeyHash);
+public sealed record FulfillmentPlanningOwnerFacts(SalesOrderDraft Order, SalesOrderVersion Version, FulfillmentId Id, IReadOnlyList<PlanningCapacity> Capacity);
 // The binding must use the supplied transaction and hold Sales commitment, executable
 // remaining, all open Fulfillment allocations and Warehouse validity through commit.
-// It must reserve the number in that transaction using an approved number policy.
+// The Fulfillment store reserves its own number in that same transaction.
 public interface IFulfillmentPlanningOwnerCoordinator
 {
     Task<FulfillmentPlanningOwnerFacts?> ForCreateAsync(DbTransaction tx,CompanyId company,ActorId actor,SalesOrderId source,SalesOrderVersion version,CancellationToken ct);
@@ -146,10 +147,11 @@ public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFul
             var facts=await coordinator.ForCreateAsync(tx,company,actor,source,expectedSourceVersion,token);
             if(facts is null || facts.Order.Company!=company || facts.Order.Id!=source) { rejected=new(PlanFulfillmentCode.NotFound); return null; }
             if(facts.Version!=expectedSourceVersion) { rejected=new(PlanFulfillmentCode.StaleConflict); return null; }
-            var outcome=await decide(facts.Order,facts.Allocation,token);
+            var number=await store.ReserveNumberAsync(tx,company,token);
+            var outcome=await decide(facts.Order,new PlanAllocation(facts.Id,number.Number,facts.Capacity),token);
             if(outcome.Code!=PlanFulfillmentCode.Success || outcome.Fulfillment is null) { rejected=outcome.Code==PlanFulfillmentCode.Success?new(PlanFulfillmentCode.UnknownOutcome):new(outcome.Code); return null; }
             if(!await coordinator.ValidateAsync(tx,company,outcome.Fulfillment,token)) { rejected=new(PlanFulfillmentCode.BusinessPrecondition); return null; }
-            return new FulfillmentPlanCreation(outcome.Fulfillment,facts.NumberKeyHash);
+            return new FulfillmentPlanCreation(outcome.Fulfillment,number.NumberKeyHash);
         },ct);
         return Map(result,rejected);
     }

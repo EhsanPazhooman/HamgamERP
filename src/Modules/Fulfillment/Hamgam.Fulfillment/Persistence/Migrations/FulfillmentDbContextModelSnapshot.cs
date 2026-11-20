@@ -163,6 +163,22 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
                     b.ToTable("DestinationHistory", "fulfillment");
                 });
 
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentNumberCounterRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<long>("LastNumber")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Company");
+
+                    b.ToTable("FulfillmentNumberCounters", "fulfillment", t =>
+                        {
+                            t.HasCheckConstraint("CK_FulfillmentNumberCounters_Last", "[LastNumber] > 0");
+                        });
+                });
+
             modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentPlanLineRow", b =>
                 {
                     b.Property<byte[]>("FulfillmentId")

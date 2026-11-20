@@ -11,6 +11,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
     internal DbSet<FulfillmentPlanRow> Plans => Set<FulfillmentPlanRow>();
     internal DbSet<FulfillmentPlanLineRow> PlanLines => Set<FulfillmentPlanLineRow>();
     internal DbSet<FulfillmentSourceLockRow> SourceLocks => Set<FulfillmentSourceLockRow>();
+    internal DbSet<FulfillmentNumberCounterRow> NumberCounters => Set<FulfillmentNumberCounterRow>();
     internal DbSet<FulfillmentWarehouseHistoryRow> WarehouseHistory => Set<FulfillmentWarehouseHistoryRow>();
     internal DbSet<FulfillmentDestinationHistoryRow> DestinationHistory => Set<FulfillmentDestinationHistoryRow>();
     internal DbSet<FulfillmentCancellationRow> Cancellations => Set<FulfillmentCancellationRow>();
@@ -35,6 +36,9 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         l.HasOne<FulfillmentPlanRow>().WithMany().HasForeignKey(x=>x.FulfillmentId).OnDelete(DeleteBehavior.Restrict);
         var gate=modelBuilder.Entity<FulfillmentSourceLockRow>(); gate.ToTable("PlanningSourceLocks"); gate.HasKey(x=>new { x.Company,x.SalesOrderId });
         gate.Property(x=>x.Company).HasColumnType("varbinary(258)"); gate.Property(x=>x.SalesOrderId).HasColumnType("varbinary(258)");
+        var counter=modelBuilder.Entity<FulfillmentNumberCounterRow>();
+        counter.ToTable("FulfillmentNumberCounters",t=>t.HasCheckConstraint("CK_FulfillmentNumberCounters_Last","[LastNumber] > 0"));
+        counter.HasKey(x=>x.Company); counter.Property(x=>x.Company).HasColumnType("varbinary(258)").ValueGeneratedNever();
         var history=modelBuilder.Entity<FulfillmentWarehouseHistoryRow>(); history.ToTable("WarehouseHistory");
         history.HasKey(x=>new { x.FulfillmentId,x.Position }); history.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)");
         history.Property(x=>x.Previous).HasColumnType("varbinary(258)").IsRequired(); history.Property(x=>x.Current).HasColumnType("varbinary(258)").IsRequired(); history.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired();
@@ -72,6 +76,8 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         if(ChangeTracker.Entries<FulfillmentPlanLineRow>().Any(e=>e.State==EntityState.Modified && e.Property(x=>x.SalesLineId).IsModified))
             throw new InvalidOperationException("Fulfillment line provenance is immutable.");
         if(ChangeTracker.Entries<FulfillmentSourceLockRow>().Any(e=>e.State==EntityState.Deleted)) throw new InvalidOperationException("Planning source locks cannot be deleted.");
+        if(ChangeTracker.Entries<FulfillmentNumberCounterRow>().Any(e=>e.State==EntityState.Deleted || (e.State==EntityState.Modified && e.Property(x=>x.LastNumber).CurrentValue<=e.Property(x=>x.LastNumber).OriginalValue)))
+            throw new InvalidOperationException("Fulfillment number counters cannot decrease or be deleted.");
         if(ChangeTracker.Entries<FulfillmentWarehouseHistoryRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Warehouse history is immutable.");
         if(ChangeTracker.Entries<FulfillmentDestinationHistoryRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Destination history is immutable.");
         if(ChangeTracker.Entries<FulfillmentCancellationRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Cancellation facts are immutable.");
@@ -83,6 +89,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
 internal sealed class FulfillmentPlanRow { public byte[] Id {get;set;}=[]; public byte[] Company {get;set;}=[]; public byte[] SalesOrderId {get;set;}=[]; public string Number {get;set;}=""; public byte[] NumberKeyHash {get;set;}=[]; public byte[] WarehouseId {get;set;}=[]; public int State {get;set;} public byte[]? DestinationContext {get;set;} public byte[]? Destination {get;set;} public byte[] Version {get;set;}=[]; }
 internal sealed class FulfillmentPlanLineRow { public byte[] FulfillmentId {get;set;}=[]; public byte[] Id {get;set;}=[]; public int Position {get;set;} public byte[] SalesLineId {get;set;}=[]; public byte[] QuantityBits {get;set;}=[]; public byte[] Uom {get;set;}=[]; }
 internal sealed class FulfillmentSourceLockRow { public byte[] Company {get;set;}=[]; public byte[] SalesOrderId {get;set;}=[]; public long Revision {get;set;} }
+internal sealed class FulfillmentNumberCounterRow { public byte[] Company {get;set;}=[]; public long LastNumber {get;set;} }
 internal sealed class FulfillmentWarehouseHistoryRow { public byte[] FulfillmentId {get;set;}=[]; public int Position {get;set;} public byte[] Previous {get;set;}=[]; public byte[] Current {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} }
 internal sealed class FulfillmentDestinationHistoryRow { public byte[] FulfillmentId {get;set;}=[]; public int Position {get;set;} public byte[]? PreviousContext {get;set;} public byte[]? PreviousAddress {get;set;} public byte[] CurrentContext {get;set;}=[]; public byte[] CurrentAddress {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} }
 internal sealed class FulfillmentCancellationRow { public byte[] FulfillmentId {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} public string Reason {get;set;}=""; }

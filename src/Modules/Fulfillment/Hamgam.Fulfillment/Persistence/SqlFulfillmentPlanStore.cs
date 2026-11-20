@@ -2,8 +2,11 @@ using System;
 using System.Data;
 using System.Data.Common;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Foundation.Contracts;
@@ -17,12 +20,32 @@ public enum SqlPlanStatus { Success, NotFound, Stale, Rejected, TechnicalFailure
 public enum FulfillmentStoredState { Planned, InProgress, Completed, Cancelled }
 public sealed record SqlPlanResult(SqlPlanStatus Status, PlannedFulfillment? Plan=null, string? Version=null, FulfillmentStoredState? State=null);
 public sealed record FulfillmentPlanCreation(PlannedFulfillment Plan, byte[] NumberKeyHash);
+public sealed record FulfillmentNumberAllocation(FulfillmentBusinessNumber Number,byte[] NumberKeyHash);
 public sealed record FulfillmentDepartureMaterial(PlannedFulfillment Fulfillment,FulfillmentAllocation Line,string Version,bool InProgress);
 
 // All source/capacity/warehouse/number checks supplied by the caller must use the
 // supplied transaction and remain valid until commit. Not a security boundary.
 public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
 {
+    // The caller's Fulfillment transaction persists this counter with the plan.
+    // The Company key range remains locked under serializable isolation.
+    public async Task<FulfillmentNumberAllocation> ReserveNumberAsync(DbTransaction transaction,CompanyId company,CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction); ArgumentNullException.ThrowIfNull(company);
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable)
+            throw new InvalidOperationException("The active Fulfillment serializable transaction is required.");
+        var key=Key(company.Value);
+        var counter=await db.NumberCounters.SingleOrDefaultAsync(x=>x.Company==key,ct);
+        var next=checked((counter?.LastNumber ?? 0)+1);
+        if(counter is null) db.NumberCounters.Add(new() { Company=key,LastNumber=next }); else counter.LastNumber=next;
+        var number=FormatNumber(next);
+        return new(number,SHA256.HashData(Encoding.UTF8.GetBytes(number.Value)));
+    }
+    internal static FulfillmentBusinessNumber FormatNumber(long sequence)
+    {
+        if(sequence<=0) throw new ArgumentOutOfRangeException(nameof(sequence));
+        return new("FUL-"+sequence.ToString("D6",CultureInfo.InvariantCulture));
+    }
     // Called only by a trusted material-action coordinator after enlisting this
     // owner context in the Inventory transaction. No transaction is committed here.
     public async Task<FulfillmentDepartureMaterial?> ReadForDepartureAsync(DbTransaction transaction,CompanyId company,FulfillmentId id,FulfillmentLineId line,string expectedVersion,string? warehouse,CancellationToken ct)

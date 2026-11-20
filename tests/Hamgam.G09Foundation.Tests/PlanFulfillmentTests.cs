@@ -13,6 +13,16 @@ using Microsoft.EntityFrameworkCore;
 
 public class PlanFulfillmentTests
 {
+    [Fact] public void Fulfillment_number_format_and_counter_ownership_are_stable()
+    {
+        Assert.Equal("FUL-000001",SqlFulfillmentPlanStore.FormatNumber(1).Value);
+        Assert.Equal("FUL-1000000",SqlFulfillmentPlanStore.FormatNumber(1_000_000).Value);
+        Assert.Throws<ArgumentOutOfRangeException>(()=>SqlFulfillmentPlanStore.FormatNumber(0));
+        using var db=new FulfillmentDbContext(new DbContextOptionsBuilder<FulfillmentDbContext>().UseSqlServer().Options);
+        var counter=new FulfillmentNumberCounterRow { Company=InternalIdentityKeyV1.Encode("company"),LastNumber=2 };
+        db.Attach(counter);counter.LastNumber=1;
+        Assert.Throws<InvalidOperationException>(()=>db.SaveChanges());
+    }
     [Fact] public async Task Delivery_storage_enforces_single_document_and_fails_closed_without_owner_coordinator()
     {
         using var db=new FulfillmentDbContext(new DbContextOptionsBuilder<FulfillmentDbContext>().UseSqlServer().Options);
