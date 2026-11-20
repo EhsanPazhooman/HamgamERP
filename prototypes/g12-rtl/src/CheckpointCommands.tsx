@@ -19,6 +19,13 @@ function validDerivation(value:Record<string,unknown>,customer:string):boolean {
   return value.sourceOrderId===customer && Array.isArray(lines) && lines.length>0 && !lines.some(l=>!l || typeof l.lineId!=='string' || !l.lineId || typeof l.sourceLineId!=='string' || !l.sourceLineId || typeof l.productId!=='string' || !l.productId || !l.quantity || typeof l.quantity.amount!=='string' || !/^(0|[1-9]\d*)(\.\d+)?$/.test(l.quantity.amount) || !/[1-9]/.test(l.quantity.amount) || typeof l.quantity.uom!=='string' || !l.quantity.uom) &&
     new Set(lines.map(l=>l.lineId)).size===lines.length && new Set(lines.map(l=>l.sourceLineId)).size===lines.length;
 }
+function validPlan(value:Record<string,unknown>,fields:Fields):boolean {
+  const lines=value.lines;
+  const decimal=(input:string)=>{ if(!/^\d+(\.\d+)?$/.test(input)) return null; const [whole,fraction='']=input.split('.'); return `${whole.replace(/^0+(?=\d)/,'')}.${fraction.replace(/0+$/,'')}`; };
+  return value.salesOrderId===fields.sales && value.warehouseId===fields.warehouse && Array.isArray(lines) && lines.length===1 &&
+    lines[0]?.lineId===fields.line && lines[0]?.salesOrderLineId===fields.sourceLine && lines[0]?.quantity?.uom===fields.uom &&
+    typeof lines[0]?.quantity?.amount==='string' && decimal(fields.amount)!==null && decimal(lines[0].quantity.amount)===decimal(fields.amount);
+}
 
 // This transport never supplies Actor or Company and never retries a material command.
 // Availability is an explicit host-provided capability; the server remains authoritative.
@@ -92,6 +99,7 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
         const validFields=required.every(name=>typeof value[name]==='string' && (value[name] as string).trim());
         if((action==='accept' && value.id!==f.customer) || ((action==='price' || action==='commit') && value.id!==f.sales) || (action==='destination' && value.id!==f.fulfillment)) return {kind:'failure',code:'UnknownOutcome'};
         if(action==='derive' && !validDerivation(value,f.customer)) return {kind:'failure',code:'UnknownOutcome'};
+        if(action==='plan' && !validPlan(value,f)) return {kind:'failure',code:'UnknownOutcome'};
         if(validFields) return {kind:'success',body:value};
         return {kind:'failure',code:'UnknownOutcome'};
       }

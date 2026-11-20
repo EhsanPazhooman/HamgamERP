@@ -66,6 +66,10 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             lines=order.Commitment.Lines.Select(line=>new { lineId=line.Id.Value,sourceLineId=line.SourceLineId?.Value,productId=line.Product.Value,productKind=line.ProductKind.ToString(),
                 quantity=new { amount=line.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value },
                 price=new { amount=line.Price.Amount.ToString(CultureInfo.InvariantCulture),currency=line.Price.Currency.Value } }).ToArray() } };
+    private static object PlannedResult(PlannedFulfillment plan,FulfillmentVersion version) => new {
+        id=plan.Id.Value,number=plan.BusinessNumber.Value,version=version.OpaqueValue,salesOrderId=plan.SalesOrderId,warehouseId=plan.WarehouseId,
+        lines=plan.Lines.Select(line=>new { lineId=line.Id.Value,salesOrderLineId=line.SalesOrderLineId,
+            quantity=new { amount=line.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value } }).ToArray() };
 
     [HttpPost("customer-orders")]
     public async Task<IActionResult> Create(CustomerCreateRequest request,CancellationToken ct)
@@ -188,7 +192,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<PlanFulfillment>(); if(service is null) return Result("TechnicalFailure");
         try { var lines=request.Lines.Select(l=>new FulfillmentAllocation(new(l.LineId),l.ProductOrSalesLineId,Quantity(l.Amount,l.Uom))).ToArray();
             var r=await service.ExecuteAsync(new(request.SalesOrderId),new(request.ExpectedVersion),new(request.WarehouseId),lines,ct);
-            return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null?null:new { id=r.Fulfillment.Id.Value,number=r.Fulfillment.BusinessNumber.Value,version=r.Version.OpaqueValue }); }
+            return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null?null:PlannedResult(r.Fulfillment,r.Version)); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("fulfillments/{id}/destination")]
