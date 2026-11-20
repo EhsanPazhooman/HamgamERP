@@ -353,6 +353,16 @@ public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
             if(header.Version is not {Length:8}) throw new InvalidOperationException("Invalid fulfillment version.");
             if(!StringComparer.Ordinal.Equals(Convert.ToBase64String(header.Version),version)) return new(SqlPlanStatus.Stale);
             if(header.State!=0) return new(SqlPlanStatus.Rejected);
+            // The Fulfillment state and immutable Inventory facts must agree.
+            // Hold the Inventory range through commit under serializable isolation.
+            await using(var command=tx.GetDbTransaction().Connection!.CreateCommand())
+            {
+                command.Transaction=tx.GetDbTransaction();
+                command.CommandText="SELECT TOP (1) 1 FROM [inventory].[StockDepartures] WITH (HOLDLOCK) WHERE [Company]=@company AND [Fulfillment]=@fulfillment";
+                var companyParameter=command.CreateParameter(); companyParameter.ParameterName="@company"; companyParameter.Value=owner; command.Parameters.Add(companyParameter);
+                var fulfillmentParameter=command.CreateParameter(); fulfillmentParameter.ParameterName="@fulfillment"; fulfillmentParameter.Value=key; command.Parameters.Add(fulfillmentParameter);
+                if(await command.ExecuteScalarAsync(ct) is not null) return new(SqlPlanStatus.Rejected);
+            }
             var lines=await db.PlanLines.AsNoTracking().Where(x=>x.FulfillmentId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
             var warehouses=await db.WarehouseHistory.AsNoTracking().Where(x=>x.FulfillmentId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
             var history=await db.DestinationHistory.AsNoTracking().Where(x=>x.FulfillmentId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);

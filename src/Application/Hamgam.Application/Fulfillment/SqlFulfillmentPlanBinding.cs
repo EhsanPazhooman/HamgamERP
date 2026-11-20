@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Hamgam.Application.Party;
 using Hamgam.Application.Security;
 using Hamgam.Application.Sales;
+using Hamgam.Application.Inventory;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Domain;
 using Hamgam.Fulfillment.Persistence;
@@ -55,7 +56,7 @@ public interface IFulfillmentPlanReader
     ValueTask<PlanFulfillmentResult> FindAsync(CompanyId company,FulfillmentId id,CancellationToken ct);
 }
 public interface IDestinationChangeAuthorizer { ValueTask<bool> CanChangeDestinationAsync(IEffectiveContext context,CancellationToken ct); }
-public sealed class ChangeFulfillmentDestination(IEffectiveContextAccessor? contexts,IDestinationChangeAuthorizer? authorizer,SqlFulfillmentPlanStore? store,TimeProvider clock)
+public sealed class ChangeFulfillmentDestination(IEffectiveContextAccessor? contexts,IDestinationChangeAuthorizer? authorizer,SqlFulfillmentPlanStore? store,TimeProvider clock,IFulfillmentDestinationCompleteness? completeness=null)
 {
     public async ValueTask<PlanFulfillmentResult> ExecuteAsync(FulfillmentId? id,FulfillmentVersion? version,FulfillmentDestination? destination,CancellationToken ct=default)
     {
@@ -70,10 +71,25 @@ public sealed class ChangeFulfillmentDestination(IEffectiveContextAccessor? cont
         catch(OperationCanceledException) { throw; }
         catch(Exception) { return new(PlanFulfillmentCode.TechnicalFailure); }
         if(id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || destination is null) return new(PlanFulfillmentCode.InvalidInput);
-        if(store is null || clock is null) return new(PlanFulfillmentCode.TechnicalFailure);
-        try { return SqlFulfillmentPlanBinding.Map(await store.ChangeDestinationAsync(context.Company,id,version.OpaqueValue,destination,context.Actor,clock.GetUtcNow(),ct),null); }
+        if(store is null || clock is null || completeness is null) return new(PlanFulfillmentCode.TechnicalFailure);
+        try { if(await completeness.IsCompleteAsync(destination,ct)!=true) return new(PlanFulfillmentCode.InvalidInput);
+            return SqlFulfillmentPlanBinding.Map(await store.ChangeDestinationAsync(context.Company,id,version.OpaqueValue,destination,context.Actor,clock.GetUtcNow(),ct),null); }
         catch(OperationCanceledException) { throw; }
         catch(Exception) { return new(PlanFulfillmentCode.UnknownOutcome); }
+    }
+    public async ValueTask<PlanFulfillmentResult> RecoverAsync(FulfillmentId? id,FulfillmentDestination? expected,CancellationToken ct=default)
+    {
+        if(contexts is null) return new(PlanFulfillmentCode.ContextUnavailable);
+        try {
+            var context=await contexts.GetAsync(ct);
+            if(context?.Actor is null || context.Company is null) return new(PlanFulfillmentCode.ContextUnavailable);
+            if(authorizer is null || !await authorizer.CanChangeDestinationAsync(context,ct)) return new(PlanFulfillmentCode.Unauthorized);
+            if(id is null || expected is null) return new(PlanFulfillmentCode.InvalidInput);
+            if(store is null || completeness is null) return new(PlanFulfillmentCode.TechnicalFailure);
+            if(await completeness.IsCompleteAsync(expected,ct)!=true) return new(PlanFulfillmentCode.InvalidInput);
+            var result=SqlFulfillmentPlanBinding.Map(await store.FindAsync(context.Company,id,ct),null);
+            return result.Code==PlanFulfillmentCode.Success && Equals(result.Fulfillment?.Destination,expected) ? result : new(PlanFulfillmentCode.UnknownOutcome);
+        } catch(OperationCanceledException) { throw; } catch(Exception) { return new(PlanFulfillmentCode.TechnicalFailure); }
     }
 }
 

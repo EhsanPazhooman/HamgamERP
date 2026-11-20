@@ -86,6 +86,7 @@ builder.Services.AddScoped(services => {
 builder.Services.AddScoped(s=>new RecoverSalesCommitment(s.GetService<IEffectiveContextAccessor>(),s.GetService<ICommitSalesOrderAuthorizer>(),s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetService<ISalesMaterialReplayStore>()));
 builder.Services.AddDbContext<FulfillmentDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddScoped<SqlFulfillmentPlanStore>();
+builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDestinationSnapshot>();
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
 builder.Services.AddScoped<IFulfillmentPlanningOwnerCoordinator>(services => new SqlFulfillmentPlanningCoordinator(
     services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetRequiredService<ISalesDraftReferenceValidator>(),
@@ -121,7 +122,7 @@ builder.Services.AddScoped(services => {
 builder.Services.AddScoped(services => new ReadFulfillmentPlan(services.GetService<IEffectiveContextAccessor>(),
     services.GetService<IFulfillmentProgressAuthorizer>(), services.GetRequiredService<IFulfillmentPlanReader>()));
 builder.Services.AddScoped(services => new ChangeFulfillmentDestination(services.GetService<IEffectiveContextAccessor>(),
-    services.GetService<IDestinationChangeAuthorizer>(), services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetService<TimeProvider>() ?? TimeProvider.System));
+    services.GetService<IDestinationChangeAuthorizer>(), services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetService<TimeProvider>() ?? TimeProvider.System,services.GetService<IFulfillmentDestinationCompleteness>()));
 
 var configured=DevelopmentCustomerOrderSecurity.TryLoad(builder.Configuration,builder.Environment.IsDevelopment(),out var demoSecurity,out var demoDiagnostic);
 var createEnabled=false; var acceptEnabled=false; var deriveEnabled=false; var priceEnabled=false; var commitEnabled=false; var planEnabled=false; var destinationEnabled=false; var deliveryEnabled=false;
@@ -150,9 +151,7 @@ if(configured && demoSecurity is not null)
     planEnabled=Has(typeof(IPlanFulfillmentAuthorizer)) && Has(typeof(IFulfillmentPlanningOwnerCoordinator)) && Has(typeof(ISalesTerminationCoverageReader)) && !string.IsNullOrWhiteSpace(connectionString);
     // A separate owner-supplied authorizer is mandatory. SAL-01/SAL-04 grants
     // never imply permission to change a Fulfillment destination.
-    // The current destination writer stores opaque bytes without consulting a
-    // destination authority. Do not expose it until that owner is integrated.
-    destinationEnabled=false;
+    destinationEnabled=Has(typeof(IDestinationChangeAuthorizer)) && Has(typeof(IFulfillmentDestinationCompleteness)) && !string.IsNullOrWhiteSpace(connectionString);
     // Delivery requires an independently supplied action authorizer and the
     // owner binding responsible for replay, numbering and historical facts.
     deliveryEnabled=Has(typeof(IDeliveryAuthorizer)) && Has(typeof(IFulfillmentDeliveryCoordinator)) && Has(typeof(IHistoricalDestinationAuthority)) && !string.IsNullOrWhiteSpace(connectionString);
@@ -226,6 +225,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverPlan(request,ct)));
         if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/destination",async (HttpContext http,string id,DestinationRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Destination(id,request,ct)));
+        if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-destination",async (HttpContext http,string id,DestinationRequest request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.RecoverDestination(id,request,ct)));
         if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/delivery",async (HttpContext http,string id,DeliveryRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Deliver(id,request,ct)));
     });
