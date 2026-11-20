@@ -23,6 +23,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
     internal DbSet<SalesCommitmentLineRow> CommitmentLines => Set<SalesCommitmentLineRow>();
     internal DbSet<SalesCheckpointCoverageRow> CheckpointCoverage => Set<SalesCheckpointCoverageRow>();
     internal DbSet<CheckpointApprovalPolicyRow> CheckpointApprovalPolicies => Set<CheckpointApprovalPolicyRow>();
+    internal DbSet<CheckpointReservationPolicyRow> CheckpointReservationPolicies => Set<CheckpointReservationPolicyRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -124,6 +125,11 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         policy.Property(x=>x.Company).HasColumnType("varbinary(258)");
         policy.Property(x=>x.Action).HasColumnType("varchar(32)");
         policy.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired();
+        var reservationPolicy=model.Entity<CheckpointReservationPolicyRow>();
+        reservationPolicy.ToTable("CheckpointReservationPolicyHistory","configuration");
+        reservationPolicy.HasKey(x=>new { x.Company,x.Revision });
+        reservationPolicy.Property(x=>x.Company).HasColumnType("varbinary(258)");
+        reservationPolicy.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired();
     }
 
     private void ValidateImmutability()
@@ -154,6 +160,8 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
             throw new InvalidOperationException("Checkpoint commitment coverage is immutable.");
         if (ChangeTracker.Entries<CheckpointApprovalPolicyRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
             throw new InvalidOperationException("Checkpoint policy history is immutable.");
+        if (ChangeTracker.Entries<CheckpointReservationPolicyRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
+            throw new InvalidOperationException("Checkpoint reservation policy history is immutable.");
     }
     public override int SaveChanges(bool acceptAllChangesOnSuccess) { ValidateImmutability(); return base.SaveChanges(acceptAllChangesOnSuccess); }
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
@@ -174,3 +182,4 @@ internal sealed class SalesCommitmentRow { public byte[] OrderId { get; set; } =
 internal sealed class SalesCommitmentLineRow { public byte[] OrderId { get; set; } = []; public byte[] LineId { get; set; } = []; public byte[]? SourceLine { get; set; } public byte[] Product { get; set; } = []; public byte[] QuantityBits { get; set; } = []; public byte[] Uom { get; set; } = []; public byte[] PriceBits { get; set; } = []; public string Currency { get; set; } = ""; public int ProductKind { get; set; } }
 internal sealed class SalesCheckpointCoverageRow { public byte[] OrderId { get; set; } = []; public byte[] Version { get; set; } = []; public byte[] SnapshotHash { get; set; } = []; }
 internal sealed class CheckpointApprovalPolicyRow { public byte[] Company { get; set; } = []; public string Action { get; set; } = ""; public long Revision { get; set; } public int Requirement { get; set; } public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } }
+internal sealed class CheckpointReservationPolicyRow { public byte[] Company { get; set; } = []; public long Revision { get; set; } public int Requirement { get; set; } public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } }

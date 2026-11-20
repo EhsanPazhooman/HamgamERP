@@ -49,6 +49,29 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.ToTable("CheckpointApprovalPolicyHistory", "configuration");
                 });
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.CheckpointReservationPolicyRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("Actor")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Requirement")
+                        .HasColumnType("int");
+
+                    b.HasKey("Company", "Revision");
+
+                    b.ToTable("CheckpointReservationPolicyHistory", "configuration");
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesAcceptanceRequest", b =>
                 {
                     b.Property<byte[]>("Company")

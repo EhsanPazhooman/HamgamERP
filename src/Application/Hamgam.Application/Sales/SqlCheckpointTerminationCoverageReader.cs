@@ -20,7 +20,7 @@ namespace Hamgam.Application.Sales;
 // deliberately revised to consult the authoritative termination owner.
 public sealed class SqlCheckpointTerminationCoverageReader : ISalesTerminationCoverageReader
 {
-    private const string LastCoveredMigration="20261120140857_AddCheckpointApprovalPolicy";
+    private const string LastCoveredMigration="20261120192345_AddCheckpointReservationPolicy";
     public async Task<IReadOnlyDictionary<string,Quantity>?> ReadAsync(DbTransaction transaction,SalesOrderDraft order,CancellationToken ct)
     {
         if(transaction.Connection is not SqlConnection connection || connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable || order.Commitment is null) return null;

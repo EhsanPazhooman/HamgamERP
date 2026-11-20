@@ -92,6 +92,7 @@ builder.Services.AddScoped<IFulfillmentPlanningOwnerCoordinator>(services => new
     services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetRequiredService<ISalesDraftReferenceValidator>(),
     services.GetService<ISalesTerminationCoverageReader>()));
 builder.Services.AddScoped<SqlStockDepartureStore>();
+builder.Services.AddScoped<SqlCheckpointReservationPolicy>();
 builder.Services.AddScoped(services => {
     var replay=services.GetService<IFulfillmentCancellationCoordinator>();
     var reservationAuthority=services.GetService<IFulfillmentInventoryReservationAuthority>();
