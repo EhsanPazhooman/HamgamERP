@@ -126,7 +126,7 @@ public sealed class ReadFulfillmentPlan(IEffectiveContextAccessor? contexts, IFu
 }
 
 // Explicit binding, not registered until the authoritative coordinator and security exist.
-public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFulfillmentPlanningOwnerCoordinator? coordinator=null,IFulfillmentWarehouseChangeGuard? warehouseGuard=null,IFulfillmentCancellationCoordinator? cancellationCoordinator=null,IFulfillmentDeliveryCoordinator? deliveryCoordinator=null) : IPlanFulfillmentTransaction,ICorrelatedPlanFulfillmentTransaction,IMaintainFulfillmentTransaction,IFulfillmentPlanReader,IWarehouseChangeTransaction,ICancelFulfillmentTransaction,IDeliveryTransaction,IDeliveryHistoryReader
+public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFulfillmentPlanningOwnerCoordinator? coordinator=null,IFulfillmentWarehouseChangeGuard? warehouseGuard=null,IFulfillmentCancellationCoordinator? cancellationCoordinator=null,IFulfillmentDeliveryCoordinator? deliveryCoordinator=null,SqlInventoryReservationCoverage? inventoryCoverage=null) : IPlanFulfillmentTransaction,ICorrelatedPlanFulfillmentTransaction,IMaintainFulfillmentTransaction,IFulfillmentPlanReader,IWarehouseChangeTransaction,ICancelFulfillmentTransaction,IDeliveryTransaction,IDeliveryHistoryReader
 {
     public async ValueTask<DeliveryResult> ExecuteAsync(CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence,Func<DeliveryOwnerFacts,CancellationToken,ValueTask<DeliveryResult>> decide,CancellationToken ct)
     {
@@ -177,7 +177,7 @@ public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFul
             if(outcome.Code!=PlanFulfillmentCode.Success || outcome.Fulfillment is null) { rejected=outcome.Code==PlanFulfillmentCode.Success?new(PlanFulfillmentCode.UnknownOutcome):new(outcome.Code); return null; }
             if(!await coordinator.ValidateAsync(tx,company,outcome.Fulfillment,token)) { rejected=new(PlanFulfillmentCode.BusinessPrecondition); return null; }
             return new FulfillmentPlanCreation(outcome.Fulfillment,number.NumberKeyHash);
-        },ct,correlation);
+        },ct,correlation,inventoryCoverage is null ? null : async (tx,plan,token)=>await inventoryCoverage.EstablishAsync(tx,company,plan.Id,token));
         return Map(result,rejected);
     }
     public async ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,

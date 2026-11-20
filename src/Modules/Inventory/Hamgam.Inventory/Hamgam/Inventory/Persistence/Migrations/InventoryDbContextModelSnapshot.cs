@@ -51,6 +51,37 @@ namespace Hamgam.Inventory.Persistence.Migrations
                     b.ToTable("DepartureConsumptions", "inventory");
                 });
 
+            modelBuilder.Entity("Hamgam.Inventory.Persistence.InventoryDepartureRequestRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<byte[]>("DepartureId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("RequestBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("ResultVersion")
+                        .IsRequired()
+                        .HasColumnType("binary(8)");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.HasIndex("DepartureId");
+
+                    b.ToTable("StockDepartureRequests", "inventory");
+                });
+
             modelBuilder.Entity("Hamgam.Inventory.Persistence.InventoryDepartureRow", b =>
                 {
                     b.Property<byte[]>("Id")
@@ -96,6 +127,19 @@ namespace Hamgam.Inventory.Persistence.Migrations
                     b.HasIndex("Company", "Fulfillment", "Line");
 
                     b.ToTable("StockDepartures", "inventory");
+                });
+
+            modelBuilder.Entity("Hamgam.Inventory.Persistence.InventoryFulfillmentCoverageRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("Fulfillment")
+                        .HasColumnType("varbinary(258)");
+
+                    b.HasKey("Company", "Fulfillment");
+
+                    b.ToTable("FulfillmentReservationCoverage", "inventory");
                 });
 
             modelBuilder.Entity("Hamgam.Inventory.Persistence.InventoryOnHandRow", b =>
@@ -242,6 +286,15 @@ namespace Hamgam.Inventory.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Hamgam.Inventory.Persistence.InventoryConsumptionRow", b =>
+                {
+                    b.HasOne("Hamgam.Inventory.Persistence.InventoryDepartureRow", null)
+                        .WithMany()
+                        .HasForeignKey("DepartureId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Inventory.Persistence.InventoryDepartureRequestRow", b =>
                 {
                     b.HasOne("Hamgam.Inventory.Persistence.InventoryDepartureRow", null)
                         .WithMany()

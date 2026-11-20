@@ -24,7 +24,8 @@ public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyK
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
 public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
-public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt);
+public sealed record DepartureReservationRequest(string ReservationId,string Amount,string Uom);
+public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt,DepartureReservationRequest[]? Reservations=null);
 public sealed record DeliveryRequest(string ExpectedVersion,string IdempotencyKey,string Receiver,DateTimeOffset OccurredAt);
 
 // Deliberately excluded from MVC discovery and not mapped by the production host.
@@ -227,9 +228,21 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     public async Task<IActionResult> Depart(string id,DepartureRequest request,CancellationToken ct)
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<RecordStockDeparture>(); if(service is null) return Result("TechnicalFailure");
-        try { var r=await service.ExecuteAsync(new(id),new(request.LineId),new(request.ExpectedVersion),request.IdempotencyKey,request.WarehouseId,Quantity(request.Amount,request.Uom),request.OccurredAt,Array.Empty<ReservationConsumption>(),ct);
-            return Result(r.Code.ToString(),r.Departure is null || r.Version is null?null:new { id=r.Departure.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
+        try { var mapping=(request.Reservations ?? []).Select(x=>new ReservationConsumption(x.ReservationId,Quantity(x.Amount,x.Uom))).ToArray();
+            var r=await service.ExecuteAsync(new(id),new(request.LineId),new(request.ExpectedVersion),request.IdempotencyKey,request.WarehouseId,Quantity(request.Amount,request.Uom),request.OccurredAt,mapping,ct);
+            return Result(r.Code.ToString(),r.Departure is null || r.Version is null?null:DepartureResultView(r.Departure,r.Version,r.Replayed)); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    private static object DepartureResultView(StockDeparture departure,FulfillmentVersion version,bool replayed)=>new { id=departure.Id.Value,version=version.OpaqueValue,replayed,fulfillmentId=departure.FulfillmentId,lineId=departure.LineId,goodId=departure.GoodId,warehouseId=departure.WarehouseId,
+        quantity=new { amount=departure.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=departure.Quantity.Uom.Value },actorId=departure.Actor.Value,occurredAt=departure.OccurredAt };
+    [HttpPost("fulfillments/{id}/recover-departure")]
+    public async Task<IActionResult> RecoverDeparture(string id,DepartureRequest request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<RecoverStockDeparture>(); if(service is null) return Result("TechnicalFailure");
+        try { var mapping=(request.Reservations ?? []).Select(x=>new ReservationConsumption(x.ReservationId,Quantity(x.Amount,x.Uom))).ToArray();
+            var r=await service.ExecuteAsync(new(id),new(request.LineId),new(request.ExpectedVersion),request.IdempotencyKey,request.WarehouseId,Quantity(request.Amount,request.Uom),request.OccurredAt,mapping,ct);
+            return Result(r.Code.ToString(),r.Departure is null || r.Version is null || !r.Replayed?null:DepartureResultView(r.Departure,r.Version,true));
+        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("fulfillments/{id}/delivery")]
     public async Task<IActionResult> Deliver(string id,DeliveryRequest request,CancellationToken ct)

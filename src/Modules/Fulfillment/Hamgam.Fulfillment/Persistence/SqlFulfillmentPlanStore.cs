@@ -136,7 +136,8 @@ public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
         return new(open.AsReadOnly(),delivered.AsReadOnly());
     }
     public async Task<SqlPlanResult> CreateAsync(CompanyId company,string salesOrderId,
-        Func<DbTransaction,CancellationToken,Task<FulfillmentPlanCreation?>> decide,CancellationToken ct=default,FulfillmentCreateCorrelation? correlation=null)
+        Func<DbTransaction,CancellationToken,Task<FulfillmentPlanCreation?>> decide,CancellationToken ct=default,FulfillmentCreateCorrelation? correlation=null,
+        Func<DbTransaction,PlannedFulfillment,CancellationToken,Task>? afterCreate=null)
     {
         EnsureClean(); var committing=false;
         try
@@ -159,6 +160,7 @@ public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
             await db.SaveChangesAsync(ct);
             var saved=await ReadInsideAsync(company,plan.Id,ct);
             if(!Same(plan,saved.Plan)) throw new InvalidOperationException("Inconsistent planning readback.");
+            if(afterCreate is not null) await afterCreate(tx.GetDbTransaction(),saved.Plan!,ct);
             if(correlation is not null)
             {
                 if(string.IsNullOrWhiteSpace(saved.Version)) throw new InvalidOperationException("Missing creation version.");

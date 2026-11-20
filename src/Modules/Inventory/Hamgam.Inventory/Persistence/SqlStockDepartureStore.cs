@@ -214,8 +214,9 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
             result.Add(await ReadInsideAsync(company,new(Unkey(row.Id)),ct) ?? throw new InvalidOperationException("Departure history changed within transaction."));
         return result.AsReadOnly();
     }
-    private async Task<StockDeparture?> ReadInsideAsync(CompanyId company,StockDepartureId id,CancellationToken ct)
+    public async Task<StockDeparture?> ReadInsideAsync(CompanyId company,StockDepartureId id,CancellationToken ct)
     {
+        if(db.Database.CurrentTransaction is null || db.Database.CurrentTransaction.GetDbTransaction().IsolationLevel!=IsolationLevel.Serializable) throw new InvalidOperationException("An enlisted serializable Inventory transaction is required.");
         var owner=Key(company.Value); var key=Key(id.Value);
         var row=await db.Departures.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Id==key,ct);
         if(row is null) return null;

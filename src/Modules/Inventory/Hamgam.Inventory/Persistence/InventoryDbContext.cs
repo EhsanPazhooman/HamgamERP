@@ -12,6 +12,8 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
 {
     internal DbSet<InventoryOnHandRow> OnHand => Set<InventoryOnHandRow>();
     internal DbSet<InventoryDepartureRow> Departures => Set<InventoryDepartureRow>();
+    internal DbSet<InventoryDepartureRequestRow> DepartureRequests => Set<InventoryDepartureRequestRow>();
+    internal DbSet<InventoryFulfillmentCoverageRow> FulfillmentCoverage => Set<InventoryFulfillmentCoverageRow>();
     internal DbSet<InventoryConsumptionRow> Consumptions => Set<InventoryConsumptionRow>();
     internal DbSet<InventoryReservationRow> Reservations => Set<InventoryReservationRow>();
     internal DbSet<InventoryReservationFactRow> ReservationFacts => Set<InventoryReservationFactRow>();
@@ -36,6 +38,12 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
         departure.Property(x=>x.Good).HasColumnType("varbinary(258)").IsRequired(); departure.Property(x=>x.Warehouse).HasColumnType("varbinary(258)").IsRequired();
         departure.Property(x=>x.Uom).HasColumnType("varbinary(258)").IsRequired(); departure.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired(); departure.Property(x=>x.AmountBits).HasColumnType("binary(16)").IsRequired();
         departure.HasIndex(x=>new { x.Company,x.Fulfillment,x.Line });
+        var request=modelBuilder.Entity<InventoryDepartureRequestRow>(); request.ToTable("StockDepartureRequests");
+        request.HasKey(x=>new { x.Company,x.KeyHash }); request.Property(x=>x.Company).HasColumnType("varbinary(258)"); request.Property(x=>x.KeyHash).HasColumnType("binary(32)");
+        request.Property(x=>x.KeyBytes).IsRequired(); request.Property(x=>x.RequestBytes).IsRequired(); request.Property(x=>x.DepartureId).HasColumnType("varbinary(258)").IsRequired();
+        request.Property(x=>x.ResultVersion).HasColumnType("binary(8)").IsRequired(); request.HasOne<InventoryDepartureRow>().WithMany().HasForeignKey(x=>x.DepartureId).OnDelete(DeleteBehavior.Restrict);
+        var coverage=modelBuilder.Entity<InventoryFulfillmentCoverageRow>(); coverage.ToTable("FulfillmentReservationCoverage");
+        coverage.HasKey(x=>new { x.Company,x.Fulfillment }); coverage.Property(x=>x.Company).HasColumnType("varbinary(258)"); coverage.Property(x=>x.Fulfillment).HasColumnType("varbinary(258)");
         var consumption=modelBuilder.Entity<InventoryConsumptionRow>(); consumption.ToTable("DepartureConsumptions"); consumption.HasKey(x=>new { x.DepartureId,x.Position });
         consumption.Property(x=>x.DepartureId).HasColumnType("varbinary(258)"); consumption.Property(x=>x.Reservation).HasColumnType("varbinary(258)").IsRequired();
         consumption.Property(x=>x.Uom).HasColumnType("varbinary(258)").IsRequired(); consumption.Property(x=>x.AmountBits).HasColumnType("binary(16)").IsRequired();
@@ -62,6 +70,8 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
             throw new InvalidOperationException("Warehouse identity and ownership cannot be changed through this candidate context.");
         if(ChangeTracker.Entries<InventoryDepartureRow>().Any(x=>x.State is EntityState.Modified or EntityState.Deleted) || ChangeTracker.Entries<InventoryConsumptionRow>().Any(x=>x.State is EntityState.Modified or EntityState.Deleted))
             throw new InvalidOperationException("Stock departure history is immutable.");
+        if(ChangeTracker.Entries<InventoryDepartureRequestRow>().Any(x=>x.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Stock departure outcomes are immutable.");
+        if(ChangeTracker.Entries<InventoryFulfillmentCoverageRow>().Any(x=>x.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Inventory coverage markers are immutable.");
         if(ChangeTracker.Entries<InventoryOnHandRow>().Any(x=>x.State==EntityState.Deleted || (x.State==EntityState.Modified && x.Property(y=>y.Uom).IsModified)))
             throw new InvalidOperationException("On-hand identity and unit are immutable.");
         if(ChangeTracker.Entries<InventoryReservationRow>().Any(x=>x.State==EntityState.Deleted || (x.State==EntityState.Modified && (x.Property(y=>y.Company).IsModified || x.Property(y=>y.Fulfillment).IsModified || x.Property(y=>y.Line).IsModified || x.Property(y=>y.Warehouse).IsModified || x.Property(y=>y.Good).IsModified || x.Property(y=>y.Uom).IsModified || x.Property(y=>y.OriginalBits).IsModified || x.Property(y=>y.CreatedBy).IsModified || x.Property(y=>y.CreatedAt).IsModified))))
@@ -73,6 +83,8 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
 }
 internal sealed class InventoryOnHandRow { public byte[] Company {get;set;}=[]; public byte[] Warehouse {get;set;}=[]; public byte[] Good {get;set;}=[]; public byte[] Uom {get;set;}=[]; public byte[] AmountBits {get;set;}=[]; public byte[] Version {get;set;}=[]; }
 internal sealed class InventoryDepartureRow { public byte[] Id {get;set;}=[]; public byte[] Company {get;set;}=[]; public byte[] Fulfillment {get;set;}=[]; public byte[] Line {get;set;}=[]; public byte[] Good {get;set;}=[]; public byte[] Warehouse {get;set;}=[]; public byte[] AmountBits {get;set;}=[]; public byte[] Uom {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset OccurredAt {get;set;} }
+internal sealed class InventoryDepartureRequestRow { public byte[] Company {get;set;}=[]; public byte[] KeyHash {get;set;}=[]; public byte[] KeyBytes {get;set;}=[]; public byte[] RequestBytes {get;set;}=[]; public byte[] DepartureId {get;set;}=[]; public byte[] ResultVersion {get;set;}=[]; }
+internal sealed class InventoryFulfillmentCoverageRow { public byte[] Company {get;set;}=[]; public byte[] Fulfillment {get;set;}=[]; }
 internal sealed class InventoryConsumptionRow { public byte[] DepartureId {get;set;}=[]; public int Position {get;set;} public byte[] Reservation {get;set;}=[]; public byte[] AmountBits {get;set;}=[]; public byte[] Uom {get;set;}=[]; }
 internal sealed class InventoryReservationRow { public byte[] Id {get;set;}=[]; public byte[] Company {get;set;}=[]; public byte[] Fulfillment {get;set;}=[]; public byte[] Line {get;set;}=[]; public byte[] Warehouse {get;set;}=[]; public byte[] Good {get;set;}=[]; public byte[] Uom {get;set;}=[]; public byte[] OriginalBits {get;set;}=[]; public byte[] CreatedBy {get;set;}=[]; public DateTimeOffset CreatedAt {get;set;} public int Revision {get;set;} public byte[] Version {get;set;}=[]; }
 internal sealed class InventoryReservationFactRow { public byte[] ReservationId {get;set;}=[]; public int Sequence {get;set;} public int Kind {get;set;} public byte[]? DepartureId {get;set;} public byte[] AmountBits {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} }
