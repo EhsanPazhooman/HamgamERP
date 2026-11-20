@@ -124,6 +124,11 @@ if(configured && demoSecurity is not null)
     // checks enlist the Party and Product owners in that same transaction.
     if(demoSecurity.AllowCreate && uomConfigured && !string.IsNullOrWhiteSpace(connectionString))
         builder.Services.AddScoped<IAtomicCustomerOrderCreator>(services => services.GetRequiredService<CoordinatedCustomerOrderCreator>());
+    builder.Services.AddSingleton<IExternalActorDirectory>(demoSecurity);
+    builder.Services.AddSingleton<IInstanceCompanyResolver>(demoSecurity);
+    builder.Services.AddSingleton<IActorCompanyResolver>(demoSecurity);
+    builder.Services.AddSingleton<ICustomerOrderCommandPolicy>(demoSecurity);
+    builder.Services.AddKeycloakCustomerOrderSecurity(new(builder.Configuration["CheckpointA:DevelopmentSecurity:Authority"]!,builder.Configuration["CheckpointA:DevelopmentSecurity:Audience"]!));
     bool Has(Type type)=>builder.Services.Any(x=>x.ServiceType==type);
     // These contracts must be explicitly supplied by their owners. A configured
     // identity or grant is never evidence that a business transaction is safe.
@@ -138,15 +143,8 @@ if(configured && demoSecurity is not null)
     // Delivery requires an independently supplied action authorizer and the
     // owner binding responsible for replay, numbering and historical facts.
     deliveryEnabled=Has(typeof(IDeliveryAuthorizer)) && Has(typeof(IFulfillmentDeliveryCoordinator)) && Has(typeof(IHistoricalDestinationAuthority)) && !string.IsNullOrWhiteSpace(connectionString);
-    if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || destinationEnabled || deliveryEnabled)
-    {
-        builder.Services.AddSingleton<IExternalActorDirectory>(demoSecurity);
-        builder.Services.AddSingleton<IInstanceCompanyResolver>(demoSecurity);
-        builder.Services.AddSingleton<IActorCompanyResolver>(demoSecurity);
-        builder.Services.AddSingleton<ICustomerOrderCommandPolicy>(demoSecurity);
-        builder.Services.AddKeycloakCustomerOrderSecurity(new(builder.Configuration["CheckpointA:DevelopmentSecurity:Authority"]!,builder.Configuration["CheckpointA:DevelopmentSecurity:Audience"]!));
-    }
-    else demoDiagnostic="Development command routes disabled: approved Customer Order transaction, UoM or acceptance owner bindings are unavailable.";
+    if(!createEnabled && !acceptEnabled && !deriveEnabled && !priceEnabled && !destinationEnabled && !deliveryEnabled)
+        demoDiagnostic="Development command routes disabled: required owner bindings are unavailable.";
 }
 var app = builder.Build();
 if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentUom:Enabled"],out var uomRequested) && uomRequested && !uomConfigured)

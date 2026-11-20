@@ -3,6 +3,8 @@ using System.IdentityModel.Tokens.Jwt;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Application.Party;
 using Hamgam.Application.Sales;
+using Hamgam.Application.Fulfillment;
+using Hamgam.Application.Inventory;
 using Hamgam.Application.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -100,7 +102,7 @@ public sealed class KeycloakIdentityMapper(IExternalActorResolver? actors, IInst
 
 // The Security owner supplies an explicit decision for each operation and the
 // already established Actor/Company. JWT roles and request fields are not grants.
-public enum CustomerOrderCommand { Create, Accept }
+public enum CustomerOrderCommand { Create, Accept, DeriveSalesOrder, PriceSalesOrder, ReadSalesOrderDraft, CommitSalesOrder, PlanFulfillment, ChangeDestination, DepartStock, DeliverFulfillment }
 public interface ICustomerOrderCommandPolicy
 {
     ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity identity,CustomerOrderCommand operation,CancellationToken ct);
@@ -109,7 +111,7 @@ public interface ICustomerOrderCommandPolicy
 // One scoped bridge serves both application context and its per-action checks.
 // Identity is resolved again for authorization and must match the supplied context.
 public sealed class KeycloakCustomerOrderSecurity(IG12TrustedIdentityProvider? identities,ICustomerOrderCommandPolicy? policy)
-    : IEffectiveContextAccessor,ISalesCreateAuthorizer,ISalesOrderActionAuthorizer
+    : IEffectiveContextAccessor,ISalesCreateAuthorizer,ISalesOrderActionAuthorizer,IDerivedOrderAuthorizer,ISalesDraftAuthorizer,ICommitSalesOrderAuthorizer,IPlanFulfillmentAuthorizer,IDestinationChangeAuthorizer,IDepartureAuthorizer,IDeliveryAuthorizer
 {
     public async ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct)
     {
@@ -121,6 +123,14 @@ public sealed class KeycloakCustomerOrderSecurity(IG12TrustedIdentityProvider? i
     public ValueTask<bool> CanCreateCustomerOrderAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.Create,ct);
     public ValueTask<bool> CanAcceptAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.Accept,ct);
     public ValueTask<bool> CanMaintainAsync(IEffectiveContext context,CancellationToken ct)=>ValueTask.FromResult(false);
+    public ValueTask<bool> CanDeriveAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.DeriveSalesOrder,ct);
+    ValueTask<bool> ISalesDraftAuthorizer.CanMaintainAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.PriceSalesOrder,ct);
+    ValueTask<bool> ISalesDraftAuthorizer.CanReadAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.ReadSalesOrderDraft,ct);
+    public ValueTask<bool> CanCommitAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.CommitSalesOrder,ct);
+    public ValueTask<bool> CanPlanAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.PlanFulfillment,ct);
+    public ValueTask<bool> CanChangeDestinationAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.ChangeDestination,ct);
+    public ValueTask<bool> CanDepartAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.DepartStock,ct);
+    public ValueTask<bool> CanDeliverAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.DeliverFulfillment,ct);
     private async ValueTask<bool> AllowedAsync(IEffectiveContext context,CustomerOrderCommand operation,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -140,7 +150,7 @@ public static class KeycloakCustomerOrderComposition
         ArgumentNullException.ThrowIfNull(services);
         var required=new[] { typeof(IExternalActorDirectory),typeof(IInstanceCompanyResolver),typeof(IActorCompanyResolver),typeof(ICustomerOrderCommandPolicy) };
         if(required.Any(type=>!services.Any(x=>x.ServiceType==type))) throw new InvalidOperationException("Approved Actor, Company, membership and command policy owners are required.");
-        var exclusive=new[] { typeof(IEffectiveContextAccessor),typeof(ISalesCreateAuthorizer),typeof(ISalesOrderActionAuthorizer),typeof(IG12ValidatedPrincipalSource),typeof(IG12IdentityMapper),typeof(IG12TrustedIdentityProvider),typeof(IExternalActorResolver) };
+        var exclusive=new[] { typeof(IEffectiveContextAccessor),typeof(ISalesCreateAuthorizer),typeof(ISalesOrderActionAuthorizer),typeof(IDerivedOrderAuthorizer),typeof(ISalesDraftAuthorizer),typeof(ICommitSalesOrderAuthorizer),typeof(IPlanFulfillmentAuthorizer),typeof(IDestinationChangeAuthorizer),typeof(IDepartureAuthorizer),typeof(IDeliveryAuthorizer),typeof(IG12ValidatedPrincipalSource),typeof(IG12IdentityMapper),typeof(IG12TrustedIdentityProvider),typeof(IExternalActorResolver) };
         if(exclusive.Any(type=>services.Any(x=>x.ServiceType==type))) throw new InvalidOperationException("Conflicting identity or command security bindings are not permitted.");
         services.AddG12KeycloakRead(settings); services.AddHttpContextAccessor();
         services.AddScoped<IExternalActorResolver,AuthoritativeActorResolver>();
@@ -151,6 +161,13 @@ public static class KeycloakCustomerOrderComposition
         services.AddScoped<IEffectiveContextAccessor>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         services.AddScoped<ISalesCreateAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         services.AddScoped<ISalesOrderActionAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        services.AddScoped<IDerivedOrderAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        services.AddScoped<ISalesDraftAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        services.AddScoped<ICommitSalesOrderAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        services.AddScoped<IPlanFulfillmentAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        services.AddScoped<IDestinationChangeAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        services.AddScoped<IDepartureAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        services.AddScoped<IDeliveryAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         return services;
     }
 }

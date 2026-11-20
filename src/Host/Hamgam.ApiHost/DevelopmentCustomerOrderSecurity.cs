@@ -12,10 +12,11 @@ public sealed class DevelopmentCustomerOrderSecurity : IExternalActorDirectory,I
     private readonly FoundationActor actor;
     private readonly FoundationCompany company;
     private readonly bool create,accept;
+    private readonly IReadOnlySet<CustomerOrderCommand> additional;
     public bool AllowCreate => create;
     public bool AllowAccept => accept;
-    private DevelopmentCustomerOrderSecurity(string issuer,string subject,FoundationActor actor,FoundationCompany company,bool create,bool accept)
-        => (this.issuer,this.subject,this.actor,this.company,this.create,this.accept)=(issuer,subject,actor,company,create,accept);
+    private DevelopmentCustomerOrderSecurity(string issuer,string subject,FoundationActor actor,FoundationCompany company,bool create,bool accept,IReadOnlySet<CustomerOrderCommand> additional)
+        => (this.issuer,this.subject,this.actor,this.company,this.create,this.accept,this.additional)=(issuer,subject,actor,company,create,accept,additional);
 
     // Diagnostics name configuration keys only; never include configured values.
     public static bool TryLoad(IConfiguration config,bool development,out DevelopmentCustomerOrderSecurity? mapping,out string diagnostic)
@@ -34,7 +35,21 @@ public sealed class DevelopmentCustomerOrderSecurity : IExternalActorDirectory,I
         { diagnostic=$"Configure {prefix}:Mappings:0:Subject, ActorId and CompanyId."; return false; }
         if(!bool.TryParse(entry["AllowCreate"],out var create) || !bool.TryParse(entry["AllowAccept"],out var accept))
         { diagnostic=$"Configure explicit boolean {prefix}:Mappings:0:AllowCreate and AllowAccept values."; return false; }
-        try { mapping=new(authority!,subject!,new FoundationActor(actor!),new FoundationCompany(company!),create,accept); }
+        var fields=new (string Name,CustomerOrderCommand Action)[] { ("AllowDerive",CustomerOrderCommand.DeriveSalesOrder),("AllowPrice",CustomerOrderCommand.PriceSalesOrder),
+            ("AllowSalesRead",CustomerOrderCommand.ReadSalesOrderDraft),("AllowCommit",CustomerOrderCommand.CommitSalesOrder),("AllowPlan",CustomerOrderCommand.PlanFulfillment),
+            ("AllowDestination",CustomerOrderCommand.ChangeDestination),("AllowDeparture",CustomerOrderCommand.DepartStock),("AllowDelivery",CustomerOrderCommand.DeliverFulfillment) };
+        var grants=new HashSet<CustomerOrderCommand>();
+        foreach(var (name,action) in fields)
+        {
+            var raw=entry[name]; if(raw is null) continue;
+            if(!bool.TryParse(raw,out var allowed)) { diagnostic=$"Configure a boolean {prefix}:Mappings:0:{name}."; return false; }
+            if(allowed) grants.Add(action);
+        }
+        var approval=entry["AdditionalGrantsOwnerApproved"];
+        if(approval is not null && !bool.TryParse(approval,out _)) { diagnostic=$"Configure a boolean {prefix}:Mappings:0:AdditionalGrantsOwnerApproved."; return false; }
+        if(grants.Count!=0 && !string.Equals(approval,"true",StringComparison.OrdinalIgnoreCase))
+        { diagnostic=$"Additional action grants require {prefix}:Mappings:0:AdditionalGrantsOwnerApproved."; return false; }
+        try { mapping=new(authority!,subject!,new FoundationActor(actor!),new FoundationCompany(company!),create,accept,grants); }
         catch(ArgumentException) { diagnostic=$"Configure valid {prefix}:Mappings:0:ActorId and CompanyId."; return false; }
         diagnostic="Development security mapping is configured."; return true;
     }
@@ -50,7 +65,7 @@ public sealed class DevelopmentCustomerOrderSecurity : IExternalActorDirectory,I
     public ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity identity,CustomerOrderCommand operation,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var allowed=identity.Actor==actor && identity.Company==company && (operation switch { CustomerOrderCommand.Create=>create,CustomerOrderCommand.Accept=>accept,_=>false });
+        var allowed=identity.Actor==actor && identity.Company==company && (operation switch { CustomerOrderCommand.Create=>create,CustomerOrderCommand.Accept=>accept,_=>additional.Contains(operation) });
         return ValueTask.FromResult(allowed?ReadPolicyDecision.Allow:ReadPolicyDecision.Deny);
     }
 }

@@ -50,6 +50,7 @@ if (args.Length == 1 && args[0] == "--verify-command-security")
     var owner=new TestOwner("valid"); var security=new KeycloakCustomerOrderSecurity(new ValidatedPrincipalIdentityProvider(owner,owner),owner);
     var context=await security.GetAsync(CancellationToken.None);
     if(context?.Actor.Value!="actor" || context.Company.Value!="company-a" || !await security.CanCreateCustomerOrderAsync(context,CancellationToken.None) || await security.CanAcceptAsync(context,CancellationToken.None) || await security.CanMaintainAsync(context,CancellationToken.None)) Environment.ExitCode=1;
+    if(await security.CanDeriveAsync(context!,CancellationToken.None) || await ((ISalesDraftAuthorizer)security).CanMaintainAsync(context!,CancellationToken.None) || await security.CanCommitAsync(context!,CancellationToken.None) || await security.CanPlanAsync(context!,CancellationToken.None) || await security.CanChangeDestinationAsync(context!,CancellationToken.None) || await security.CanDepartAsync(context!,CancellationToken.None) || await security.CanDeliverAsync(context!,CancellationToken.None)) Environment.ExitCode=1;
     var foreign=new TestCommandContext(); var other=await foreign.GetAsync(CancellationToken.None);
     if(other is null || await security.CanCreateCustomerOrderAsync(other,CancellationToken.None)) Environment.ExitCode=1;
     var denied=new KeycloakCustomerOrderSecurity(new ValidatedPrincipalIdentityProvider(owner,owner),null);
@@ -69,6 +70,12 @@ if (args.Length == 1 && args[0] == "--verify-dev-mapping")
     var identity=new TrustedIdentity(new("actor"),new("company"));
     if(await mapping.EvaluateAsync(identity,CustomerOrderCommand.Create,CancellationToken.None)!=ReadPolicyDecision.Allow || await mapping.EvaluateAsync(identity,CustomerOrderCommand.Accept,CancellationToken.None)!=ReadPolicyDecision.Deny ||
         await mapping.EvaluateAsync(new(new("actor"),new("other")),CustomerOrderCommand.Create,CancellationToken.None)!=ReadPolicyDecision.Deny || await mapping.ResolveAsync(new ActorId("other"),CancellationToken.None) is not null) Environment.ExitCode=1;
+    if(await mapping.EvaluateAsync(identity,CustomerOrderCommand.DeriveSalesOrder,CancellationToken.None)!=ReadPolicyDecision.Deny) Environment.ExitCode=1;
+    values[p+"Mappings:0:AllowDerive"]="true";
+    if(Hamgam.ApiHost.DevelopmentCustomerOrderSecurity.TryLoad(Config(),true,out _,out _)) Environment.ExitCode=1;
+    values[p+"Mappings:0:AdditionalGrantsOwnerApproved"]="true";
+    if(!Hamgam.ApiHost.DevelopmentCustomerOrderSecurity.TryLoad(Config(),true,out var approved,out _) || approved is null || await approved.EvaluateAsync(identity,CustomerOrderCommand.DeriveSalesOrder,CancellationToken.None)!=ReadPolicyDecision.Allow || await approved.EvaluateAsync(identity,CustomerOrderCommand.CommitSalesOrder,CancellationToken.None)!=ReadPolicyDecision.Deny || await approved.EvaluateAsync(new(new("actor"),new("other")),CustomerOrderCommand.DeriveSalesOrder,CancellationToken.None)!=ReadPolicyDecision.Deny) Environment.ExitCode=1;
+    values.Remove(p+"Mappings:0:AllowDerive"); values.Remove(p+"Mappings:0:AdditionalGrantsOwnerApproved");
     values[p+"Mappings:1:Subject"]="duplicate";
     if(Hamgam.ApiHost.DevelopmentCustomerOrderSecurity.TryLoad(Config(),true,out _,out _)) Environment.ExitCode=1;
     values.Remove(p+"Mappings:1:Subject"); values.Remove(p+"Mappings:0:AllowAccept");
