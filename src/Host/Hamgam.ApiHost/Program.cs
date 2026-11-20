@@ -137,7 +137,7 @@ builder.Services.AddScoped(services => new ChangeFulfillmentDestination(services
     services.GetService<IDestinationChangeAuthorizer>(), services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetService<TimeProvider>() ?? TimeProvider.System,services.GetService<IFulfillmentDestinationCompleteness>()));
 
 var configured=DevelopmentCustomerOrderSecurity.TryLoad(builder.Configuration,builder.Environment.IsDevelopment(),out var demoSecurity,out var demoDiagnostic);
-var createEnabled=false; var acceptEnabled=false; var deriveEnabled=false; var priceEnabled=false; var commitEnabled=false; var planEnabled=false; var destinationEnabled=false; var departureEnabled=false; var departureReadEnabled=false; var deliveryEnabled=false; var deliveryReadEnabled=false;
+var createEnabled=false; var acceptEnabled=false; var deriveEnabled=false; var priceEnabled=false; var commitEnabled=false; var planEnabled=false; var destinationEnabled=false; var departureEnabled=false; var departureReadEnabled=false; var deliveryEnabled=false; var deliveryReadEnabled=false; var orderReadEnabled=false;
 if(configured && demoSecurity is not null)
 {
     // The approved checkpoint binding is available only with both explicitly
@@ -170,6 +170,7 @@ if(configured && demoSecurity is not null)
     // owner binding responsible for replay, numbering and historical facts.
     deliveryEnabled=Has(typeof(IDeliveryAuthorizer)) && Has(typeof(IFulfillmentDeliveryCoordinator)) && Has(typeof(IHistoricalDestinationAuthority)) && !string.IsNullOrWhiteSpace(connectionString);
     deliveryReadEnabled=Has(typeof(IDeliveryHistoryAuthorizer)) && !string.IsNullOrWhiteSpace(connectionString);
+    orderReadEnabled=Has(typeof(IG12ReadAuthorizer)) && !string.IsNullOrWhiteSpace(connectionString);
     if(!createEnabled && !acceptEnabled && !deriveEnabled && !priceEnabled && !commitEnabled && !planEnabled && !destinationEnabled && !deliveryEnabled)
         demoDiagnostic="Development command routes disabled: required owner bindings are unavailable.";
 }
@@ -195,7 +196,7 @@ if (args.Contains("--verify-database", StringComparer.Ordinal))
     Environment.ExitCode = await DatabaseVerification.RunAsync(app.Services);
     return;
 }
-if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnabled || planEnabled || destinationEnabled || departureEnabled || departureReadEnabled || deliveryEnabled || deliveryReadEnabled)
+if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnabled || planEnabled || destinationEnabled || departureEnabled || departureReadEnabled || deliveryEnabled || deliveryReadEnabled || orderReadEnabled)
 {
     app.UseRouting(); app.UseAuthentication();
 #pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
@@ -219,8 +220,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         });
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Create(request,ct)));
-        endpoints.MapGet("/candidate/customer-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.CustomerAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
-        endpoints.MapGet("/candidate/sales-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.SalesAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
+        if(orderReadEnabled) endpoints.MapGet("/candidate/customer-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.CustomerAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
+        if(orderReadEnabled) endpoints.MapGet("/candidate/sales-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.SalesAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
