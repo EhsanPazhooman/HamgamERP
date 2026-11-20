@@ -100,7 +100,8 @@ builder.Services.AddScoped(services => new StoredFulfillmentDestinationAuthority
     services.GetService<IFulfillmentDestinationCompleteness>()));
 builder.Services.AddScoped(services => {
     var owner=services.GetService<IStockDepartureOwnerCoordinator>(); var completeness=services.GetService<IFulfillmentDestinationCompleteness>();
-    IStockDepartureTransaction? tx=owner is not null && completeness is not null ? new SqlStockDepartureBinding(services.GetRequiredService<SqlStockDepartureStore>(),new SqlFulfillmentDepartureCoordinator(owner,completeness,services.GetRequiredService<ISalesDraftReferenceValidator>())) : null;
+    var reservations=services.GetService<IFulfillmentInventoryReservationAuthority>();
+    IStockDepartureTransaction? tx=owner is not null && completeness is not null && reservations is not null ? new SqlStockDepartureBinding(services.GetRequiredService<SqlStockDepartureStore>(),new SqlFulfillmentDepartureCoordinator(owner,completeness,services.GetRequiredService<ISalesDraftReferenceValidator>(),reservations)) : null;
     return new RecordStockDeparture(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDepartureAuthorizer>(),services.GetRequiredService<StoredFulfillmentDestinationAuthority>(),tx);
 });
 builder.Services.AddScoped(services => new ReadFulfillmentPlan(services.GetService<IEffectiveContextAccessor>(),

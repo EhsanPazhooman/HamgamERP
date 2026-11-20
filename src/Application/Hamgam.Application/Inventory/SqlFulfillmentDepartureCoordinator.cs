@@ -22,7 +22,7 @@ namespace Hamgam.Application.Inventory;
 // Its ApplyAsync is not called: Inventory owns stock/reservation writes and this
 // coordinator delegates the state transition to Fulfillment. It is suitable only
 // when the delegated binding has no other mandatory write effects.
-public sealed class SqlFulfillmentDepartureCoordinator(IStockDepartureOwnerCoordinator owner,IFulfillmentDestinationCompleteness completeness,ISalesDraftReferenceValidator salesReferences) : IStockDepartureOwnerCoordinator
+public sealed class SqlFulfillmentDepartureCoordinator(IStockDepartureOwnerCoordinator owner,IFulfillmentDestinationCompleteness completeness,ISalesDraftReferenceValidator salesReferences,IFulfillmentInventoryReservationAuthority reservations) : IStockDepartureOwnerCoordinator
 {
     public Task<DepartureResult?> BeginAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId fulfillment,FulfillmentLineId line,FulfillmentVersion version,string key,string warehouse,Quantity quantity,DateTimeOffset occurrence,IReadOnlyList<ReservationConsumption> mapping,CancellationToken ct)
         => owner.BeginAsync(tx,company,actor,fulfillment,line,version,key,warehouse,quantity,occurrence,mapping,ct);
@@ -36,6 +36,10 @@ public sealed class SqlFulfillmentDepartureCoordinator(IStockDepartureOwnerCoord
         // Inventory, matching the cancellation path's business-resource order.
         var material=await new SqlFulfillmentPlanStore(db).ReadForDepartureAsync(tx,company,fulfillment,line,version.OpaqueValue,null,ct);
         if(material is null) return null;
+        // An empty Reservations table is not evidence that Inventory owns the
+        // complete reservation history for this Fulfillment.
+        if(!await reservations.IsAuthoritativeAsync(tx,company,fulfillment,ct))
+            throw new InvalidOperationException("Inventory reservation authority is unavailable.");
         var connection=tx.Connection!;
         await using var sales=new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options);
         await sales.Database.UseTransactionAsync(tx,ct);
