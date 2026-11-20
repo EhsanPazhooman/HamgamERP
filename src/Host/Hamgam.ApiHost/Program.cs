@@ -35,6 +35,8 @@ builder.Services.AddScoped(services => new CreateEmptyCustomerOrder(services.Get
 builder.Services.AddScoped<SqlCustomerOrderReader>();
 builder.Services.AddScoped<ICustomerOrderReader>(services => services.GetRequiredService<SqlCustomerOrderReader>());
 builder.Services.AddScoped<ICustomerOrderReadMaterialSource>(services => services.GetRequiredService<SqlCustomerOrderReader>());
+builder.Services.AddScoped<IVersionedCustomerOrderReader,CustomerOrderMaterialReader>();
+builder.Services.AddScoped<G12OrderReads>();
 var uomConfigured=DevelopmentCustomerOrderUnitValidator.TryLoad(builder.Configuration,builder.Environment.IsDevelopment(),out var developmentUom,out var uomDiagnostic);
 if(uomConfigured && developmentUom is not null && !builder.Services.Any(x=>x.ServiceType==typeof(ICustomerOrderUnitReferenceValidator)))
     builder.Services.AddSingleton<ICustomerOrderUnitReferenceValidator>(developmentUom);
@@ -109,6 +111,9 @@ builder.Services.AddScoped(services => {
         services.GetService<IFulfillmentPlanningOwnerCoordinator>(),services.GetService<IFulfillmentWarehouseChangeGuard>(),cancellation,delivery,services.GetService<SqlInventoryReservationCoverage>());
 });
 builder.Services.AddScoped<IFulfillmentPlanReader>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
+builder.Services.AddScoped<SqlDeliveryOwnerCoordinator>();
+builder.Services.AddScoped<IFulfillmentDeliveryCoordinator>(s=>s.GetRequiredService<SqlDeliveryOwnerCoordinator>());
+builder.Services.AddScoped(s=>new RecoverSuccessfulDelivery(s.GetService<IEffectiveContextAccessor>(),s.GetService<IDeliveryAuthorizer>(),s.GetRequiredService<FulfillmentDbContext>(),s.GetRequiredService<SqlDeliveryOwnerCoordinator>()));
 builder.Services.AddScoped(services => new PlanFulfillment(services.GetService<IEffectiveContextAccessor>(),services.GetService<IPlanFulfillmentAuthorizer>(),services.GetRequiredService<IWarehouseStore>(),services.GetRequiredService<SqlFulfillmentPlanBinding>(),services.GetService<TimeProvider>()));
 builder.Services.AddScoped<IDeliveryHistoryReader>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
 builder.Services.AddScoped<IDeliveryTransaction>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
@@ -132,7 +137,7 @@ builder.Services.AddScoped(services => new ChangeFulfillmentDestination(services
     services.GetService<IDestinationChangeAuthorizer>(), services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetService<TimeProvider>() ?? TimeProvider.System,services.GetService<IFulfillmentDestinationCompleteness>()));
 
 var configured=DevelopmentCustomerOrderSecurity.TryLoad(builder.Configuration,builder.Environment.IsDevelopment(),out var demoSecurity,out var demoDiagnostic);
-var createEnabled=false; var acceptEnabled=false; var deriveEnabled=false; var priceEnabled=false; var commitEnabled=false; var planEnabled=false; var destinationEnabled=false; var departureEnabled=false; var deliveryEnabled=false;
+var createEnabled=false; var acceptEnabled=false; var deriveEnabled=false; var priceEnabled=false; var commitEnabled=false; var planEnabled=false; var destinationEnabled=false; var departureEnabled=false; var departureReadEnabled=false; var deliveryEnabled=false; var deliveryReadEnabled=false;
 if(configured && demoSecurity is not null)
 {
     // The approved checkpoint binding is available only with both explicitly
@@ -160,9 +165,11 @@ if(configured && demoSecurity is not null)
     // never imply permission to change a Fulfillment destination.
     destinationEnabled=Has(typeof(IDestinationChangeAuthorizer)) && Has(typeof(IFulfillmentDestinationCompleteness)) && !string.IsNullOrWhiteSpace(connectionString);
     departureEnabled=Has(typeof(IDepartureAuthorizer)) && Has(typeof(IStockDepartureOwnerCoordinator)) && Has(typeof(IFulfillmentInventoryReservationAuthority)) && Has(typeof(IFulfillmentDestinationCompleteness)) && !string.IsNullOrWhiteSpace(connectionString);
+    departureReadEnabled=Has(typeof(IStockDepartureHistoryAuthorizer)) && !string.IsNullOrWhiteSpace(connectionString);
     // Delivery requires an independently supplied action authorizer and the
     // owner binding responsible for replay, numbering and historical facts.
     deliveryEnabled=Has(typeof(IDeliveryAuthorizer)) && Has(typeof(IFulfillmentDeliveryCoordinator)) && Has(typeof(IHistoricalDestinationAuthority)) && !string.IsNullOrWhiteSpace(connectionString);
+    deliveryReadEnabled=Has(typeof(IDeliveryHistoryAuthorizer)) && !string.IsNullOrWhiteSpace(connectionString);
     if(!createEnabled && !acceptEnabled && !deriveEnabled && !priceEnabled && !commitEnabled && !planEnabled && !destinationEnabled && !deliveryEnabled)
         demoDiagnostic="Development command routes disabled: required owner bindings are unavailable.";
 }
@@ -188,7 +195,7 @@ if (args.Contains("--verify-database", StringComparer.Ordinal))
     Environment.ExitCode = await DatabaseVerification.RunAsync(app.Services);
     return;
 }
-if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnabled || planEnabled || destinationEnabled || departureEnabled || deliveryEnabled)
+if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnabled || planEnabled || destinationEnabled || departureEnabled || departureReadEnabled || deliveryEnabled || deliveryReadEnabled)
 {
     app.UseRouting(); app.UseAuthentication();
 #pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
@@ -207,11 +214,13 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                 if(destinationEnabled && await http.RequestServices.GetRequiredService<IDestinationChangeAuthorizer>().CanChangeDestinationAsync(context,ct)) actions.Add("destination");
                 if(departureEnabled && await http.RequestServices.GetRequiredService<IDepartureAuthorizer>().CanDepartAsync(context,ct)) actions.Add("depart");
                 if(deliveryEnabled && await http.RequestServices.GetRequiredService<IDeliveryAuthorizer>().CanDeliverAsync(context,ct)) actions.Add("deliver");
-                return Results.Ok(new { actions });
+                return Results.Ok(new { companyId=context.Company!.Value,actions });
             } catch(OperationCanceledException) { throw; } catch(Exception) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
         });
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Create(request,ct)));
+        endpoints.MapGet("/candidate/customer-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.CustomerAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
+        endpoints.MapGet("/candidate/sales-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.SalesAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
@@ -240,8 +249,14 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.Depart(id,request,ct)));
         if(departureEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-departure",async (HttpContext http,string id,DepartureRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDeparture(id,request,ct)));
+        if(departureReadEnabled) endpoints.MapGet("/candidate/checkpoint/departures/{id}",async (HttpContext http,string id,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.ReadDeparture(id,ct)));
         if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/delivery",async (HttpContext http,string id,DeliveryRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Deliver(id,request,ct)));
+        if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-delivery",async (HttpContext http,string id,DeliveryRequest request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.RecoverDelivery(id,request,ct)));
+        if(deliveryReadEnabled) endpoints.MapGet("/candidate/delivery-documents/{id}",async (HttpContext http,string id,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.ReadDocument(id,ct)));
     });
 #pragma warning restore ASP0014
 }

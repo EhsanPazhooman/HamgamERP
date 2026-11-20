@@ -21,6 +21,7 @@ public sealed record DepartureOwnerFacts(CompanyId Company, FulfillmentId Fulfil
     string? SalesOrderId = null, string? SalesOrderLineId = null);
 public sealed record DepartureResult(DepartureCode Code, StockDeparture? Departure = null, FulfillmentVersion? Version = null, bool InProgress = false, bool Replayed = false);
 public interface IDepartureAuthorizer { ValueTask<bool> CanDepartAsync(IEffectiveContext context, CancellationToken ct); }
+public interface IStockDepartureHistoryAuthorizer { ValueTask<bool> CanReadAsync(IEffectiveContext context,CancellationToken ct); }
 // Attests the current stored complete snapshot, not a caller-provided destination flag.
 public interface IFulfillmentDestinationAuthority { ValueTask<bool?> HasCompleteSnapshotAsync(CompanyId company, FulfillmentId fulfillment, CancellationToken ct); }
 // Completeness is established by the destination owner; opaque byte presence alone

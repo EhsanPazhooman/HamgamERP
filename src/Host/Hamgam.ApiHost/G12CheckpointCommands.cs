@@ -8,6 +8,7 @@ using Hamgam.Application.Security;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Domain;
 using Hamgam.Inventory.Domain;
+using Hamgam.Inventory.Persistence;
 using Hamgam.Party.Domain;
 using Hamgam.Sales.Contracts;
 using Hamgam.Sales.Domain;
@@ -244,6 +245,20 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             return Result(r.Code.ToString(),r.Departure is null || r.Version is null || !r.Replayed?null:DepartureResultView(r.Departure,r.Version,true));
         } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
+    [HttpGet("departures/{id}")]
+    public async Task<IActionResult> ReadDeparture(string id,CancellationToken ct)
+    {
+        var contexts=services.GetService<IEffectiveContextAccessor>(); var authorizer=services.GetService<IStockDepartureHistoryAuthorizer>(); var store=services.GetService<SqlStockDepartureStore>();
+        if(contexts is null || authorizer is null || store is null) return Result("TechnicalFailure");
+        try {
+            var context=await contexts.GetAsync(ct); if(context?.Company is null || context.Actor is null) return Result("ContextUnavailable");
+            if(!await authorizer.CanReadAsync(context,ct)) return Result("Unauthorized");
+            var fact=await store.FindAsync(context.Company,new StockDepartureId(id),ct); if(fact is null) return Result("NotFound");
+            return Result("Success",new { id=fact.Id.Value,fulfillmentId=fact.FulfillmentId,lineId=fact.LineId,goodId=fact.GoodId,warehouseId=fact.WarehouseId,
+                quantity=new { amount=fact.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=fact.Quantity.Uom.Value },actorId=fact.Actor.Value,occurredAt=fact.OccurredAt,
+                reservations=fact.Consumption.Select(x=>new { reservationId=x.ReservationId,amount=x.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value }).ToArray() });
+        } catch(OperationCanceledException) { throw; } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); } catch(Exception) { return Result("TechnicalFailure"); }
+    }
     [HttpPost("fulfillments/{id}/delivery")]
     public async Task<IActionResult> Deliver(string id,DeliveryRequest request,CancellationToken ct)
     {
@@ -251,5 +266,56 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,request.Receiver,request.OccurredAt,ct);
             return Result(r.Code.ToString(),r.Delivery is null || r.Document is null || r.Version is null?null:new { deliveryId=r.Delivery.Id.Value,documentId=r.Document.Id.Value,number=r.Document.Number.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("fulfillments/{id}/recover-delivery")]
+    public async Task<IActionResult> RecoverDelivery(string id,DeliveryRequest request,CancellationToken ct)
+    {
+        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<RecoverSuccessfulDelivery>(); if(service is null) return Result("TechnicalFailure");
+        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,request.Receiver,request.OccurredAt,ct);
+            return Result(r.Code.ToString(),r.Delivery is null || r.Document is null || r.Version is null || !r.Replayed?null:new { deliveryId=r.Delivery.Id.Value,documentId=r.Document.Id.Value,number=r.Document.Number.Value,version=r.Version.OpaqueValue,replayed=true });
+        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpGet("documents/{id}")]
+    public async Task<IActionResult> ReadDocument(string id,CancellationToken ct)
+    {
+        var history=services.GetService<ReadDeliveryHistory>(); var contexts=services.GetService<IEffectiveContextAccessor>(); var plans=services.GetService<IFulfillmentPlanReader>(); var sales=services.GetService<SqlSalesDraftStore>(); var customers=services.GetService<ICustomerOrderReader>();
+        if(history is null || contexts is null || plans is null || sales is null || customers is null) return Result("TechnicalFailure");
+        try {
+            var result=await history.ByDocumentAsync(new DeliveryDocumentId(id),ct);
+            if(result.Code!=DeliveryReadCode.Success || result.Delivery is null || result.Document is null) return Result(result.Code.ToString());
+            var context=await contexts.GetAsync(ct); if(context?.Company is null || context.Actor is null) return Result("ContextUnavailable");
+            var plan=await plans.FindAsync(context.Company,result.Delivery.Fulfillment,ct);
+            if(plan.Code!=PlanFulfillmentCode.Success || plan.Fulfillment is null) return Result("TechnicalFailure");
+            var source=await sales.FindAsync(context.Company,new SalesOrderId(plan.Fulfillment.SalesOrderId),ct);
+            if(source.Order?.Commitment is null) return Result("TechnicalFailure");
+            var customer=source.Order.Source is null ? null : await customers.FindByIdAsync(context.Company,source.Order.Source,ct);
+            if(source.Order.Source is not null && (customer?.Acceptance is null || customer.Company!=context.Company)) return Result("TechnicalFailure");
+            if(result.Delivery.Lines.Any(x=>!source.Order.Commitment.Lines.Any(y=>y.Id.Value==x.SalesOrderLineId))) return Result("TechnicalFailure");
+            var departureAuthorizer=services.GetService<IStockDepartureHistoryAuthorizer>(); var inventory=services.GetService<SqlStockDepartureStore>();
+            List<StockDeparture>? departures=null;
+            if(departureAuthorizer is not null && await departureAuthorizer.CanReadAsync(context,ct))
+            {
+                if(inventory is null) return Result("TechnicalFailure"); departures=[];
+                foreach(var line in result.Delivery.Lines)
+                {
+                    var facts=await inventory.ReadLineHistoryAsync(context.Company,result.Delivery.Fulfillment.Value,line.LineId.Value,ct);
+                    var committed=source.Order.Commitment.Lines.Single(x=>x.Id.Value==line.SalesOrderLineId);
+                    if(facts.Any(x=>x.GoodId!=committed.Product.Value || x.Quantity.Uom!=line.Quantity.Uom || x.WarehouseId!=plan.Fulfillment.WarehouseId) || facts.Sum(x=>x.Quantity.Amount)!=line.Quantity.Amount) return Result("TechnicalFailure");
+                    departures.AddRange(facts);
+                }
+            }
+            return Result("Success",new { document=new { companyId=context.Company.Value,objectType="DeliveryDocument",id=result.Document.Id.Value },businessNumber=result.Document.Number.Value,
+                delivery=new { companyId=context.Company.Value,objectType="Delivery",id=result.Delivery.Id.Value },fulfillment=new { companyId=context.Company.Value,objectType="Fulfillment",id=result.Delivery.Fulfillment.Value },
+                documentId=result.Document.Id.Value,number=result.Document.Number.Value,deliveryId=result.Delivery.Id.Value,
+                fulfillmentId=result.Delivery.Fulfillment.Value,salesOrderId=source.Order.Id.Value,customerOrderId=source.Order.Source?.Value,
+                salesOrderNumber=source.Order.BusinessNumber.Value,customerOrderNumber=customer?.BusinessNumber.Value,
+                customerAcceptance=customer?.Acceptance is null?null:new { actorId=customer.Acceptance.Actor.Value,occurredAt=customer.Acceptance.At },
+                commitment=new { actorId=source.Order.Commitment.Actor.Value,occurredAt=source.Order.Commitment.At },
+                receiver=result.Delivery.Receiver,actorId=result.Delivery.Actor.Value,occurredAt=result.Delivery.Occurrence,
+                destinationSnapshotBase64=Convert.ToBase64String(result.Delivery.Destination.Content.ToArray()),
+                departures=departures?.Select(x=>new { id=x.Id.Value,lineId=x.LineId,actorId=x.Actor.Value,occurredAt=x.OccurredAt,quantity=new { amount=x.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value } }).ToArray(),
+                lines=result.Delivery.Lines.Select(x=> { var committed=source.Order.Commitment.Lines.Single(y=>y.Id.Value==x.SalesOrderLineId); return new { fulfillmentLineId=x.LineId.Value,salesOrderLineId=x.SalesOrderLineId,customerOrderLineId=committed.SourceLineId?.Value,productId=committed.Product.Value,
+                    quantity=new { amount=x.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value },price=new { amount=committed.Price.Amount.ToString(CultureInfo.InvariantCulture),currency=committed.Price.Currency.Value } }; }).ToArray() });
+        } catch(OperationCanceledException) { throw; } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); } catch(Exception) { return Result("TechnicalFailure"); }
     }
 }

@@ -36,8 +36,8 @@ public sealed class DevelopmentCustomerOrderSecurity : IExternalActorDirectory,I
         if(!bool.TryParse(entry["AllowCreate"],out var create) || !bool.TryParse(entry["AllowAccept"],out var accept))
         { diagnostic=$"Configure explicit boolean {prefix}:Mappings:0:AllowCreate and AllowAccept values."; return false; }
         var fields=new (string Name,CustomerOrderCommand Action)[] { ("AllowDerive",CustomerOrderCommand.DeriveSalesOrder),("AllowPrice",CustomerOrderCommand.PriceSalesOrder),
-            ("AllowSalesRead",CustomerOrderCommand.ReadSalesOrderDraft),("AllowCommit",CustomerOrderCommand.CommitSalesOrder),("AllowPlan",CustomerOrderCommand.PlanFulfillment),
-            ("AllowDestination",CustomerOrderCommand.ChangeDestination),("AllowDeparture",CustomerOrderCommand.DepartStock),("AllowDelivery",CustomerOrderCommand.DeliverFulfillment) };
+            ("AllowCustomerRead",CustomerOrderCommand.ReadCustomerOrder),("AllowSalesRead",CustomerOrderCommand.ReadSalesOrderDraft),("AllowCommit",CustomerOrderCommand.CommitSalesOrder),("AllowPlan",CustomerOrderCommand.PlanFulfillment),
+            ("AllowDestination",CustomerOrderCommand.ChangeDestination),("AllowDeparture",CustomerOrderCommand.DepartStock),("AllowDepartureRead",CustomerOrderCommand.ReadStockDeparture),("AllowDelivery",CustomerOrderCommand.DeliverFulfillment),("AllowDeliveryRead",CustomerOrderCommand.ReadDeliveryHistory) };
         var grants=new HashSet<CustomerOrderCommand>();
         foreach(var (name,action) in fields)
         {

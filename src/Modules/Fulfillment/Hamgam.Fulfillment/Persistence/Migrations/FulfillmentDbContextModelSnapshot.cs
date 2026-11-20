@@ -126,6 +126,37 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
                     b.ToTable("DeliveryLineFacts", "fulfillment");
                 });
 
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryRequestRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<byte[]>("DeliveryId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("RequestBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("ResultVersion")
+                        .IsRequired()
+                        .HasColumnType("binary(8)");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.HasIndex("DeliveryId");
+
+                    b.ToTable("DeliveryRequests", "fulfillment");
+                });
+
             modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryRow", b =>
                 {
                     b.Property<byte[]>("Id")
@@ -377,6 +408,15 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryLineRow", b =>
+                {
+                    b.HasOne("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryRow", null)
+                        .WithMany()
+                        .HasForeignKey("DeliveryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryRequestRow", b =>
                 {
                     b.HasOne("Hamgam.Fulfillment.Persistence.FulfillmentDeliveryRow", null)
                         .WithMany()

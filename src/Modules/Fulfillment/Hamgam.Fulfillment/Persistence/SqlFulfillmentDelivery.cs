@@ -103,6 +103,11 @@ public sealed partial class SqlFulfillmentPlanStore
         EnsureClean(); await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         var result=await ReadDeliveryInsideAsync(company,id.Value,0,ct); await tx.CommitAsync(ct); return result;
     }
+    public Task<SqlDeliveryMaterial?> ReadDeliveryInTransactionAsync(DbTransaction transaction,CompanyId company,DeliveryId id,CancellationToken ct=default)
+    {
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable) throw new InvalidOperationException("The active serializable Fulfillment transaction is required.");
+        return ReadDeliveryInsideAsync(company,id.Value,1,ct);
+    }
     private async Task<SqlDeliveryMaterial?> ReadDeliveryInsideAsync(CompanyId company,string id,int kind,CancellationToken ct)
     {
         var owner=Key(company.Value); var key=Key(id);

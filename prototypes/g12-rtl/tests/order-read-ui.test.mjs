@@ -63,7 +63,8 @@ test('derivation exposes actual source-line identities and rejects incomplete pr
 test('checkpoint capability discovery grants only server-authorized G07 actions',async()=>{
   const enabled=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','accept']}));
   assert.equal(enabled.enabled('create'),true);assert.equal(enabled.enabled('accept'),true);assert.equal(enabled.enabled('depart'),false);
-  const invalid=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','depart']}));assert.equal(invalid.enabled('create'),false);
+  const departure=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','depart']}));assert.equal(departure.enabled('depart'),true);
+  const invalid=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','unsupported']}));assert.equal(invalid.enabled('create'),false);
   const unavailable=await CheckpointHttpCommands.fromAuthorizedHost(async()=>new Response('',{status:503}));assert.equal(unavailable.enabled('accept'),false);
 });
 test('destination capability requires an explicit server grant',async()=>{
