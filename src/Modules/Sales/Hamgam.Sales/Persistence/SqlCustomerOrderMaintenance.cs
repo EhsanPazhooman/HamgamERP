@@ -41,19 +41,8 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct); var sql=tx.GetDbTransaction();
             var owner=InternalIdentityKeyV1.Encode(company.Value); var key=InternalIdentityKeyV1.Encode(id.Value);
             var keyBytes=Encode(idempotencyKey); var requestBytes=Encode(id.Value,version.OpaqueValue); var keyHash=SHA256.HashData(keyBytes);
-            var prior=await db.AcceptanceRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==keyHash,ct);
-            if(prior is not null)
-            {
-                if(!prior.KeyBytes.SequenceEqual(keyBytes) || !prior.RequestBytes.SequenceEqual(requestBytes)) return new(SqlMaintenanceStatus.IdempotencyConflict);
-                if(!prior.OrderId.SequenceEqual(key) || prior.ResultVersion is not {Length:8}) return new(SqlMaintenanceStatus.UnknownOutcome);
-                var priorHeader=await db.Headers.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Id==key,ct);
-                if(priorHeader is null) return new(SqlMaintenanceStatus.UnknownOutcome);
-                var priorLines=await db.Lines.AsNoTracking().Where(x=>x.OrderId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
-                var priorFacts=await db.Facts.AsNoTracking().Where(x=>x.OrderId==key).ToArrayAsync(ct);
-                var restored=CustomerOrderReadMaterialMapper.Restore(SqlCustomerOrderReader.RestoreMaterial(priorHeader,priorLines,priorFacts));
-                if(restored.Order.State!=CustomerOrderState.Accepted || restored.Order.Acceptance is null) return new(SqlMaintenanceStatus.UnknownOutcome);
-                return new(SqlMaintenanceStatus.Replayed,restored.Order,new(Convert.ToBase64String(prior.ResultVersion)));
-            }
+            var prior=await ReadAcceptanceReplayAsync(owner,key,keyHash,keyBytes,requestBytes,ct);
+            if(prior is not null) return prior;
             if(!await begin(sql,ct)) return new(SqlMaintenanceStatus.Rejected);
             var header=await db.Headers.SingleOrDefaultAsync(x=>x.Company==owner && x.Id==key,ct);
             if(header is null) return new(SqlMaintenanceStatus.NotFound);
@@ -88,6 +77,35 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
         catch(OperationCanceledException) when(!committing) { throw; }
         catch(Exception) { return new(committing?SqlMaintenanceStatus.UnknownOutcome:SqlMaintenanceStatus.TechnicalFailure); }
         finally { db.ChangeTracker.Clear(); }
+    }
+    // Recovery only reads existing evidence. An absent record never triggers a
+    // new acceptance or proves the original transaction rolled back.
+    public async Task<SqlMaintenanceResult> RecoverAcceptanceAsync(CompanyId company,CustomerOrderId id,CustomerOrderVersion version,string idempotencyKey,CancellationToken ct=default)
+    {
+        ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(version);
+        ArgumentException.ThrowIfNullOrWhiteSpace(version.OpaqueValue); ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+        if(db.Database.CurrentTransaction is not null || db.ChangeTracker.Entries().Any()) throw new InvalidOperationException("An empty context without an active transaction is required.");
+        try {
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            var keyBytes=Encode(idempotencyKey);
+            return await ReadAcceptanceReplayAsync(InternalIdentityKeyV1.Encode(company.Value),InternalIdentityKeyV1.Encode(id.Value),SHA256.HashData(keyBytes),keyBytes,Encode(id.Value,version.OpaqueValue),ct)
+                ?? new(SqlMaintenanceStatus.UnknownOutcome);
+        } catch(OperationCanceledException) { throw; } catch(Exception) { return new(SqlMaintenanceStatus.UnknownOutcome); }
+        finally { db.ChangeTracker.Clear(); }
+    }
+    private async Task<SqlMaintenanceResult?> ReadAcceptanceReplayAsync(byte[] owner,byte[] key,byte[] keyHash,byte[] keyBytes,byte[] requestBytes,CancellationToken ct)
+    {
+        var prior=await db.AcceptanceRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==keyHash,ct);
+        if(prior is null) return null;
+        if(!prior.KeyBytes.SequenceEqual(keyBytes) || !prior.RequestBytes.SequenceEqual(requestBytes)) return new(SqlMaintenanceStatus.IdempotencyConflict);
+        if(!prior.OrderId.SequenceEqual(key) || prior.ResultVersion is not {Length:8}) return new(SqlMaintenanceStatus.UnknownOutcome);
+        var header=await db.Headers.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Id==key,ct);
+        if(header is null) return new(SqlMaintenanceStatus.UnknownOutcome);
+        var lines=await db.Lines.AsNoTracking().Where(x=>x.OrderId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
+        var facts=await db.Facts.AsNoTracking().Where(x=>x.OrderId==key).ToArrayAsync(ct);
+        var restored=CustomerOrderReadMaterialMapper.Restore(SqlCustomerOrderReader.RestoreMaterial(header,lines,facts));
+        if(restored.Order.State!=CustomerOrderState.Accepted || restored.Order.Acceptance is null) return new(SqlMaintenanceStatus.UnknownOutcome);
+        return new(SqlMaintenanceStatus.Replayed,restored.Order,new(Convert.ToBase64String(prior.ResultVersion)));
     }
     // Versioned exact UTF-16 code-unit encoding avoids culture-dependent request matching.
     internal static byte[] Encode(params string[] values)

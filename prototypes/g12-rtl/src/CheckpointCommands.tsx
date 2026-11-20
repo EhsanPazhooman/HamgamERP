@@ -7,6 +7,7 @@ export interface CheckpointCommandService {
   enabled(action:CheckpointAction):boolean;
   execute(action:CheckpointAction,fields:Fields):Promise<CheckpointCommandResult>;
   recoverCreate?(fields:Fields):Promise<CheckpointCommandResult>;
+  recoverAccept?(fields:Fields):Promise<CheckpointCommandResult>;
   recoverDerive?(fields:Fields):Promise<CheckpointCommandResult>;
 }
 const actions:ReadonlyArray<[CheckpointAction,string]>=[['create','ایجاد سفارش مشتری'],['accept','پذیرش سفارش مشتری'],['derive','ایجاد سفارش فروش مشتق'],['price','ثبت قیمت خط فروش'],['commit','ثبت تعهد فروش'],['plan','برنامه‌ریزی اجرا'],['destination','ثبت مقصد'],['depart','ثبت خروج کالا'],['deliver','ثبت تحویل موفق']];
@@ -52,6 +53,15 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
       return {kind:'failure',code:typeof value?.code==='string'?value.code:response.status===403?'Unauthorized':'UnknownOutcome'};
     } catch { return {kind:'failure',code:'UnknownOutcome'}; }
   }
+  async recoverAccept(f:Fields):Promise<CheckpointCommandResult> {
+    if(!this.enabled('accept')) return {kind:'failure',code:'Unavailable'};
+    try {
+      const response=await this.send(`/candidate/checkpoint/customer-orders/${encodeURIComponent(f.customer)}/recover-acceptance`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:f.version,idempotencyKey:f.key})});
+      const value=await response.json().catch(()=>null) as Record<string,unknown>|null;
+      if(response.ok && value && value.replayed===true && value.id===f.customer && typeof value.version==='string' && value.version.trim()) return {kind:'success',body:value};
+      return {kind:'failure',code:typeof value?.code==='string'?value.code:response.status===403?'Unauthorized':'UnknownOutcome'};
+    } catch { return {kind:'failure',code:'UnknownOutcome'}; }
+  }
   async execute(action:CheckpointAction,f:Fields):Promise<CheckpointCommandResult> {
     if(!this.enabled(action)) return {kind:'failure',code:'Unavailable'};
     const version={expectedVersion:f.version,idempotencyKey:f.key};
@@ -82,11 +92,11 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
 
 export function CheckpointCommands({commands,onDocument}:{commands?:CheckpointCommandService;onDocument?:(id:string)=>void}) {
   const [values,setValues]=useState<Fields>(initial); const [pending,setPending]=useState(false); const [result,setResult]=useState(''); const [uncertain,setUncertain]=useState(false);
-  const pendingRef=useRef(false); const uncertainRef=useRef(false); const recoveryRequest=useRef<Fields|null>(null); const recoveryAction=useRef<'create'|'derive'|null>(null);
+  const pendingRef=useRef(false); const uncertainRef=useRef(false); const recoveryRequest=useRef<Fields|null>(null); const recoveryAction=useRef<'create'|'accept'|'derive'|null>(null);
   async function run(action:CheckpointAction) {
     if(!commands?.enabled(action) || pendingRef.current || uncertainRef.current) return;
     pendingRef.current=true;setPending(true);setResult('');
-    recoveryAction.current=action==='create' || action==='derive'?action:null;
+    recoveryAction.current=action==='create' || action==='accept' || action==='derive'?action:null;
     recoveryRequest.current=recoveryAction.current?{...values}:null;
     try { const outcome=await commands.execute(action,values);
       if(outcome.kind==='success') {
@@ -107,7 +117,7 @@ export function CheckpointCommands({commands,onDocument}:{commands?:CheckpointCo
     } catch { uncertainRef.current=true;setUncertain(true);setResult('نتیجه نامشخص است؛ تا بازیابی نتیجه فرمان دیگری ارسال نکنید.'); } finally { pendingRef.current=false;setPending(false); }
   }
   async function recoverCommand() {
-    const action=recoveryAction.current; const recover=action==='create'?commands?.recoverCreate?.bind(commands):action==='derive'?commands?.recoverDerive?.bind(commands):undefined;
+    const action=recoveryAction.current; const recover=action==='create'?commands?.recoverCreate?.bind(commands):action==='accept'?commands?.recoverAccept?.bind(commands):action==='derive'?commands?.recoverDerive?.bind(commands):undefined;
     if(!recover || !recoveryRequest.current || pendingRef.current || !uncertainRef.current) return;
     pendingRef.current=true;setPending(true);
     try {
@@ -116,6 +126,7 @@ export function CheckpointCommands({commands,onDocument}:{commands?:CheckpointCo
         setValues(current=>{
           const next={...current,version:outcome.body.version as string,key:'',fulfillment:'',sourceLine:''};
           if(action==='create') { next.customer=outcome.body.id as string;next.sales=''; }
+          if(action==='accept') next.customer=outcome.body.id as string;
           if(action==='derive') { next.sales=outcome.body.id as string;next.line=''; const lines=outcome.body.lines;next.sourceLine=Array.isArray(lines) && lines.length===1 && typeof lines[0]?.lineId==='string'?lines[0].lineId:''; }
           return next;
         });
@@ -130,6 +141,7 @@ export function CheckpointCommands({commands,onDocument}:{commands?:CheckpointCo
     <div>{actions.map(([action,label])=><button type="button" key={action} disabled={!commands?.enabled(action) || pending || uncertain} onClick={()=>void run(action)}>{label}</button>)}</div>
     {uncertain && <p role="alert">نتیجهٔ فرمان نامشخص است؛ ابتدا نتیجهٔ اصلی را بازیابی کنید.</p>}
     {uncertain && recoveryRequest.current && recoveryAction.current==='create' && commands?.recoverCreate && <button type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی نتیجهٔ ایجاد سفارش مشتری</button>}
+    {uncertain && recoveryRequest.current && recoveryAction.current==='accept' && commands?.recoverAccept && <button type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی نتیجهٔ پذیرش سفارش مشتری</button>}
     {uncertain && recoveryRequest.current && recoveryAction.current==='derive' && commands?.recoverDerive && <button type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی نتیجهٔ ایجاد سفارش فروش</button>}
     {result && <pre role="status" dir="auto">{result}</pre>}
   </section>;

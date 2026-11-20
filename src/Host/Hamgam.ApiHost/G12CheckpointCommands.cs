@@ -97,6 +97,26 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         try { var r=await service.AcceptAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
+    [HttpPost("customer-orders/{id}/recover-acceptance")]
+    public async Task<IActionResult> RecoverAcceptance(string id,VersionedCommand request,CancellationToken ct)
+    {
+        var contexts=services.GetService<IEffectiveContextAccessor>(); var authorizer=services.GetService<ISalesOrderActionAuthorizer>();
+        var writer=services.GetService<SqlCustomerOrderMaintenance>();
+        if(contexts is null || authorizer is null || writer is null) return Result("ContextUnavailable");
+        try {
+            var context=await contexts.GetAsync(ct);
+            if(context?.Actor is null || context.Company is null) return Result("ContextUnavailable");
+            if(!await authorizer.CanAcceptAsync(context,ct)) return Result("Unauthorized");
+            var orderId=new CustomerOrderId(id);
+            if(string.IsNullOrWhiteSpace(request.ExpectedVersion) || string.IsNullOrWhiteSpace(request.IdempotencyKey)) return Result("InvalidInput");
+            var result=await writer.RecoverAcceptanceAsync(context.Company,orderId,new(request.ExpectedVersion),request.IdempotencyKey,ct);
+            if(result.Status==SqlMaintenanceStatus.IdempotencyConflict) return Result("IdempotencyConflict");
+            if(result.Status!=SqlMaintenanceStatus.Replayed || result.Order is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order.Company!=context.Company || result.Order.Id!=orderId || result.Order.State!=CustomerOrderState.Accepted) return Result("UnknownOutcome");
+            return Result("Success",new { id=result.Order.Id.Value,version=result.Version.OpaqueValue,replayed=true });
+        } catch(OperationCanceledException) { throw; }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+        catch(Exception) { return Result("UnknownOutcome"); }
+    }
     [HttpPost("customer-orders/{id}/derive-sales-order")]
     public async Task<IActionResult> Derive(string id,VersionedCommand request,CancellationToken ct)
     {
