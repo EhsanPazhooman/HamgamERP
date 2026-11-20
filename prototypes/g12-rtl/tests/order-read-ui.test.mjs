@@ -21,6 +21,15 @@ test('checkpoint transport scopes action input and does not claim an uncertain r
   const uncertain=new CheckpointHttpCommands(async()=>new Response('',{status:503}),new Set(['deliver']));
   assert.equal((await uncertain.execute('deliver',{fulfillment:'f'})).code,'UnknownOutcome');
 });
+test('creation recovery only reads original evidence with the original request',async()=>{
+  let call;const client=new CheckpointHttpCommands(async(path,init)=>{call={path,init};return Response.json({id:'co',number:'CO-000001',version:'v',replayed:true});},new Set(['create']));
+  const fields={relationship:'r',key:'k',line:'l',product:'p',amount:'1.00',uom:'u'};
+  assert.equal((await client.recoverCreate(fields)).kind,'success');
+  assert.equal(call.path,'/candidate/checkpoint/customer-orders/recover-create');
+  assert.deepEqual(JSON.parse(call.init.body),{relationshipId:'r',idempotencyKey:'k',lines:[{lineId:'l',productOrSalesLineId:'p',amount:'1.00',uom:'u'}]});
+  const missing=new CheckpointHttpCommands(async()=>Response.json({code:'UnknownOutcome'},{status:503}),new Set(['create']));
+  assert.equal((await missing.recoverCreate(fields)).code,'UnknownOutcome');
+});
 test('draft line pricing sends the target version and preserves stale conflicts',async()=>{
   let call;const client=new CheckpointHttpCommands(async(path,init)=>{call={path,init};return Response.json({code:'StaleConflict'},{status:409});},new Set(['price']));
   const result=await client.execute('price',{sales:'so',sourceLine:'sl',version:'v',price:'12.50',currency:'IRR'});
@@ -52,6 +61,18 @@ test('checkpoint workflow blocks further commands after an unknown outcome',asyn
   render(React.createElement(App,{orderReads:reads}));await act(async()=>fireEvent.click(screen.getByRole('button',{name:'ثبت تحویل موفق'})));
   await screen.findByRole('alert');assert.equal(screen.getByRole('button',{name:'ثبت تحویل موفق'}).disabled,true);
   fireEvent.click(screen.getByRole('button',{name:'ثبت خروج کالا'}));assert.equal(calls,1);
+});
+test('unknown creation recovers its captured request without submitting again',async()=>{
+  let submitted=0;let recovered;
+  const commands={enabled:action=>action==='create',async execute(){submitted++;return {kind:'failure',code:'UnknownOutcome'};},async recoverCreate(fields){recovered=fields;return {kind:'success',body:{id:'co',number:'CO-000001',version:'v1',replayed:true}};}};
+  render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands}}));
+  fireEvent.change(screen.getByLabelText('فرمان · کلید فرمان'),{target:{value:'original-key'}});
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'ایجاد سفارش مشتری'})));
+  fireEvent.change(screen.getByLabelText('فرمان · کلید فرمان'),{target:{value:'different-key'}});
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'})));
+  assert.equal(submitted,1);assert.equal(recovered.key,'original-key');
+  assert.equal(screen.getByLabelText('فرمان · شناسهٔ سفارش مشتری').value,'co');
+  assert.equal(screen.getByLabelText('فرمان · نسخهٔ مورد انتظار').value,'v1');
 });
 test('checkpoint carries server identities and versions through explicit actions',async()=>{
   const calls=[];const commands={enabled:()=>true,async execute(action,fields){calls.push({action,...fields});

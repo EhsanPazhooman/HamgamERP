@@ -10,6 +10,7 @@ using Hamgam.Inventory.Domain;
 using Hamgam.Party.Domain;
 using Hamgam.Sales.Contracts;
 using Hamgam.Sales.Domain;
+using Hamgam.Sales.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Hamgam.ApiHost.G12;
@@ -58,6 +59,29 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             var r=await service.ExecuteAtomicAsync(new CustomerRelationshipId(request.RelationshipId),lines,request.IdempotencyKey,writer,ct);
             return Result(r.Code.ToString(),r.Order is null || r.Version is null || string.IsNullOrWhiteSpace(r.Version.OpaqueValue) ? null : new { id=r.Order.Id.Value,number=r.Order.BusinessNumber.Value,version=r.Version.OpaqueValue });
         } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    // Recovery only reads the original evidence; missing evidence is never
+    // treated as permission to execute creation again.
+    [HttpPost("customer-orders/recover-create")]
+    public async Task<IActionResult> RecoverCreate(CustomerCreateRequest request,CancellationToken ct)
+    {
+        var contexts=services.GetService<IEffectiveContextAccessor>();
+        var authorizer=services.GetService<ISalesCreateAuthorizer>();
+        var writer=services.GetService<SqlCustomerOrderCreator>();
+        if(contexts is null || authorizer is null || writer is null) return Result("ContextUnavailable");
+        try {
+            var context=await contexts.GetAsync(ct);
+            if(context?.Actor is null || context.Company is null) return Result("ContextUnavailable");
+            if(!await authorizer.CanCreateCustomerOrderAsync(context,ct)) return Result("Unauthorized");
+            if(request.Lines is null || string.IsNullOrWhiteSpace(request.IdempotencyKey)) return Result("InvalidInput");
+            var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
+            var result=await writer.RecoverAsync(context.Company,new(request.RelationshipId),lines,request.IdempotencyKey,ct);
+            if(result.Status==AtomicOrderCreateStatus.Conflict) return Result("IdempotencyConflict");
+            if(result.Status!=AtomicOrderCreateStatus.Replayed || result.Order is null || result.Version is null || result.Order.Company!=context.Company || string.IsNullOrWhiteSpace(result.Version.OpaqueValue)) return Result("UnknownOutcome");
+            return Result("Success",new { id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue,replayed=true });
+        } catch(OperationCanceledException) { throw; }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+        catch(Exception) { return Result("UnknownOutcome"); }
     }
     [HttpPost("customer-orders/{id}/accept")]
     public async Task<IActionResult> Accept(string id,VersionedCommand request,CancellationToken ct)

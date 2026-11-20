@@ -110,6 +110,12 @@ var configured=DevelopmentCustomerOrderSecurity.TryLoad(builder.Configuration,bu
 var createEnabled=false; var acceptEnabled=false;
 if(configured && demoSecurity is not null)
 {
+    // The approved checkpoint binding is available only with both explicitly
+    // configured Development security and the scoped UoM authority. The
+    // creator owns numbering, replay and the Sales transaction; its reference
+    // checks enlist the Party and Product owners in that same transaction.
+    if(demoSecurity.AllowCreate && uomConfigured && !string.IsNullOrWhiteSpace(connectionString))
+        builder.Services.AddScoped<IAtomicCustomerOrderCreator>(services => services.GetRequiredService<CoordinatedCustomerOrderCreator>());
     bool Has(Type type)=>builder.Services.Any(x=>x.ServiceType==type);
     // These contracts must be explicitly supplied by their owners. A configured
     // identity or grant is never evidence that a business transaction is safe.
@@ -164,6 +170,8 @@ if(createEnabled || acceptEnabled)
         });
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Create(request,ct)));
+        if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Accept(id,request,ct)));
     });
