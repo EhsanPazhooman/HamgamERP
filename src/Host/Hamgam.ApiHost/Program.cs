@@ -44,6 +44,7 @@ builder.Services.AddScoped(services => new SqlCustomerOrderMaintenanceReferenceV
 builder.Services.AddScoped<SqlCheckpointApprovalPolicy>();
 builder.Services.AddScoped<ISalesCommitPrerequisites>(s=>s.GetRequiredService<SqlCheckpointApprovalPolicy>());
 builder.Services.AddScoped<ICustomerOrderAcceptancePrerequisites>(s=>s.GetRequiredService<SqlCheckpointApprovalPolicy>());
+builder.Services.AddScoped<ICustomerOrderAcceptanceCoordinator,SqlCustomerOrderAcceptanceCoordinator>();
 builder.Services.AddScoped<SqlCustomerOrderMaintenance>();
 builder.Services.AddScoped<ICustomerOrderMaintenanceTransaction>(services => new SqlCustomerOrderMaintenanceAdapter(services.GetRequiredService<SqlCustomerOrderMaintenance>(),services.GetRequiredService<SqlCustomerOrderMaintenanceReferenceValidator>()));
 builder.Services.AddScoped<CustomerOrderActions>(services => {

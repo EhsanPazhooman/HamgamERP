@@ -20,6 +20,13 @@ public interface ICustomerOrderAcceptanceCoordinator
     Task<bool> ValidateAsync(DbTransaction transaction,CompanyId company,CustomerOrder accepted,CancellationToken ct);
 }
 
+public sealed class SqlCustomerOrderAcceptanceCoordinator(SqlCheckpointApprovalPolicy policy) : ICustomerOrderAcceptanceCoordinator
+{
+    public Task<bool> ValidateAsync(DbTransaction transaction,CompanyId company,CustomerOrder accepted,CancellationToken ct)
+        => accepted.Company==company && accepted.State==CustomerOrderState.Accepted && accepted.Acceptance is not null
+            ? policy.IsEligibleAsync(transaction,company,"SAL-04",ct) : Task.FromResult(false);
+}
+
 public sealed class SqlCustomerOrderAcceptanceAdapter(SqlCustomerOrderMaintenance writer,IEffectiveContextAccessor contexts,ICustomerOrderAcceptanceCoordinator coordinator,SqlCustomerOrderMaintenanceReferenceValidator references,bool checkpointGoodOnly=false) : ICustomerOrderAcceptanceTransaction
 {
     public async ValueTask<CustomerOrderActionResult> ExecuteAsync(CompanyId company,CustomerOrderId id,CustomerOrderVersion version,string key,
