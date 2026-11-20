@@ -8,10 +8,20 @@ using Hamgam.Product.Contracts;
 using Hamgam.Product.Domain;
 using Hamgam.Sales.Contracts;
 using Hamgam.Sales.Domain;
+using Hamgam.Sales.Persistence;
 using Xunit;
 
 public class DeriveSalesOrderTests
 {
+    [Fact] public void Development_number_policy_is_stable_and_does_not_wrap()
+    {
+        var policy=new CheckpointSalesDraftNumberPolicy();
+        Assert.Equal("SO-000001",policy.Format(1).Value);
+        Assert.Equal("SO-1000000",policy.Format(1_000_000).Value);
+        Assert.Equal(policy.EqualityKey(policy.Format(1)),policy.EqualityKey(policy.Format(1)));
+        Assert.NotEqual(policy.EqualityKey(policy.Format(1)),policy.EqualityKey(policy.Format(2)));
+        Assert.Throws<ArgumentOutOfRangeException>(()=>policy.Format(0));
+    }
     private sealed record Context(ActorId Actor, CompanyId Company) : IEffectiveContext;
     private sealed class Access : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("actor"), new("company"))); }
     private sealed class Auth : IDerivedOrderAuthorizer { public ValueTask<bool> CanDeriveAsync(IEffectiveContext c, CancellationToken ct) => ValueTask.FromResult(true); }

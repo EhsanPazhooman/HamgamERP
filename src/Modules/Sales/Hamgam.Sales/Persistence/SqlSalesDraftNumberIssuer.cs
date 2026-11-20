@@ -1,7 +1,9 @@
 using System;
 using System.Data;
 using System.Data.Common;
+using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Foundation.Contracts;
@@ -18,6 +20,23 @@ public interface ISalesDraftNumberPolicy
 {
     SalesOrderBusinessNumber Format(long sequence);
     byte[] EqualityKey(SalesOrderBusinessNumber number);
+}
+
+// Checkpoint Development numbers are generated only by the transactional issuer.
+// The stored display value is also its ordinal equality key; no aliases or
+// normalization are inferred for historical or manually entered numbers.
+public sealed class CheckpointSalesDraftNumberPolicy : ISalesDraftNumberPolicy
+{
+    public SalesOrderBusinessNumber Format(long sequence)
+    {
+        if(sequence <= 0) throw new ArgumentOutOfRangeException(nameof(sequence));
+        return new("SO-" + sequence.ToString("D6", CultureInfo.InvariantCulture));
+    }
+    public byte[] EqualityKey(SalesOrderBusinessNumber number)
+    {
+        ArgumentNullException.ThrowIfNull(number);
+        return Encoding.UTF8.GetBytes(number.Value);
+    }
 }
 
 public sealed class SqlSalesDraftNumberIssuer(SalesOrderPersistenceContext db, ISalesDraftNumberPolicy policy) : ISalesDraftNumberIssuer

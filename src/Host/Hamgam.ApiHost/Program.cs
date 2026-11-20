@@ -56,6 +56,8 @@ builder.Services.AddScoped<ISalesDraftReferenceValidator>(services => services.G
 builder.Services.AddScoped<ISalesMaterialTransactionGuard>(services => services.GetRequiredService<SqlSalesDraftReferenceValidator>());
 builder.Services.AddScoped<SqlSalesDraftStore>();
 builder.Services.AddScoped<SqlSalesDraftBinding>();
+if(builder.Environment.IsDevelopment())
+    builder.Services.AddSingleton<ISalesDraftNumberPolicy,CheckpointSalesDraftNumberPolicy>();
 builder.Services.AddScoped<ISalesOrderReader>(services => services.GetRequiredService<SqlSalesDraftBinding>());
 builder.Services.AddScoped<ISalesDraftMaintenanceTransaction>(services => services.GetRequiredService<SqlSalesDraftBinding>());
 builder.Services.AddScoped(services => new SalesDraftAccess(services.GetService<IEffectiveContextAccessor>(), services.GetService<ISalesDraftAuthorizer>(),
