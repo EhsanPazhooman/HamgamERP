@@ -140,6 +140,36 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
         return new(id,company,fulfillment,line,warehouse,good,quantity,quantity,actor,at,Convert.ToBase64String(rowToAdd.Version),Array.Empty<InventoryReservationEvent>());
     }
 
+    // The application coordinator owns authorization, replay and the transaction.
+    // A release is an immutable quantity fact; it never changes on-hand stock.
+    public async Task<InventoryReservationView> ReleaseReservationAsync(DbTransaction transaction,CompanyId company,string id,string expectedVersion,Quantity quantity,ActorId actor,DateTimeOffset at,CancellationToken ct=default)
+    {
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable)
+            throw new InvalidOperationException("The shared Inventory serializable transaction is required.");
+        ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(quantity); ArgumentNullException.ThrowIfNull(actor);
+        if(quantity.Amount<=0 || at==default || string.IsNullOrWhiteSpace(expectedVersion)) throw new InvalidOperationException("Invalid reservation release.");
+        byte[] version;
+        try { version=Convert.FromBase64String(expectedVersion); }
+        catch(FormatException) { throw new InvalidOperationException("Invalid reservation version."); }
+        if(version.Length!=8 || Convert.ToBase64String(version)!=expectedVersion) throw new InvalidOperationException("Invalid reservation version.");
+        var owner=Key(company.Value); var key=Key(id);
+        var row=await db.Reservations.FromSqlInterpolated($"SELECT * FROM [inventory].[Reservations] WITH (UPDLOCK,HOLDLOCK) WHERE [Company] = {owner} AND [Id] = {key}").SingleOrDefaultAsync(ct);
+        if(row is null) throw new InvalidOperationException("Reservation not found.");
+        if(row.Version is not {Length:8} || !row.Version.SequenceEqual(version)) throw new DbUpdateConcurrencyException("Reservation version changed.");
+        var facts=await db.ReservationFacts.AsNoTracking().Where(x=>x.ReservationId==key).OrderBy(x=>x.Sequence).ToArrayAsync(ct);
+        var original=Decimal(row.OriginalBits); var remaining=ReservationRemaining(original,facts);
+        await ValidateReservationFactsAsync(row,facts,ct);
+        var unit=new UomId(Unkey(row.Uom));
+        if(quantity.Uom!=unit || quantity.Amount>remaining) throw new InvalidOperationException("Release exceeds the active reservation or has an incompatible unit.");
+        db.ReservationFacts.Add(new() { ReservationId=row.Id,Sequence=facts.Length,Kind=2,AmountBits=Bytes(quantity.Amount),Actor=Key(actor.Value),At=at });
+        row.Revision=checked(row.Revision+1);
+        await db.SaveChangesAsync(ct);
+        if(row.Version is not {Length:8}) throw new InvalidOperationException("Reservation version is unavailable.");
+        var history=facts.Select(x=>new InventoryReservationEvent(x.Kind==1,x.DepartureId is null?null:Unkey(x.DepartureId),new(Decimal(x.AmountBits),unit),new(Unkey(x.Actor)),x.At)).ToList();
+        history.Add(new(false,null,quantity,actor,at));
+        return new(id,company,Unkey(row.Fulfillment),Unkey(row.Line),Unkey(row.Warehouse),Unkey(row.Good),new(original,unit),new(remaining-quantity.Amount,unit),new(Unkey(row.CreatedBy)),row.CreatedAt,Convert.ToBase64String(row.Version),history.AsReadOnly());
+    }
+
     public async Task<IReadOnlyList<InventoryReservationRelease>> ReleaseForCancellationAsync(DbTransaction transaction,CompanyId company,string fulfillment,ActorId actor,DateTimeOffset at,CancellationToken ct=default)
     {
         if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable)
