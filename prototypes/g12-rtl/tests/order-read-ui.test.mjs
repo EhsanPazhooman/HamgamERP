@@ -30,6 +30,15 @@ test('creation recovery only reads original evidence with the original request',
   const missing=new CheckpointHttpCommands(async()=>Response.json({code:'UnknownOutcome'},{status:503}),new Set(['create']));
   assert.equal((await missing.recoverCreate(fields)).code,'UnknownOutcome');
 });
+test('derivation recovery reads only original evidence and validates provenance',async()=>{
+  let call;const body={id:'so',number:'SO-000001',version:'v2',replayed:true,sourceOrderId:'co',lines:[{lineId:'sl',sourceLineId:'cl',productId:'p',quantity:{amount:'1',uom:'u'}}]};
+  const client=new CheckpointHttpCommands(async(path,init)=>{call={path,init};return Response.json(body);},new Set(['derive']));
+  assert.equal((await client.recoverDerive({customer:'co',version:'v1',key:'original'})).kind,'success');
+  assert.equal(call.path,'/candidate/checkpoint/customer-orders/co/recover-derivation');
+  assert.deepEqual(JSON.parse(call.init.body),{expectedVersion:'v1',idempotencyKey:'original'});
+  const absent=new CheckpointHttpCommands(async()=>Response.json({code:'UnknownOutcome'},{status:503}),new Set(['derive']));
+  assert.equal((await absent.recoverDerive({customer:'co',version:'v1',key:'original'})).code,'UnknownOutcome');
+});
 test('draft line pricing sends the target version and preserves stale conflicts',async()=>{
   let call;const client=new CheckpointHttpCommands(async(path,init)=>{call={path,init};return Response.json({code:'StaleConflict'},{status:409});},new Set(['price']));
   const result=await client.execute('price',{sales:'so',sourceLine:'sl',version:'v',price:'12.50',currency:'IRR'});

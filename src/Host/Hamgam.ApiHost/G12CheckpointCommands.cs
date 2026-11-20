@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Data;
 using Hamgam.Application.Fulfillment;
 using Hamgam.Application.Inventory;
 using Hamgam.Application.Party;
@@ -12,6 +13,8 @@ using Hamgam.Sales.Contracts;
 using Hamgam.Sales.Domain;
 using Hamgam.Sales.Persistence;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Hamgam.ApiHost.G12;
 
@@ -47,6 +50,10 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         _ => StatusCode(503,new { code="TechnicalFailure" }) };
     private static Quantity Quantity(string amount,string uom) => new(decimal.Parse(amount,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new(uom));
     private static bool Invalid(Exception e) => e is ArgumentException or FormatException or OverflowException;
+    private static object DerivedResult(SalesOrderDraft order,SalesOrderVersion version,bool replayed) => new {
+        id=order.Id.Value,number=order.BusinessNumber.Value,version=version.OpaqueValue,replayed,sourceOrderId=order.Source?.Value,
+        lines=order.Lines.Select(line=>new { lineId=line.Id.Value,sourceLineId=line.SourceLineId?.Value,productId=line.Product.Value,
+            quantity=new { amount=line.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value } }).ToArray() };
 
     [HttpPost("customer-orders")]
     public async Task<IActionResult> Create(CustomerCreateRequest request,CancellationToken ct)
@@ -94,11 +101,29 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     public async Task<IActionResult> Derive(string id,VersionedCommand request,CancellationToken ct)
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<DeriveSalesOrder>(); if(service is null) return Result("TechnicalFailure");
-        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new {
-            id=r.Order.Id.Value,number=r.Order.BusinessNumber.Value,version=r.Version.OpaqueValue,replayed=r.Replayed,sourceOrderId=r.Order.Source?.Value,
-            lines=r.Order.Lines.Select(line=>new { lineId=line.Id.Value,sourceLineId=line.SourceLineId?.Value,productId=line.Product.Value,
-                quantity=new { amount=line.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value } }).ToArray() }); }
+        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:DerivedResult(r.Order,r.Version,r.Replayed)); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    [HttpPost("customer-orders/{id}/recover-derivation")]
+    public async Task<IActionResult> RecoverDerivation(string id,VersionedCommand request,CancellationToken ct)
+    {
+        var contexts=services.GetService<IEffectiveContextAccessor>(); var authorizer=services.GetService<IDerivedOrderAuthorizer>();
+        var replay=services.GetService<ISalesMaterialReplayStore>(); var db=services.GetService<SalesOrderPersistenceContext>();
+        if(contexts is null || authorizer is null || replay is null || db is null) return Result("ContextUnavailable");
+        try {
+            var context=await contexts.GetAsync(ct);
+            if(context?.Actor is null || context.Company is null) return Result("ContextUnavailable");
+            if(!await authorizer.CanDeriveAsync(context,ct)) return Result("Unauthorized");
+            _=new CustomerOrderId(id);
+            if(string.IsNullOrWhiteSpace(request.ExpectedVersion) || string.IsNullOrWhiteSpace(request.IdempotencyKey)) return Result("InvalidInput");
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            var result=await replay.BeginAsync(tx.GetDbTransaction(),SalesMaterialAction.Derive,context.Company,context.Actor,id,request.ExpectedVersion,request.IdempotencyKey,ct);
+            if(result.Status==SalesMaterialReplayStatus.Conflict) return Result("IdempotencyConflict");
+            if(result.Status!=SalesMaterialReplayStatus.Replay || result.Order is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order.Company!=context.Company || result.Order.Source?.Value!=id || result.Order.Commitment is not null) return Result("UnknownOutcome");
+            return Result("Success",DerivedResult(result.Order,result.Version,true));
+        } catch(OperationCanceledException) { throw; }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+        catch(Exception) { return Result("UnknownOutcome"); }
     }
     [HttpPost("sales-orders/{id}/commit")]
     public async Task<IActionResult> Commit(string id,VersionedCommand request,CancellationToken ct)

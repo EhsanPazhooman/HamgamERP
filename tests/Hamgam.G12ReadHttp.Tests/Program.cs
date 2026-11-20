@@ -35,7 +35,7 @@ if (args.Length == 1 && args[0] == "--verify-command-guard")
     var commands=new G12CheckpointCommands(provider); var ct=CancellationToken.None;
     var versioned=new VersionedCommand("v","key"); var line=new CheckpointLine("line","source","1","kg");
     var results=new[] { await commands.Create(new("relationship","key",[line]),ct),await commands.RecoverCreate(new("relationship","key",[line]),ct),await commands.Accept("co",versioned,ct),
-        await commands.Derive("co",versioned,ct),await commands.SetPrice("so",new("v","line","1","IRR"),ct),await commands.Commit("so",versioned,ct),await commands.Plan(new("so","v","warehouse",[line]),ct),
+        await commands.Derive("co",versioned,ct),await commands.RecoverDerivation("co",versioned,ct),await commands.SetPrice("so",new("v","line","1","IRR"),ct),await commands.Commit("so",versioned,ct),await commands.Plan(new("so","v","warehouse",[line]),ct),
         await commands.Destination("f",new("v","AQ==","Ag=="),ct),await commands.Depart("f",new("v","key","line","warehouse","1","kg",DateTimeOffset.UnixEpoch),ct),
         await commands.Deliver("f",new("v","key","receiver",DateTimeOffset.UnixEpoch),ct) };
     if(results.Any(x=>x is not ObjectResult { StatusCode:503 })) Environment.ExitCode=1;

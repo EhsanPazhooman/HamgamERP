@@ -195,6 +195,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || destinatio
             await AuthenticatedCommand(http,ct,controller=>controller.Accept(id,request,ct)));
         if(deriveEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/derive-sales-order",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Derive(id,request,ct)));
+        if(deriveEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/recover-derivation",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.RecoverDerivation(id,request,ct)));
         if(priceEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/line-price",async (HttpContext http,string id,SalesPriceRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.SetPrice(id,request,ct)));
         if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/destination",async (HttpContext http,string id,DestinationRequest request,CancellationToken ct) =>
