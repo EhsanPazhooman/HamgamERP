@@ -131,7 +131,9 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<ChangeFulfillmentDestination>(); if(service is null) return Result("TechnicalFailure");
         try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),new FulfillmentDestination(Convert.FromBase64String(request.ContextBase64),Convert.FromBase64String(request.AddressBase64)),ct);
-            return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null?null:new { id=r.Fulfillment.Id.Value,version=r.Version.OpaqueValue }); }
+            var saved=r.Fulfillment?.Destination;
+            return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null || saved is null?null:new { id=r.Fulfillment.Id.Value,version=r.Version.OpaqueValue,
+                destination=new { contextBase64=Convert.ToBase64String(saved.Context.ToArray()),addressBase64=Convert.ToBase64String(saved.Address.ToArray()) } }); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("fulfillments/{id}/departures")]

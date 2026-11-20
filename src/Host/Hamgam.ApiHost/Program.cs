@@ -109,7 +109,7 @@ builder.Services.AddScoped(services => new ChangeFulfillmentDestination(services
     services.GetService<IDestinationChangeAuthorizer>(), services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetService<TimeProvider>() ?? TimeProvider.System));
 
 var configured=DevelopmentCustomerOrderSecurity.TryLoad(builder.Configuration,builder.Environment.IsDevelopment(),out var demoSecurity,out var demoDiagnostic);
-var createEnabled=false; var acceptEnabled=false;
+var createEnabled=false; var acceptEnabled=false; var destinationEnabled=false;
 if(configured && demoSecurity is not null)
 {
     // The approved checkpoint binding is available only with both explicitly
@@ -123,7 +123,10 @@ if(configured && demoSecurity is not null)
     // identity or grant is never evidence that a business transaction is safe.
     createEnabled=demoSecurity.AllowCreate && Has(typeof(IAtomicCustomerOrderCreator)) && Has(typeof(ICustomerOrderUnitReferenceValidator));
     acceptEnabled=demoSecurity.AllowAccept && Has(typeof(ICustomerOrderAcceptanceCoordinator)) && Has(typeof(ICustomerOrderAcceptancePrerequisites)) && Has(typeof(ICustomerOrderUnitReferenceValidator));
-    if(createEnabled || acceptEnabled)
+    // A separate owner-supplied authorizer is mandatory. SAL-01/SAL-04 grants
+    // never imply permission to change a Fulfillment destination.
+    destinationEnabled=Has(typeof(IDestinationChangeAuthorizer)) && !string.IsNullOrWhiteSpace(connectionString);
+    if(createEnabled || acceptEnabled || destinationEnabled)
     {
         builder.Services.AddSingleton<IExternalActorDirectory>(demoSecurity);
         builder.Services.AddSingleton<IInstanceCompanyResolver>(demoSecurity);
@@ -136,7 +139,7 @@ if(configured && demoSecurity is not null)
 var app = builder.Build();
 if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentUom:Enabled"],out var uomRequested) && uomRequested && !uomConfigured)
     app.Logger.LogWarning("{Diagnostic}",uomDiagnostic);
-if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var demoRequested) && demoRequested && (!configured || (!createEnabled && !acceptEnabled)))
+if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var demoRequested) && demoRequested && (!configured || (!createEnabled && !acceptEnabled && !destinationEnabled)))
     app.Logger.LogWarning("{Diagnostic}",demoDiagnostic);
 if (args.Contains("--customer-order-create", StringComparer.Ordinal))
 {
@@ -155,7 +158,7 @@ if (args.Contains("--verify-database", StringComparer.Ordinal))
     Environment.ExitCode = await DatabaseVerification.RunAsync(app.Services);
     return;
 }
-if(createEnabled || acceptEnabled)
+if(createEnabled || acceptEnabled || destinationEnabled)
 {
     app.UseRouting(); app.UseAuthentication();
 #pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
@@ -167,6 +170,7 @@ if(createEnabled || acceptEnabled)
                 var actions=new List<string>();
                 if(createEnabled && await security.CanCreateCustomerOrderAsync(context,ct)) actions.Add("create");
                 if(acceptEnabled && await security.CanAcceptAsync(context,ct)) actions.Add("accept");
+                if(destinationEnabled && await http.RequestServices.GetRequiredService<IDestinationChangeAuthorizer>().CanChangeDestinationAsync(context,ct)) actions.Add("destination");
                 return Results.Ok(new { actions });
             } catch(OperationCanceledException) { throw; } catch(Exception) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
         });
@@ -176,6 +180,8 @@ if(createEnabled || acceptEnabled)
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Accept(id,request,ct)));
+        if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/destination",async (HttpContext http,string id,DestinationRequest request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.Destination(id,request,ct)));
     });
 #pragma warning restore ASP0014
 }

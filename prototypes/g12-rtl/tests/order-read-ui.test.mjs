@@ -49,6 +49,12 @@ test('checkpoint capability discovery grants only server-authorized G07 actions'
   const invalid=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create','deliver']}));assert.equal(invalid.enabled('create'),false);
   const unavailable=await CheckpointHttpCommands.fromAuthorizedHost(async()=>new Response('',{status:503}));assert.equal(unavailable.enabled('accept'),false);
 });
+test('destination capability requires an explicit server grant',async()=>{
+  const granted=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['destination']}));
+  assert.equal(granted.enabled('destination'),true);assert.equal(granted.enabled('create'),false);
+  const absent=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['create']}));
+  assert.equal(absent.enabled('destination'),false);
+});
 test('orders workspace connects only host-authorized G07 actions',async()=>{
   const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async commandTransport(path){assert.equal(path,'/candidate/checkpoint/capabilities');return Response.json({actions:['create','accept']});}};
   render(React.createElement(App,{orderReads:reads}));
