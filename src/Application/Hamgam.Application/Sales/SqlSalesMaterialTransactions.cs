@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Foundation.Contracts;
@@ -33,6 +36,79 @@ public interface ISalesMaterialReplayStore
 public interface ISalesMaterialTransactionGuard
 {
     Task<bool> ValidateAsync(DbTransaction tx, SalesMaterialAction action, SalesOrderDraft order, CancellationToken ct);
+}
+
+// Sales-owned durable outcomes. Replay uses the original material snapshot,
+// not the current mutable Draft or current Product/Party master records.
+public sealed class SqlSalesMaterialReplayStore(SalesOrderPersistenceContext db) : ISalesMaterialReplayStore
+{
+    private sealed record Line(string Id,string? Source,string Product,decimal Quantity,string Uom,decimal? Price,string? Currency,int? Kind);
+    private sealed record Snapshot(int Schema,string Id,string Company,string Number,string? Source,string Relationship,Line[] Lines,string? Actor,DateTimeOffset? At,int? PartyKind,string? PartyId,Line[]? Committed);
+
+    public async Task<SalesMaterialReplay> BeginAsync(DbTransaction tx,SalesMaterialAction action,CompanyId company,ActorId actor,string target,string version,string key,CancellationToken ct)
+    {
+        if(action is not SalesMaterialAction.Derive and not SalesMaterialAction.Commit) throw new ArgumentOutOfRangeException(nameof(action));
+        ValidateTransaction(tx); var owner=InternalIdentityKeyV1.Encode(company.Value); var keyBytes=Encode(key); var hash=SHA256.HashData(keyBytes);
+        var row=await db.MaterialRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Action==(int)action && x.KeyHash==hash,ct);
+        if(row is null) return new(SalesMaterialReplayStatus.New);
+        if(!row.KeyBytes.SequenceEqual(keyBytes) || !row.RequestBytes.SequenceEqual(Encode(target,version))) return new(SalesMaterialReplayStatus.Conflict);
+        try {
+            if(string.IsNullOrWhiteSpace(row.ResultVersion)) return new(SalesMaterialReplayStatus.Unknown);
+            var order=RestoreSnapshot(row.Outcome);
+            if(order.Company!=company || (action==SalesMaterialAction.Derive && (order.Source?.Value!=target || order.Commitment is not null)) ||
+               (action==SalesMaterialAction.Commit && (order.Id.Value!=target || order.Commitment is null))) return new(SalesMaterialReplayStatus.Unknown);
+            return new(SalesMaterialReplayStatus.Replay,order,new(row.ResultVersion));
+        } catch(Exception e) when(e is JsonException or ArgumentException or InvalidOperationException or NullReferenceException) { return new(SalesMaterialReplayStatus.Unknown); }
+    }
+    public Task CompleteAsync(DbTransaction tx,SalesMaterialAction action,CompanyId company,ActorId actor,string target,string version,string key,SalesOrderDraft order,SalesOrderVersion resultVersion,CancellationToken ct)
+    {
+        if(action is not SalesMaterialAction.Derive and not SalesMaterialAction.Commit) throw new ArgumentOutOfRangeException(nameof(action));
+        ValidateTransaction(tx); ct.ThrowIfCancellationRequested();
+        if(order.Company!=company || string.IsNullOrWhiteSpace(resultVersion.OpaqueValue) ||
+           (action==SalesMaterialAction.Derive && (order.Source?.Value!=target || order.Commitment is not null)) ||
+           (action==SalesMaterialAction.Commit && (order.Id.Value!=target || order.Commitment is null))) throw new InvalidOperationException("Invalid Sales replay outcome.");
+        var keyBytes=Encode(key);
+        db.MaterialRequests.Add(new SalesMaterialRequest { Company=InternalIdentityKeyV1.Encode(company.Value),Action=(int)action,KeyHash=SHA256.HashData(keyBytes),KeyBytes=keyBytes,
+            RequestBytes=Encode(target,version),Outcome=CaptureSnapshot(order),ResultVersion=resultVersion.OpaqueValue,CommittedAt=DateTimeOffset.UtcNow });
+        return Task.CompletedTask;
+    }
+    private void ValidateTransaction(DbTransaction tx)
+    {
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=tx || tx.Connection!=db.Database.GetDbConnection() || tx.Connection?.State!=ConnectionState.Open || tx.IsolationLevel!=IsolationLevel.Serializable)
+            throw new InvalidOperationException("An enlisted serializable Sales transaction is required.");
+    }
+    internal static byte[] Encode(params string[] values)
+    {
+        using var stream=new MemoryStream(); using var writer=new BinaryWriter(stream); writer.Write((byte)1);
+        foreach(var value in values) { ArgumentException.ThrowIfNullOrWhiteSpace(value); writer.Write(value.Length); foreach(var c in value) writer.Write((ushort)c); }
+        return stream.ToArray();
+    }
+    private static Snapshot Capture(SalesOrderDraft order)
+    {
+        var commitment=order.Commitment;
+        return new(1,order.Id.Value,order.Company.Value,order.BusinessNumber.Value,order.Source?.Value,order.Relationship.Value,
+            order.Lines.Select(x=>new Line(x.Id.Value,x.SourceLineId?.Value,x.Product.Value,x.Quantity.Amount,x.Quantity.Uom.Value,x.Price?.Amount,x.Price?.Currency.Value,null)).ToArray(),
+            commitment?.Actor.Value,commitment?.At,(int?)commitment?.Party?.Kind,commitment?.Party?.Id,
+            commitment?.Lines.Select(x=>new Line(x.Id.Value,x.SourceLineId?.Value,x.Product.Value,x.Quantity.Amount,x.Quantity.Uom.Value,x.Price.Amount,x.Price.Currency.Value,(int?)x.ProductKind)).ToArray());
+    }
+    internal static byte[] CaptureSnapshot(SalesOrderDraft order) => JsonSerializer.SerializeToUtf8Bytes(Capture(order));
+    internal static SalesOrderDraft RestoreSnapshot(byte[] bytes)
+    {
+        var snapshot=JsonSerializer.Deserialize<Snapshot>(bytes);
+        if(snapshot is null || snapshot.Schema!=1) throw new InvalidOperationException("Unsupported Sales replay snapshot.");
+        return Restore(snapshot);
+    }
+    private static SalesOrderDraft Restore(Snapshot value)
+    {
+        if(value.Lines is null) throw new InvalidOperationException("Replay lines are missing.");
+        var lines=value.Lines.Select(x=>new DerivedSalesOrderLine(new(x.Id),x.Source is null?null:new(x.Source),new(x.Product),new(x.Quantity,new(x.Uom)),
+            x.Price is null && x.Currency is null?null:x.Price is not null && x.Currency is not null?new(x.Price.Value,new(x.Currency)):throw new InvalidOperationException("Replay price is incomplete."))).ToArray();
+        var committed=value.Committed?.Select(x=>new CommittedSalesLine(new(x.Id),x.Source is null?null:new(x.Source),new(x.Product),new(x.Quantity,new(x.Uom)),
+            x.Price is not null && x.Currency is not null?new(x.Price.Value,new(x.Currency)):throw new InvalidOperationException("Replay commitment price is incomplete."),
+            x.Kind is null?null:(CommittedProductKind)x.Kind.Value)).ToArray();
+        return SalesOrderDraft.Restore(new(value.Id),new(value.Company),new(value.Number),value.Source is null?null:new(value.Source),new(value.Relationship),lines,
+            value.Actor is null?null:new(value.Actor),value.At,value.PartyKind is null || value.PartyId is null?null:new((CommittedPartyKind)value.PartyKind.Value,value.PartyId),committed);
+    }
 }
 
 // These implementations are intentionally unregistered until replay and owner-consistency

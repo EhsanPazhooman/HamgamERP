@@ -19,6 +19,7 @@ public sealed class SalesOrderPersistenceModelTests
         Assert.NotNull(db.Model.FindEntityType(typeof(SalesNumberCounter)));
         Assert.NotNull(db.Model.FindEntityType(typeof(SalesCreateRequest)));
         Assert.NotNull(db.Model.FindEntityType(typeof(SalesAcceptanceRequest)));
+        Assert.NotNull(db.Model.FindEntityType(typeof(SalesMaterialRequest)));
     }
 
     [Fact]
@@ -48,6 +49,14 @@ public sealed class SalesOrderPersistenceModelTests
     {
         using var db = new SalesOrderPersistenceDesignTimeFactory().CreateDbContext([]);
         var evidence=new SalesAcceptanceRequest { Company=[1],KeyHash=new byte[32],KeyBytes=[2],RequestBytes=[3],OrderId=[4],ResultVersion=new byte[8] };
+        db.Attach(evidence); db.Remove(evidence);
+        Assert.Throws<InvalidOperationException>(()=>db.SaveChanges());
+    }
+    [Fact]
+    public void Sales_material_replay_evidence_cannot_be_deleted()
+    {
+        using var db = new SalesOrderPersistenceDesignTimeFactory().CreateDbContext([]);
+        var evidence=new SalesMaterialRequest { Company=[1],Action=1,KeyHash=new byte[32],KeyBytes=[2],RequestBytes=[3],Outcome=[4],ResultVersion="v" };
         db.Attach(evidence); db.Remove(evidence);
         Assert.Throws<InvalidOperationException>(()=>db.SaveChanges());
     }

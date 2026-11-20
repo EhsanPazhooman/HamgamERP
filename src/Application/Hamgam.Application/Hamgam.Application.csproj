@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Hamgam.G09Foundation.Tests" />
+    <InternalsVisibleTo Include="Hamgam.G08Foundation.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Foundation\Hamgam.Foundation.Contracts\Hamgam.Foundation.Contracts.csproj" />

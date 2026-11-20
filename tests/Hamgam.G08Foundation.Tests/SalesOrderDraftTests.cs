@@ -1,10 +1,29 @@
 using Hamgam.Foundation.Contracts;
+using Hamgam.Application.Sales;
 using Hamgam.Sales.Domain;
 using Hamgam.Sales.Persistence;
 using Xunit;
 
 public class SalesOrderDraftTests
 {
+    [Fact] public void Material_replay_preserves_original_draft_and_commitment_snapshots()
+    {
+        Assert.NotEqual(SqlSalesMaterialReplayStore.Encode("ab","c"),SqlSalesMaterialReplayStore.Encode("a","bc"));
+        Assert.NotEqual(SqlSalesMaterialReplayStore.Encode("order","V"),SqlSalesMaterialReplayStore.Encode("order","v"));
+        var draft=Derive(Source(),Map());
+        var draftBytes=SqlSalesMaterialReplayStore.CaptureSnapshot(draft);
+        var priced=draft.SetPrice(new("x"),new(10,new("IRR"))).SetPrice(new("y"),new(20,new("IRR")));
+        var context=new SalesCommitmentContext(new("company"),new("relationship"),true,true,[new("product")],
+            new(CommittedPartyKind.Person,"person"),new Dictionary<CustomerOrderProductReference,CommittedProductKind> { [new("product")]=CommittedProductKind.Good });
+        var committed=priced.Commit(new("actor"),DateTimeOffset.UnixEpoch,context);
+        var replayedDraft=SqlSalesMaterialReplayStore.RestoreSnapshot(draftBytes);
+        Assert.Null(replayedDraft.Commitment); Assert.All(replayedDraft.Lines,x=>Assert.Null(x.Price));
+        Assert.Equal(draft.Lines,replayedDraft.Lines);
+        var replayedCommit=SqlSalesMaterialReplayStore.RestoreSnapshot(SqlSalesMaterialReplayStore.CaptureSnapshot(committed));
+        Assert.Equal(committed.Commitment!.Lines,replayedCommit.Commitment!.Lines);
+        Assert.Equal(committed.Commitment.Party,replayedCommit.Commitment.Party);
+        Assert.Equal(committed.Commitment.Actor,replayedCommit.Commitment.Actor);
+    }
     [Fact] public void Sales_read_mapper_preserves_direct_source_and_committed_history()
     {
         var row=new G12SalesRow { Company="company",Id="so",Number="number",Relationship="relationship",Version="v",SourceOrder=null,

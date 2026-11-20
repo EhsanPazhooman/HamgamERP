@@ -260,6 +260,41 @@ namespace Hamgam.Sales.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.SalesMaterialRequest", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<int>("Action")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<DateTimeOffset>("CommittedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("Outcome")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("RequestBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<string>("ResultVersion")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Company", "Action", "KeyHash");
+
+                    b.ToTable("SalesMaterialRequests", "sales");
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesNumberCounter", b =>
                 {
                     b.Property<byte[]>("Company")
