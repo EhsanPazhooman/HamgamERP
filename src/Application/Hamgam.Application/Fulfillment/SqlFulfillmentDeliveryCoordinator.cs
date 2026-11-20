@@ -10,6 +10,7 @@ using Hamgam.Fulfillment.Domain;
 using Hamgam.Fulfillment.Persistence;
 using Hamgam.Inventory.Persistence;
 using Hamgam.Inventory.Domain;
+using Hamgam.Application.Inventory;
 using Hamgam.Sales.Domain;
 using Hamgam.Sales.Persistence;
 using Microsoft.Data.SqlClient;
@@ -21,7 +22,7 @@ namespace Hamgam.Application.Fulfillment;
 // The delegated owner still establishes replay, numbering, destination, Product and
 // Inventory history completeness. This coordinator obtains actual departure facts
 // from Inventory under the Fulfillment transaction; it does not commit either owner.
-public sealed class SqlFulfillmentDeliveryCoordinator(IFulfillmentDeliveryCoordinator owner,ISalesDraftReferenceValidator salesReferences) : IFulfillmentDeliveryCoordinator
+public sealed class SqlFulfillmentDeliveryCoordinator(IFulfillmentDeliveryCoordinator owner,ISalesDraftReferenceValidator salesReferences,IFulfillmentDestinationCompleteness? completeness=null) : IFulfillmentDeliveryCoordinator
 {
     public Task<DeliveryResult?> BeginAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence,CancellationToken ct)
         =>owner.BeginAsync(tx,company,actor,id,version,key,receiver,occurrence,ct);
@@ -39,6 +40,7 @@ public sealed class SqlFulfillmentDeliveryCoordinator(IFulfillmentDeliveryCoordi
         var source=await new SqlSalesDraftStore(sales,salesReferences).ReadSavedAsync(company,new SalesOrderId(plan.SalesOrderId),ct);
         if(source.Order?.Commitment is null || source.Order.Company!=company || source.Order.Id.Value!=plan.SalesOrderId)
             throw new InvalidOperationException("Authoritative Sales commitment is unavailable.");
+        if(plan.Destination is null || completeness is null || await completeness.IsCompleteAsync(plan.Destination,ct)!=true) return null;
         var supplied=await owner.LoadAsync(tx,company,actor,plan,ct);
         if(supplied is null) return null;
         if(supplied.Facts.Company!=company || supplied.Facts.Fulfillment!=plan.Id || !supplied.Facts.InProgress || supplied.Facts.HasDelivery)
@@ -50,7 +52,7 @@ public sealed class SqlFulfillmentDeliveryCoordinator(IFulfillmentDeliveryCoordi
         var departures=await new SqlStockDepartureStore(inventory).ReadFulfillmentHistoryAsync(tx,company,plan.Id.Value,ct);
         ValidateCommittedProvenance(plan,source.Order.Commitment.Lines,departures);
         var lines=MapDepartureFacts(company,plan,departures);
-        return supplied with { Facts=supplied.Facts with { Lines=lines } };
+        return supplied with { Facts=supplied.Facts with { Lines=lines,Destination=StoredHistoricalDestinationAuthority.Capture(plan.Destination) } };
     }
 
     internal static void ValidateCommittedProvenance(PlannedFulfillment plan,IReadOnlyList<CommittedSalesLine> committed,IReadOnlyList<StockDeparture> departures)
@@ -77,8 +79,12 @@ public sealed class SqlFulfillmentDeliveryCoordinator(IFulfillmentDeliveryCoordi
         return Array.AsReadOnly(lines);
     }
 
-    public Task<bool> ValidateAsync(DbTransaction tx,CompanyId company,PlannedFulfillment plan,SuccessfulDelivery delivery,CancellationToken ct)
-        =>owner.ValidateAsync(tx,company,plan,delivery,ct);
+    public async Task<bool> ValidateAsync(DbTransaction tx,CompanyId company,PlannedFulfillment plan,SuccessfulDelivery delivery,CancellationToken ct)
+    {
+        if(plan.Destination is null || completeness is null || await completeness.IsCompleteAsync(plan.Destination,ct)!=true ||
+           !StoredHistoricalDestinationAuthority.Capture(plan.Destination).Content.SequenceEqual(delivery.Destination.Content)) return false;
+        return await owner.ValidateAsync(tx,company,plan,delivery,ct);
+    }
     public Task CompleteAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence,SqlDeliveryMaterial material,FulfillmentVersion resultVersion,CancellationToken ct)
         =>owner.CompleteAsync(tx,company,actor,id,version,key,receiver,occurrence,material,resultVersion,ct);
 }

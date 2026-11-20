@@ -13,7 +13,7 @@ namespace Hamgam.Application.Fulfillment;
 public enum DeliveryCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome }
 public sealed record DeliverySourceLine(FulfillmentLineId Id, string SalesOrderLineId, Quantity Allocated, Quantity Departed);
 public sealed record DeliveryOwnerFacts(CompanyId Company, FulfillmentId Fulfillment, bool InProgress, bool HasDelivery,
-    IReadOnlyList<DeliverySourceLine> Lines, DeliveryId NewDeliveryId, DeliveryDocumentId NewDocumentId, DeliveryDocumentNumber? NewDocumentNumber);
+    IReadOnlyList<DeliverySourceLine> Lines, DeliveryId NewDeliveryId, DeliveryDocumentId NewDocumentId, DeliveryDocumentNumber? NewDocumentNumber,HistoricalDestinationSnapshot? Destination=null);
 public sealed record DeliveryResult(DeliveryCode Code, SuccessfulDelivery? Delivery = null, DeliveryDocument? Document = null, FulfillmentVersion? Version = null, bool Completed = false, bool Replayed = false);
 public interface IDeliveryAuthorizer { ValueTask<bool> CanDeliverAsync(IEffectiveContext context, CancellationToken ct); }
 // Provides the actual verified historical content, not only an eligibility assertion. The
@@ -59,7 +59,7 @@ public sealed class RecordSuccessfulDelivery(IEffectiveContextAccessor? contexts
                 }
                 catch (ArgumentException) { return new(DeliveryCode.BusinessPrecondition); }
                 catch (InvalidOperationException) { return new(DeliveryCode.BusinessPrecondition); }
-                var destination = await destinations.ReadVerifiedAsync(context.Company, fulfillment, token);
+                var destination = facts.Destination ?? await destinations.ReadVerifiedAsync(context.Company, fulfillment, token);
                 if (destination is null) return new(DeliveryCode.TechnicalFailure);
                 try
                 {

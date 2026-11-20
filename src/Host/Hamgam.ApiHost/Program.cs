@@ -99,7 +99,7 @@ builder.Services.AddScoped(services => {
     var cancellation=replay is not null && reservationAuthority is not null
         ? new SqlFulfillmentCancellationCoordinator(replay,reservationAuthority,services.GetService<TimeProvider>() ?? TimeProvider.System) : null;
     var deliveryOwner=services.GetService<IFulfillmentDeliveryCoordinator>();
-    var delivery=deliveryOwner is null ? null : new SqlFulfillmentDeliveryCoordinator(deliveryOwner,services.GetRequiredService<ISalesDraftReferenceValidator>());
+    var delivery=deliveryOwner is null ? null : new SqlFulfillmentDeliveryCoordinator(deliveryOwner,services.GetRequiredService<ISalesDraftReferenceValidator>(),services.GetService<IFulfillmentDestinationCompleteness>());
     return new SqlFulfillmentPlanBinding(services.GetRequiredService<SqlFulfillmentPlanStore>(),
         services.GetService<IFulfillmentPlanningOwnerCoordinator>(),services.GetService<IFulfillmentWarehouseChangeGuard>(),cancellation,delivery);
 });
@@ -107,6 +107,7 @@ builder.Services.AddScoped<IFulfillmentPlanReader>(services => services.GetRequi
 builder.Services.AddScoped(services => new PlanFulfillment(services.GetService<IEffectiveContextAccessor>(),services.GetService<IPlanFulfillmentAuthorizer>(),services.GetRequiredService<IWarehouseStore>(),services.GetRequiredService<SqlFulfillmentPlanBinding>(),services.GetService<TimeProvider>()));
 builder.Services.AddScoped<IDeliveryHistoryReader>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
 builder.Services.AddScoped<IDeliveryTransaction>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
+builder.Services.AddScoped<IHistoricalDestinationAuthority,StoredHistoricalDestinationAuthority>();
 builder.Services.AddScoped(services => new ReadDeliveryHistory(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDeliveryHistoryAuthorizer>(),services.GetRequiredService<IDeliveryHistoryReader>()));
 builder.Services.AddScoped(services => new RecordSuccessfulDelivery(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDeliveryAuthorizer>(),services.GetService<IHistoricalDestinationAuthority>(),services.GetRequiredService<IDeliveryTransaction>()));
 builder.Services.AddScoped<ICancelFulfillmentTransaction>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
