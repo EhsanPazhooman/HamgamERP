@@ -1,7 +1,10 @@
 using System;
 using System.Data;
 using System.Data.Common;
+using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Foundation.Contracts;
@@ -13,9 +16,26 @@ namespace Hamgam.Fulfillment.Persistence;
 
 public sealed record SqlDeliveryMaterial(SuccessfulDelivery Delivery, DeliveryDocument Document, byte[] NumberKeyHash);
 public sealed record SqlDeliveryResult(SqlPlanStatus Status, SqlDeliveryMaterial? Material = null, string? Version = null);
+public sealed record DeliveryDocumentNumberAllocation(DeliveryDocumentNumber Number,byte[] NumberKeyHash);
 
 public sealed partial class SqlFulfillmentPlanStore
 {
+    public async Task<DeliveryDocumentNumberAllocation> ReserveDocumentNumberAsync(DbTransaction transaction,CompanyId company,CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction); ArgumentNullException.ThrowIfNull(company);
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable)
+            throw new InvalidOperationException("The active Fulfillment serializable transaction is required.");
+        var key=Key(company.Value); var counter=await db.DocumentNumberCounters.SingleOrDefaultAsync(x=>x.Company==key,ct);
+        var next=checked((counter?.LastNumber ?? 0)+1);
+        if(counter is null) db.DocumentNumberCounters.Add(new() { Company=key,LastNumber=next }); else counter.LastNumber=next;
+        var number=FormatDocumentNumber(next);
+        return new(number,SHA256.HashData(Encoding.UTF8.GetBytes(number.Value)));
+    }
+    internal static DeliveryDocumentNumber FormatDocumentNumber(long sequence)
+    {
+        if(sequence<=0) throw new ArgumentOutOfRangeException(nameof(sequence));
+        return new("DOC-"+sequence.ToString("D6",CultureInfo.InvariantCulture));
+    }
     // The coordinator must verify complete Inventory departures, the stored destination,
     // number ownership and replay in the supplied transaction. It is deliberately unbound
     // until those owner contracts are available; no independent owner commit is permitted.
@@ -61,6 +81,9 @@ public sealed partial class SqlFulfillmentPlanStore
                 saved.Delivery.Receiver!=delivery.Receiver || saved.Delivery.Occurrence!=delivery.Occurrence || !saved.Delivery.Destination.Content.SequenceEqual(delivery.Destination.Content) ||
                 !saved.Delivery.Lines.SequenceEqual(delivery.Lines) || !saved.NumberKeyHash.SequenceEqual(material.NumberKeyHash)) throw new InvalidOperationException("Delivery readback differs from the decided facts.");
             await complete(sql,saved,resultVersion,ct);
+            // Completion may stage replay evidence in this owner context.
+            // Flush every staged owner fact before the single final commit.
+            await db.SaveChangesAsync(ct);
             committing=true; await tx.CommitAsync(ct);
             return new(SqlPlanStatus.Success,saved,resultVersion);
         }

@@ -23,6 +23,16 @@ public class PlanFulfillmentTests
         db.Attach(counter);counter.LastNumber=1;
         Assert.Throws<InvalidOperationException>(()=>db.SaveChanges());
     }
+    [Fact] public void Delivery_document_number_format_and_counter_are_stable()
+    {
+        Assert.Equal("DOC-000001",SqlFulfillmentPlanStore.FormatDocumentNumber(1).Value);
+        Assert.Equal("DOC-1000000",SqlFulfillmentPlanStore.FormatDocumentNumber(1_000_000).Value);
+        Assert.Throws<ArgumentOutOfRangeException>(()=>SqlFulfillmentPlanStore.FormatDocumentNumber(0));
+        using var db=new FulfillmentDbContext(new DbContextOptionsBuilder<FulfillmentDbContext>().UseSqlServer().Options);
+        var counter=new DeliveryDocumentNumberCounterRow { Company=InternalIdentityKeyV1.Encode("company"),LastNumber=2 };
+        db.Attach(counter);counter.LastNumber=1;
+        Assert.Throws<InvalidOperationException>(()=>db.SaveChanges());
+    }
     [Fact] public async Task Delivery_storage_enforces_single_document_and_fails_closed_without_owner_coordinator()
     {
         using var db=new FulfillmentDbContext(new DbContextOptionsBuilder<FulfillmentDbContext>().UseSqlServer().Options);

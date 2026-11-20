@@ -23,6 +23,22 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.DeliveryDocumentNumberCounterRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<long>("LastNumber")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Company");
+
+                    b.ToTable("DeliveryDocumentNumberCounters", "fulfillment", t =>
+                        {
+                            t.HasCheckConstraint("CK_DeliveryDocumentNumberCounters_Last", "[LastNumber] > 0");
+                        });
+                });
+
             modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentCancellationRow", b =>
                 {
                     b.Property<byte[]>("FulfillmentId")

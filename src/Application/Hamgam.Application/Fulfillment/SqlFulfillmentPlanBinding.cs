@@ -42,7 +42,7 @@ public interface IFulfillmentCancellationCoordinator
 // All facts, replay and number ownership must be established in the supplied transaction.
 // ValidateAsync must verify the destination snapshot, Product provenance, and that
 // Inventory departure storage is complete and authoritative for this Fulfillment.
-public sealed record FulfillmentDeliveryOwnerMaterial(DeliveryOwnerFacts Facts,byte[] NumberKeyHash);
+public sealed record FulfillmentDeliveryOwnerMaterial(DeliveryOwnerFacts Facts);
 public interface IFulfillmentDeliveryCoordinator
 {
     Task<DeliveryResult?> BeginAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence,CancellationToken ct);
@@ -121,10 +121,11 @@ public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFul
             async (tx,plan,token)=> {
                 var owner=await deliveryCoordinator.LoadAsync(tx,company,actor,plan,token);
                 if(owner is null) { rejected=new(DeliveryCode.TechnicalFailure); return null; }
-                var outcome=await decide(owner.Facts,token);
+                var number=await store.ReserveDocumentNumberAsync(tx,company,token);
+                var outcome=await decide(owner.Facts with { NewDocumentNumber=number.Number },token);
                 if(outcome.Code!=DeliveryCode.Success || outcome.Delivery is null || outcome.Document is null || !outcome.Completed) { rejected=outcome.Code==DeliveryCode.Success?new(DeliveryCode.UnknownOutcome):new(outcome.Code); return null; }
                 if(outcome.Delivery.Actor!=actor || !await deliveryCoordinator.ValidateAsync(tx,company,plan,outcome.Delivery,token)) { rejected=new(DeliveryCode.BusinessPrecondition); return null; }
-                return new SqlDeliveryMaterial(outcome.Delivery,outcome.Document,owner.NumberKeyHash);
+                return new SqlDeliveryMaterial(outcome.Delivery,outcome.Document,number.NumberKeyHash);
             },
             async (tx,material,resultVersion,token)=>await deliveryCoordinator.CompleteAsync(tx,company,actor,id,version,key,receiver,occurrence,material,new(resultVersion),token),ct);
         return result.Status switch {
