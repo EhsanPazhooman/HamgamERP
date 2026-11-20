@@ -54,6 +54,18 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         id=order.Id.Value,number=order.BusinessNumber.Value,version=version.OpaqueValue,replayed,sourceOrderId=order.Source?.Value,
         lines=order.Lines.Select(line=>new { lineId=line.Id.Value,sourceLineId=line.SourceLineId?.Value,productId=line.Product.Value,
             quantity=new { amount=line.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value } }).ToArray() };
+    private static object AcceptedResult(CustomerOrder order,CustomerOrderVersion version,bool replayed) => new {
+        id=order.Id.Value,number=order.BusinessNumber.Value,version=version.OpaqueValue,replayed,
+        acceptance=new { actorId=order.Acceptance!.Actor.Value,occurredAt=order.Acceptance.At },
+        lines=order.Lines.Select(line=>new { lineId=line.Id.Value,productId=line.Product.Value,
+            quantity=new { amount=line.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value } }).ToArray() };
+    private static object CommittedResult(SalesOrderDraft order,SalesOrderVersion version,bool replayed) => new {
+        id=order.Id.Value,number=order.BusinessNumber.Value,version=version.OpaqueValue,replayed,sourceOrderId=order.Source?.Value,
+        commitment=new { actorId=order.Commitment!.Actor.Value,occurredAt=order.Commitment.At,
+            party=new { kind=order.Commitment.Party!.Kind.ToString(),id=order.Commitment.Party.Id },
+            lines=order.Commitment.Lines.Select(line=>new { lineId=line.Id.Value,sourceLineId=line.SourceLineId?.Value,productId=line.Product.Value,productKind=line.ProductKind.ToString(),
+                quantity=new { amount=line.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value },
+                price=new { amount=line.Price.Amount.ToString(CultureInfo.InvariantCulture),currency=line.Price.Currency.Value } }).ToArray() } };
 
     [HttpPost("customer-orders")]
     public async Task<IActionResult> Create(CustomerCreateRequest request,CancellationToken ct)
@@ -94,7 +106,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     public async Task<IActionResult> Accept(string id,VersionedCommand request,CancellationToken ct)
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<CustomerOrderActions>(); if(service is null) return Result("TechnicalFailure");
-        try { var r=await service.AcceptAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
+        try { var r=await service.AcceptAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order?.Acceptance is null || r.Version is null?null:AcceptedResult(r.Order,r.Version,r.Replayed)); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("customer-orders/{id}/recover-acceptance")]
@@ -112,7 +124,8 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             var result=await writer.RecoverAcceptanceAsync(context.Company,orderId,new(request.ExpectedVersion),request.IdempotencyKey,ct);
             if(result.Status==SqlMaintenanceStatus.IdempotencyConflict) return Result("IdempotencyConflict");
             if(result.Status!=SqlMaintenanceStatus.Replayed || result.Order is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order.Company!=context.Company || result.Order.Id!=orderId || result.Order.State!=CustomerOrderState.Accepted) return Result("UnknownOutcome");
-            return Result("Success",new { id=result.Order.Id.Value,version=result.Version.OpaqueValue,replayed=true });
+            if(result.Order.Acceptance is null) return Result("UnknownOutcome");
+            return Result("Success",AcceptedResult(result.Order,result.Version,true));
         } catch(OperationCanceledException) { throw; }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
         catch(Exception) { return Result("UnknownOutcome"); }
@@ -149,14 +162,14 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     public async Task<IActionResult> Commit(string id,VersionedCommand request,CancellationToken ct)
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<CommitSalesOrder>(); if(service is null) return Result("TechnicalFailure");
-        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
+        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order?.Commitment?.Party is null || r.Version is null?null:CommittedResult(r.Order,r.Version,r.Replayed)); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("sales-orders/{id}/recover-commit")]
     public async Task<IActionResult> RecoverCommit(string id,VersionedCommand request,CancellationToken ct)
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<RecoverSalesCommitment>(); if(service is null) return Result("TechnicalFailure");
-        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue,replayed=r.Replayed }); }
+        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order?.Commitment?.Party is null || r.Version is null?null:CommittedResult(r.Order,r.Version,r.Replayed)); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("sales-orders/{id}/line-price")]
