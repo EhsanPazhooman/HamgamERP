@@ -38,7 +38,7 @@ public sealed class RecordSuccessfulDelivery(IEffectiveContextAccessor? contexts
         try { context = await contexts.GetAsync(ct); if (context?.Company is null || context.Actor is null) return new(DeliveryCode.ContextUnavailable);
             if (authorizer is null || !await authorizer.CanDeliverAsync(context, ct)) return new(DeliveryCode.Unauthorized); }
         catch (OperationCanceledException) { throw; } catch (Exception) { return new(DeliveryCode.TechnicalFailure); }
-        if (fulfillment is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(receiver)) return new(DeliveryCode.InvalidInput);
+        if (fulfillment is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(receiver) || occurrence==default) return new(DeliveryCode.InvalidInput);
         if (destinations is null || transaction is null) return new(DeliveryCode.TechnicalFailure);
         try
         {

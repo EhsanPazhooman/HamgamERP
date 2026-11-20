@@ -64,7 +64,7 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
             if (authorizer is null || !await authorizer.CanDepartAsync(context, ct)) return new(DepartureCode.Unauthorized); }
         catch (OperationCanceledException) { throw; } catch (Exception) { return new(DepartureCode.TechnicalFailure); }
         if (fulfillment is null || line is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) ||
-            string.IsNullOrWhiteSpace(warehouse) || quantity is null || quantity.Amount <= 0 || mapping is null) return new(DepartureCode.InvalidInput);
+            string.IsNullOrWhiteSpace(warehouse) || quantity is null || quantity.Amount <= 0 || occurrence==default || mapping is null) return new(DepartureCode.InvalidInput);
         if (destination is null || transaction is null) return new(DepartureCode.TechnicalFailure);
         var requested = mapping.ToArray();
         try

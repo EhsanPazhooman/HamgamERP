@@ -23,7 +23,7 @@ public sealed class RecoverStockDeparture(IEffectiveContextAccessor? contexts,ID
             var context=await contexts.GetAsync(ct);
             if(context?.Company is null || context.Actor is null) return new(DepartureCode.ContextUnavailable);
             if(authorizer is null || !await authorizer.CanDepartAsync(context,ct)) return new(DepartureCode.Unauthorized);
-            if(fulfillment is null || line is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(warehouse) || quantity is null || quantity.Amount<=0 || mapping is null) return new(DepartureCode.InvalidInput);
+            if(fulfillment is null || line is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(warehouse) || quantity is null || quantity.Amount<=0 || occurrence==default || mapping is null) return new(DepartureCode.InvalidInput);
             if(db.Database.CurrentTransaction is not null || db.ChangeTracker.HasChanges()) return new(DepartureCode.TechnicalFailure);
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
             var result=await replay.BeginAsync(tx.GetDbTransaction(),context.Company,context.Actor,fulfillment,line,version,key,warehouse,quantity,occurrence,mapping,ct);
