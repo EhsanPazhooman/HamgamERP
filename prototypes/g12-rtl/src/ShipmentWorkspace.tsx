@@ -1,0 +1,26 @@
+import {useEffect,useRef,useState} from 'react';
+type Shipment={id:string;fulfillmentId:string;warehouseId:string;actorId:string;occurredAt:string;movement:string;carrier:string|null;tracking:string|null;route:string|null;version:string};
+export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>Promise<Response>}) {
+  const [grants,setGrants]=useState<Set<string>>(new Set()); const [id,setId]=useState('');const [version,setVersion]=useState('');const [key,setKey]=useState('');const [movement,setMovement]=useState('');const [carrier,setCarrier]=useState('');const [tracking,setTracking]=useState('');const [route,setRoute]=useState('');const [occurredAt,setOccurredAt]=useState('');
+  const [shipment,setShipment]=useState<Shipment|null>(null);const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [uncertain,setUncertain]=useState(false);const pending=useRef<{id:string;body:string}|null>(null);const lock=useRef(false);
+  useEffect(()=>{let active=true;void (async()=>{try {const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const body=await r.json();if(active && r.ok && Array.isArray(body.actions)) setGrants(new Set(body.actions));} catch {if(active) setGrants(new Set());}})();return ()=>{active=false;};},[send]);
+  async function run(kind:'read'|'record'|'recover') {
+    if(lock.current || (uncertain && kind!=='recover')) return;
+    const current=kind==='recover'?pending.current:{id,body:JSON.stringify({expectedVersion:version,idempotencyKey:key,movement,carrier:carrier || null,tracking:tracking || null,route:route || null,occurredAt})};
+    if(!current?.id) return; if(kind==='record') {if(!window.confirm('ثبت ارسال واقعی تأیید شود؟')) return;pending.current=current;}
+    lock.current=true;setBusy(true);
+    try {const path=`/candidate/checkpoint/fulfillments/${encodeURIComponent(current.id)}/${kind==='recover'?'recover-shipment':'shipment'}`;const response=await send(path,kind==='read'?{method:'GET',cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:current.body}); const value=await response.json().catch(()=>null);
+      if(!response.ok || !value || (kind==='recover' && value.replayed!==true)) {const code=typeof value?.code==='string'?value.code:'UnknownOutcome';if(kind!=='read' && (code==='UnknownOutcome' || code==='TechnicalFailure')) setUncertain(true);else if(kind==='record') pending.current=null;setNotice(({BusinessPrecondition:'ارسال قبلاً ثبت شده یا خروج همه خطوط کامل نیست.',StaleConflict:'نسخه اجرا تغییر کرده است.',Unauthorized:'مجوز عملیات وجود ندارد.',NotFound:'اجرا یافت نشد.',UnknownOutcome:'نتیجه نامشخص است؛ نتیجه را بازیابی کنید.'} as Record<string,string>)[code] ?? code);return;}
+      if(value.shipment===null && kind==='read') {setShipment(null);setNotice('ارسالی برای این اجرا ثبت نشده است.');return;}
+      const fact=value.shipment as Shipment;if(!fact || fact.fulfillmentId!==current.id || !fact.id || !fact.version) {if(kind!=='read')setUncertain(true);setNotice('نتیجه قابل تأیید نیست.');return;}
+      setShipment(fact);setVersion(fact.version);setNotice(kind==='recover'?'نتیجه اصلی بازیابی شد.':kind==='record'?'ارسال ثبت شد.':'اطلاعات ارسال دریافت شد.');setUncertain(false);pending.current=null;if(kind!=='read')setKey('');
+    } catch {if(kind!=='read')setUncertain(true);setNotice('سرویس در دسترس نیست یا نتیجه نامشخص است.');} finally {lock.current=false;setBusy(false);}
+  }
+  if(!grants.has('shipment-record') && !grants.has('shipment-read')) return null;
+  return <section dir="rtl" aria-label="ارسال اختیاری"><h2>ارسال اختیاری</h2><p>ارسال، تحویل موفق یا خروج کالا نیست و برای تحویل الزامی نیست.</p><fieldset disabled={busy || uncertain}><legend>اطلاعات ارسال</legend>
+    {[['شناسه اجرا',id,setId],['نسخه اجرا',version,setVersion],['کلید درخواست',key,setKey],['شرح حرکت واقعی',movement,setMovement],['حامل (اختیاری)',carrier,setCarrier],['رهگیری (اختیاری)',tracking,setTracking],['مسیر (اختیاری)',route,setRoute],['زمان وقوع ISO 8601',occurredAt,setOccurredAt]].map(([label,value,setter])=><label key={label as string}>{label as string}<input dir="ltr" value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}
+    {grants.has('shipment-record') && <button type="button" onClick={()=>void run('record')}>ثبت ارسال</button>}{grants.has('shipment-read') && <button type="button" onClick={()=>void run('read')}>مشاهده ارسال</button>}</fieldset>
+    {uncertain && <p role="alert">نتیجه نامشخص است. <button type="button" disabled={busy} onClick={()=>void run('recover')}>بازیابی نتیجه</button></p>}{notice && <p role="status">{notice}</p>}
+    {shipment && <dl className="facts"><div><dt>شناسه ارسال</dt><dd><bdi>{shipment.id}</bdi></dd></div><div><dt>اجرا</dt><dd><bdi>{shipment.fulfillmentId}</bdi></dd></div><div><dt>انبار</dt><dd><bdi>{shipment.warehouseId}</bdi></dd></div><div><dt>حرکت</dt><dd>{shipment.movement}</dd></div><div><dt>حامل</dt><dd>{shipment.carrier ?? 'ثبت نشده'}</dd></div><div><dt>رهگیری</dt><dd>{shipment.tracking ?? 'ثبت نشده'}</dd></div><div><dt>مسیر</dt><dd>{shipment.route ?? 'ثبت نشده'}</dd></div><div><dt>عامل</dt><dd><bdi>{shipment.actorId}</bdi></dd></div><div><dt>زمان</dt><dd><bdi>{shipment.occurredAt}</bdi></dd></div></dl>}
+  </section>;
+}

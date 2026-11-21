@@ -74,6 +74,8 @@ builder.Services.AddScoped(services => new SalesDraftAccess(services.GetService<
 builder.Services.AddScoped(services => new CreateDirectSalesDraft(services.GetService<IEffectiveContextAccessor>(), services.GetService<IDirectSalesDraftAuthorizer>(),
     services.GetRequiredService<SqlSalesDraftStore>(), services.GetService<ISalesDraftNumberIssuer>() ??
         (services.GetService<ISalesDraftNumberPolicy>() is { } policy ? new SqlSalesDraftNumberIssuer(services.GetRequiredService<SalesOrderPersistenceContext>(), policy) : null)));
+builder.Services.AddScoped(s=>new SqlDirectSalesCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetService<ISalesDraftNumberIssuer>() ?? new SqlSalesDraftNumberIssuer(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<ISalesDraftNumberPolicy>()),s.GetService<IEffectiveContextAccessor>(),s.GetService<IDirectSalesDraftAuthorizer>()));
+builder.Services.AddScoped<DirectSalesDraftAccess>();
 builder.Services.AddScoped(services => {
     var issuer=services.GetService<ISalesDraftNumberIssuer>() ?? (services.GetService<ISalesDraftNumberPolicy>() is { } policy ? new SqlSalesDraftNumberIssuer(services.GetRequiredService<SalesOrderPersistenceContext>(),policy) : null);
     var replay=services.GetService<ISalesMaterialReplayStore>(); var guard=services.GetService<ISalesMaterialTransactionGuard>();
@@ -89,6 +91,7 @@ builder.Services.AddScoped(s=>new RecoverSalesCommitment(s.GetService<IEffective
 builder.Services.AddDbContext<FulfillmentDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddScoped<SqlFulfillmentPlanStore>();
 builder.Services.AddScoped<SqlFulfillmentProgressReader>();
+builder.Services.AddScoped<SqlShipmentCoordinator>();
 builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDestinationSnapshot>();
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
 builder.Services.AddScoped<IFulfillmentPlanningOwnerCoordinator>(services => new SqlFulfillmentPlanningCoordinator(
@@ -225,6 +228,15 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                     if(await reservation.CanReadAsync(context,ct)) actions.Add("reservation-read");
                     if(await reservation.CanManagePolicyAsync(context,ct)) actions.Add("reservation-policy");
                 }
+                if(priceEnabled) {
+                    if(await http.RequestServices.GetRequiredService<IDirectSalesDraftAuthorizer>().CanCreateAsync(context,ct)) actions.Add("direct-create");
+                    if(await http.RequestServices.GetRequiredService<IDirectSalesDraftMaintenanceAuthorizer>().CanMaintainDirectAsync(context,ct)) actions.Add("direct-maintain");
+                }
+                if(reservationEnabled) {
+                    var shipment=http.RequestServices.GetRequiredService<IShipmentAuthorizer>();
+                    if(await shipment.CanRecordAsync(context,ct)) actions.Add("shipment-record");
+                    if(await shipment.CanReadAsync(context,ct)) actions.Add("shipment-read");
+                }
                 if(deliveryEnabled && await http.RequestServices.GetRequiredService<IDeliveryAuthorizer>().CanDeliverAsync(context,ct)) actions.Add("deliver");
                 return Results.Ok(new { companyId=context.Company!.Value,actions });
             } catch(OperationCanceledException) { throw; } catch(Exception) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
@@ -246,6 +258,11 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDerivation(id,request,ct)));
         if(priceEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/line-price",async (HttpContext http,string id,SalesPriceRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.SetPrice(id,request,ct)));
+        if(priceEnabled) {
+            endpoints.MapPost("/candidate/checkpoint/sales-orders/direct",async (HttpContext http,DirectSalesCreateRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesCreate(request,false,ct)));
+            endpoints.MapPost("/candidate/checkpoint/sales-orders/direct/recover",async (HttpContext http,DirectSalesCreateRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesCreate(request,true,ct)));
+            endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/direct-maintenance",async (HttpContext http,string id,DirectSalesMaintenanceRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesMaintain(id,request,ct)));
+        }
         if(commitEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/commit",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Commit(id,request,ct)));
         if(commitEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-commit",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
@@ -265,6 +282,9 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(departureReadEnabled) endpoints.MapGet("/candidate/checkpoint/departures/{id}",async (HttpContext http,string id,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.ReadDeparture(id,ct)));
         if(reservationEnabled) {
+            endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/shipment",async (HttpContext http,string id,ShipmentRequest request,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.Shipment(id,request,false,ct)));
+            endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-shipment",async (HttpContext http,string id,ShipmentRequest request,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.Shipment(id,request,true,ct)));
+            endpoints.MapGet("/candidate/checkpoint/fulfillments/{id}/shipment",async (HttpContext http,string id,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.ReadShipment(id,ct)));
             endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/reservations",async (HttpContext http,string id,ReservationRequest request,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.Reservation("create",id,request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-reservation",async (HttpContext http,string id,ReservationRequest request,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.Reservation("create",id,request,true,ct)));
             endpoints.MapPost("/candidate/checkpoint/reservations/{id}/release",async (HttpContext http,string id,ReservationRequest request,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.Reservation("release",id,request,false,ct)));

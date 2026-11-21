@@ -20,7 +20,7 @@ namespace Hamgam.Application.Fulfillment;
 public sealed record SqlFulfillmentProgressResult(string Code,object? View=null);
 // This read does not certify absent legacy facts: both Sales termination and
 // Inventory coverage owners must establish completeness within the transaction.
-public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulfillmentPlanStore plans,ISalesDraftReferenceValidator references,ISalesTerminationCoverageReader terminations,SqlInventoryReservationCoverage inventoryCoverage,SqlCheckpointReservationPolicy policyReader,IFulfillmentDestinationCompleteness destinationCompleteness,IDepartureAuthorizer departureActions,IDeliveryAuthorizer deliveryActions,IEffectiveContextAccessor? contexts,ISalesDraftAuthorizer? salesAuthorization,IStockDepartureHistoryAuthorizer? departuresAuthorization,IReservationAuthorizer? reservationAuthorization,IDeliveryHistoryAuthorizer? deliveryAuthorization)
+public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulfillmentPlanStore plans,ISalesDraftReferenceValidator references,ISalesTerminationCoverageReader terminations,SqlInventoryReservationCoverage inventoryCoverage,SqlCheckpointReservationPolicy policyReader,IFulfillmentDestinationCompleteness destinationCompleteness,IDepartureAuthorizer departureActions,IDeliveryAuthorizer deliveryActions,IShipmentAuthorizer shipmentAuthorization,IEffectiveContextAccessor? contexts,ISalesDraftAuthorizer? salesAuthorization,IStockDepartureHistoryAuthorizer? departuresAuthorization,IReservationAuthorizer? reservationAuthorization,IDeliveryHistoryAuthorizer? deliveryAuthorization)
 {
     public async Task<SqlFulfillmentProgressResult> ReadAsync(string salesOrderId,CancellationToken ct=default)
     {
@@ -41,6 +41,12 @@ public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulf
             if(terminated.Count!=committed.Length || committed.Any(x=>!terminated.ContainsKey(x.Id.Value))) return new("TechnicalFailure");
             var policy=await policyReader.ReadAsync(sql,context.Company,ct); if(policy is null) return new("TechnicalFailure");
             var canDepart=await departureActions.CanDepartAsync(context,ct); var canDeliver=await deliveryActions.CanDeliverAsync(context,ct);
+            var canReadShipment=await shipmentAuthorization.CanReadAsync(context,ct);
+            var shipmentRows=new System.Collections.Generic.Dictionary<string,FulfillmentShipmentRow?>();
+            if(canReadShipment) foreach(var snapshot in snapshots) {
+                var owner=InternalIdentityKeyV1.Encode(context.Company.Value); var fulfillment=InternalIdentityKeyV1.Encode(snapshot.Plan.Id.Value);
+                shipmentRows[snapshot.Plan.Id.Value]=await db.Shipments.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.FulfillmentId==fulfillment,ct);
+            }
             await using var inventory=new InventoryDbContext(new DbContextOptionsBuilder<InventoryDbContext>().UseSqlServer(sql.Connection!).Options);
             await inventory.Database.UseTransactionAsync(sql,ct); var store=new SqlStockDepartureStore(inventory);
             var details=new System.Collections.Generic.List<(FulfillmentSourceSnapshot Source,System.Collections.Generic.IReadOnlyList<Hamgam.Inventory.Domain.StockDeparture> Departures,System.Collections.Generic.IReadOnlyList<InventoryReservationView> Reservations)>();
@@ -73,6 +79,7 @@ public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulf
             }).ToArray();
             var fulfillmentViews=details.Select(item=>new { id=item.Source.Plan.Id.Value,number=item.Source.Plan.BusinessNumber.Value,state=item.Source.State.ToString(),version=item.Source.Version,warehouseId=item.Source.Plan.WarehouseId,
                 destinationReady=destinations[item.Source.Plan.Id.Value],
+                shipmentVisible=canReadShipment,shipment=canReadShipment && shipmentRows[item.Source.Plan.Id.Value] is { } sent ? new { id=InternalIdentityKeyV1.Decode(sent.Id),warehouseId=InternalIdentityKeyV1.Decode(sent.Warehouse),actorId=InternalIdentityKeyV1.Decode(sent.Actor),sent.OccurredAt,sent.Movement,sent.Carrier,sent.Tracking,sent.Route } : null,
                 deliveryReadiness=new { authorized=canDeliver,blockers=new[] { !canDeliver?"Unauthorized":null,item.Source.State!=FulfillmentStoredState.InProgress?"NotInProgress":null,destinations[item.Source.Plan.Id.Value]!=true?"DestinationUnavailable":null,item.Source.Plan.Lines.Any(l=>item.Departures.Where(x=>x.LineId==l.Id.Value).Sum(x=>x.Quantity.Amount)!=l.Quantity.Amount)?"DepartureIncomplete":null,item.Source.Delivery is not null?"AlreadyDelivered":null }.Where(x=>x is not null).ToArray() },
                 delivery=item.Source.Delivery is null?null:new { id=item.Source.Delivery.Delivery.Id.Value,documentId=item.Source.Delivery.Document.Id.Value,number=item.Source.Delivery.Document.Number.Value,occurredAt=item.Source.Delivery.Delivery.Occurrence },
                 historicalReservations=item.Reservations.Where(x=>!item.Source.Plan.Lines.Any(l=>l.Id.Value==x.Line && l.Quantity.Uom==x.Original.Uom && committed.Any(c=>c.Id.Value==l.SalesOrderLineId && c.Product.Value==x.Good))).Select(SqlReservationCoordinator.Present).ToArray(),

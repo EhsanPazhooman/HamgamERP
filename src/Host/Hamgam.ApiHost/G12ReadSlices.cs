@@ -34,7 +34,10 @@ public sealed record SalesLineView(string LineId, [property: JsonIgnore(Conditio
 public sealed record CommittedSalesLineView(string LineId, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceLineId, string ProductId, string ProductKind, QuantityView Quantity, MoneyView Price);
 public sealed record SalesCommitmentView(string ActorId, DateTimeOffset At, string PartyKind, string PartyId, IReadOnlyList<CommittedSalesLineView> Lines);
 public sealed record CustomerFacts(string BusinessNumber, ResourceRef Relationship, string State, IReadOnlyList<CustomerLineView> Lines);
-public sealed record SalesFacts(string BusinessNumber, ResourceRef Relationship, string State, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResourceRef? Source, IReadOnlyList<SalesLineView> Lines, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SalesCommitmentView? Commitment = null);
+public sealed record SalesFacts(string BusinessNumber, ResourceRef Relationship, string State, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResourceRef? Source, IReadOnlyList<SalesLineView> Lines, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SalesCommitmentView? Commitment = null)
+{
+    public string SourceKind => Source is null ? "Direct" : "Derived";
+}
 public sealed record DeliveredLineView(string FulfillmentLineId, string SalesOrderLineId, QuantityView Quantity);
 public sealed record DeliveryDocumentView(ResourceRef Document, string BusinessNumber, ResourceRef Delivery, ResourceRef Fulfillment,
     string Receiver, string ActorId, DateTimeOffset OccurredAt, string DestinationSnapshotBase64, IReadOnlyList<DeliveredLineView> Lines);

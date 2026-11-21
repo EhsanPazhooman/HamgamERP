@@ -31,6 +31,10 @@ public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyK
 public sealed record DeliveryRequest(string ExpectedVersion,string IdempotencyKey,string Receiver,DateTimeOffset OccurredAt);
 public sealed record ReservationRequest(string ExpectedVersion,string IdempotencyKey,string? LineId,string? WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt);
 public sealed record ReservationPolicyRequest(string IdempotencyKey,long ExpectedRevision,string Policy,DateTimeOffset OccurredAt);
+public sealed record ShipmentRequest(string ExpectedVersion,string IdempotencyKey,string Movement,string? Carrier,string? Tracking,string? Route,DateTimeOffset OccurredAt);
+public sealed record DirectSalesLineRequest(string LineId,string ProductId,string Amount,string Uom,string? Price,string? Currency);
+public sealed record DirectSalesCreateRequest(string RelationshipId,string IdempotencyKey,DirectSalesLineRequest[]? Lines);
+public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string Action,string? RelationshipId,DirectSalesLineRequest? Line);
 
 // Deliberately excluded from MVC discovery and not mapped by the production host.
 // These adapters never accept actor or company from the request; each application
@@ -38,6 +42,40 @@ public sealed record ReservationPolicyRequest(string IdempotencyKey,long Expecte
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    private static MonetaryAmount? DirectPrice(DirectSalesLineRequest line) => line.Price is null && line.Currency is null ? null : new(decimal.Parse(line.Price!,NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new CurrencyId(line.Currency!));
+    public async Task<IActionResult> DirectSalesCreate(DirectSalesCreateRequest request,bool recovery,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlDirectSalesCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
+        try {
+            var lines=(request.Lines ?? []).Select(x=>new DerivedSalesOrderLine(new(x.LineId),null,new(x.ProductId),Quantity(x.Amount,x.Uom),DirectPrice(x))).ToArray();
+            var result=await coordinator.CreateAsync(new(request.RelationshipId),lines,request.IdempotencyKey,recovery,ct);
+            return Result(result.Code,result.Order is null || result.Version is null?null:DerivedResult(result.Order,result.Version,result.Replayed));
+        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    public async Task<IActionResult> DirectSalesMaintain(string id,DirectSalesMaintenanceRequest request,CancellationToken ct)
+    {
+        var service=services.GetService<DirectSalesDraftAccess>(); if(service is null) return Result("TechnicalFailure");
+        try {
+            var order=new SalesOrderId(id); var version=new SalesOrderVersion(request.ExpectedVersion);
+            SalesOrderAccessResult result;
+            if(request.Action=="relationship" && request.RelationshipId is not null) result=await service.ChangeRelationshipAsync(order,version,new(request.RelationshipId),ct);
+            else if(request.Action=="remove" && request.Line is not null) result=await service.RemoveLineAsync(order,version,new(request.Line.LineId),ct);
+            else if(request.Action=="put" && request.Line is not null) result=await service.PutLineAsync(order,version,new(request.Line.LineId),new(request.Line.ProductId),Quantity(request.Line.Amount,request.Line.Uom),DirectPrice(request.Line),ct);
+            else return Result("InvalidInput");
+            return Result(result.Code.ToString(),result.Order is null || result.Version is null?null:DerivedResult(result.Order,result.Version,false));
+        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    public async Task<IActionResult> Shipment(string id,ShipmentRequest request,bool recovery,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlShipmentCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
+        var result=await coordinator.ExecuteAsync(new(id,request.ExpectedVersion,request.IdempotencyKey,request.Movement,request.Carrier,request.Tracking,request.Route,request.OccurredAt),recovery,ct);
+        return Result(result.Code,result.Shipment is null?null:new { shipment=result.Shipment,replayed=result.Replayed });
+    }
+    public async Task<IActionResult> ReadShipment(string id,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlShipmentCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
+        var result=await coordinator.ReadAsync(id,ct); return result.Code=="Success"?Ok(new { shipment=result.Shipment }):Result(result.Code);
+    }
     public async Task<IActionResult> FulfillmentProgress(string id,CancellationToken ct)
     {
         var reader=services.GetService<SqlFulfillmentProgressReader>(); if(reader is null) return Result("TechnicalFailure");

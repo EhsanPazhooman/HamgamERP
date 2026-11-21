@@ -38,7 +38,9 @@ public sealed class DevelopmentCustomerOrderSecurity : IExternalActorDirectory,I
         var fields=new (string Name,CustomerOrderCommand Action)[] { ("AllowDerive",CustomerOrderCommand.DeriveSalesOrder),("AllowPrice",CustomerOrderCommand.PriceSalesOrder),
             ("AllowCustomerRead",CustomerOrderCommand.ReadCustomerOrder),("AllowSalesRead",CustomerOrderCommand.ReadSalesOrderDraft),("AllowCommit",CustomerOrderCommand.CommitSalesOrder),("AllowPlan",CustomerOrderCommand.PlanFulfillment),
             ("AllowDestination",CustomerOrderCommand.ChangeDestination),("AllowDeparture",CustomerOrderCommand.DepartStock),("AllowDepartureRead",CustomerOrderCommand.ReadStockDeparture),("AllowDelivery",CustomerOrderCommand.DeliverFulfillment),("AllowDeliveryRead",CustomerOrderCommand.ReadDeliveryHistory),
-            ("AllowReservationCreate",CustomerOrderCommand.CreateReservation),("AllowReservationRelease",CustomerOrderCommand.ReleaseReservation),("AllowReservationRead",CustomerOrderCommand.ReadReservation),("AllowReservationPolicy",CustomerOrderCommand.ManageReservationPolicy) };
+            ("AllowReservationCreate",CustomerOrderCommand.CreateReservation),("AllowReservationRelease",CustomerOrderCommand.ReleaseReservation),("AllowReservationRead",CustomerOrderCommand.ReadReservation),("AllowReservationPolicy",CustomerOrderCommand.ManageReservationPolicy),
+            ("AllowShipmentRecord",CustomerOrderCommand.RecordShipment),("AllowShipmentRead",CustomerOrderCommand.ReadShipment),
+            ("AllowDirectSalesCreate",CustomerOrderCommand.CreateDirectSales),("AllowDirectSalesMaintain",CustomerOrderCommand.MaintainDirectSales) };
         var grants=new HashSet<CustomerOrderCommand>();
         foreach(var (name,action) in fields)
         {
