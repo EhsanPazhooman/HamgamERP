@@ -24,6 +24,7 @@ public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,st
 public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines);
 public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey);
 public sealed record CustomerRejectionRequest(string ExpectedVersion,string IdempotencyKey,string? Reason);
+public sealed record FulfillmentCancellationRequest(string ExpectedVersion,string IdempotencyKey,string Reason);
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
 public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
@@ -43,6 +44,15 @@ public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    public async Task<IActionResult> CancelFulfillment(string id,FulfillmentCancellationRequest request,bool recovery,CancellationToken ct)
+    {
+        try {
+            CancelFulfillmentResult result;
+            if(recovery) {var replay=services.GetService<SqlFulfillmentCancellationReplay>();if(replay is null)return Result("TechnicalFailure"); result=await replay.RecoverAsync(services.GetService<IEffectiveContextAccessor>(),services.GetService<ICancelFulfillmentAuthorizer>(),new(id),new(request.ExpectedVersion),request.IdempotencyKey,request.Reason,ct);}
+            else {var command=services.GetService<CancelPlannedFulfillment>();if(command is null)return Result("TechnicalFailure");result=await command.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,request.Reason,ct);}
+            return Result(result.Code.ToString(),result.Fulfillment?.Cancellation is null || result.Version is null?null:new { id=result.Fulfillment.Id.Value,version=result.Version.OpaqueValue,replayed=result.Replayed,cancellation=new { actorId=result.Fulfillment.Cancellation.Actor.Value,occurredAt=result.Fulfillment.Cancellation.At,reason=result.Fulfillment.Cancellation.Reason } });
+        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
     public async Task<IActionResult> Reject(string id,CustomerRejectionRequest request,bool recovery,CancellationToken ct)
     {
         var coordinator=services.GetService<SqlCustomerOrderRejection>(); if(coordinator is null) return Result("TechnicalFailure");

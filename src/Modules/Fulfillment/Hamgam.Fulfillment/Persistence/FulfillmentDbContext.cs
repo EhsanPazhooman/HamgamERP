@@ -22,6 +22,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
     internal DbSet<FulfillmentDeliveryLineRow> DeliveryLines => Set<FulfillmentDeliveryLineRow>();
     internal DbSet<FulfillmentShipmentRow> Shipments => Set<FulfillmentShipmentRow>();
     internal DbSet<FulfillmentShipmentRequestRow> ShipmentRequests => Set<FulfillmentShipmentRequestRow>();
+    internal DbSet<FulfillmentCancellationRequestRow> CancellationRequests => Set<FulfillmentCancellationRequestRow>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -92,6 +93,9 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         var shipmentRequest=modelBuilder.Entity<FulfillmentShipmentRequestRow>(); shipmentRequest.ToTable("ShipmentRequests"); shipmentRequest.HasKey(x=>new { x.Company,x.KeyHash });
         shipmentRequest.Property(x=>x.Company).HasColumnType("varbinary(258)"); shipmentRequest.Property(x=>x.KeyHash).HasColumnType("binary(32)"); shipmentRequest.Property(x=>x.KeyBytes).IsRequired(); shipmentRequest.Property(x=>x.RequestBytes).IsRequired(); shipmentRequest.Property(x=>x.ShipmentId).HasColumnType("varbinary(258)").IsRequired(); shipmentRequest.Property(x=>x.ResultVersion).HasColumnType("binary(8)").IsRequired();
         shipmentRequest.HasOne<FulfillmentShipmentRow>().WithMany().HasForeignKey(x=>x.ShipmentId).OnDelete(DeleteBehavior.Restrict);
+        var cancellationRequest=modelBuilder.Entity<FulfillmentCancellationRequestRow>(); cancellationRequest.ToTable("CancellationRequests"); cancellationRequest.HasKey(x=>new { x.Company,x.KeyHash });
+        cancellationRequest.Property(x=>x.Company).HasColumnType("varbinary(258)"); cancellationRequest.Property(x=>x.KeyHash).HasColumnType("binary(32)"); cancellationRequest.Property(x=>x.KeyBytes).IsRequired(); cancellationRequest.Property(x=>x.RequestBytes).IsRequired(); cancellationRequest.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)").IsRequired(); cancellationRequest.Property(x=>x.ResultVersion).HasColumnType("binary(8)").IsRequired();
+        cancellationRequest.HasOne<FulfillmentCancellationRow>().WithMany().HasForeignKey(x=>x.FulfillmentId).OnDelete(DeleteBehavior.Restrict);
     }
     private void ValidateOwnership()
     {
@@ -113,6 +117,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         if(ChangeTracker.Entries<FulfillmentDeliveryRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted) || ChangeTracker.Entries<FulfillmentDeliveryLineRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Delivery facts are immutable.");
         if(ChangeTracker.Entries<FulfillmentDeliveryRequestRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Delivery outcomes are immutable.");
         if(ChangeTracker.Entries<FulfillmentShipmentRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted) || ChangeTracker.Entries<FulfillmentShipmentRequestRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Shipment facts and outcomes are immutable.");
+        if(ChangeTracker.Entries<FulfillmentCancellationRequestRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Cancellation outcomes are immutable.");
     }
     public override int SaveChanges(bool acceptAllChangesOnSuccess) { ValidateOwnership(); return base.SaveChanges(acceptAllChangesOnSuccess); }
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess,CancellationToken cancellationToken=default) { ValidateOwnership(); return base.SaveChangesAsync(acceptAllChangesOnSuccess,cancellationToken); }
@@ -131,3 +136,4 @@ internal sealed class FulfillmentDeliveryRequestRow { public byte[] Company {get
 internal sealed class FulfillmentDeliveryLineRow { public byte[] DeliveryId {get;set;}=[]; public byte[] LineId {get;set;}=[]; public int Position {get;set;} public byte[] SalesLineId {get;set;}=[]; public byte[] QuantityBits {get;set;}=[]; public byte[] Uom {get;set;}=[]; }
 internal sealed class FulfillmentShipmentRow { public byte[] Id {get;set;}=[]; public byte[] Company {get;set;}=[]; public byte[] FulfillmentId {get;set;}=[]; public byte[] Warehouse {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset OccurredAt {get;set;} public string Movement {get;set;}=""; public string? Carrier {get;set;} public string? Tracking {get;set;} public string? Route {get;set;} }
 internal sealed class FulfillmentShipmentRequestRow { public byte[] Company {get;set;}=[]; public byte[] KeyHash {get;set;}=[]; public byte[] KeyBytes {get;set;}=[]; public byte[] RequestBytes {get;set;}=[]; public byte[] ShipmentId {get;set;}=[]; public byte[] ResultVersion {get;set;}=[]; }
+internal sealed class FulfillmentCancellationRequestRow { public byte[] Company {get;set;}=[]; public byte[] KeyHash {get;set;}=[]; public byte[] KeyBytes {get;set;}=[]; public byte[] RequestBytes {get;set;}=[]; public byte[] FulfillmentId {get;set;}=[]; public byte[] ResultVersion {get;set;}=[]; }

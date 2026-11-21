@@ -39,6 +39,37 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentCancellationRequestRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<byte[]>("FulfillmentId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("RequestBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("ResultVersion")
+                        .IsRequired()
+                        .HasColumnType("binary(8)");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.HasIndex("FulfillmentId");
+
+                    b.ToTable("CancellationRequests", "fulfillment");
+                });
+
             modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentCancellationRow", b =>
                 {
                     b.Property<byte[]>("FulfillmentId")
@@ -463,6 +494,15 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
                     b.HasKey("FulfillmentId", "Position");
 
                     b.ToTable("WarehouseHistory", "fulfillment");
+                });
+
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentCancellationRequestRow", b =>
+                {
+                    b.HasOne("Hamgam.Fulfillment.Persistence.FulfillmentCancellationRow", null)
+                        .WithMany()
+                        .HasForeignKey("FulfillmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentCancellationRow", b =>

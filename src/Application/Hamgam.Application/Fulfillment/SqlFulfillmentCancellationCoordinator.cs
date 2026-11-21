@@ -19,9 +19,14 @@ public interface IFulfillmentInventoryReservationAuthority
 {
     Task<bool> IsAuthoritativeAsync(DbTransaction tx,CompanyId company,FulfillmentId fulfillment,CancellationToken ct);
 }
+public interface IFulfillmentCancellationReplay
+{
+    Task<CancelFulfillmentResult?> BeginAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string reason,CancellationToken ct);
+    Task CompleteAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string reason,PlannedFulfillment outcome,FulfillmentVersion resultVersion,CancellationToken ct);
+}
 // Replay is deliberately delegated to an approved binding. Inventory owns the
 // release writes; the Fulfillment transaction remains the only committer.
-public sealed class SqlFulfillmentCancellationCoordinator(IFulfillmentCancellationCoordinator replay,IFulfillmentInventoryReservationAuthority authority,TimeProvider clock) : IFulfillmentCancellationCoordinator
+public sealed class SqlFulfillmentCancellationCoordinator(IFulfillmentCancellationReplay replay,IFulfillmentInventoryReservationAuthority authority,TimeProvider clock) : IFulfillmentCancellationCoordinator
 {
     public Task<CancelFulfillmentResult?> BeginAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string reason,CancellationToken ct)
         => replay.BeginAsync(tx,company,actor,id,version,key,reason,ct);
@@ -37,7 +42,9 @@ public sealed class SqlFulfillmentCancellationCoordinator(IFulfillmentCancellati
         await inventory.Database.UseTransactionAsync(tx,ct);
         if(!ReferenceEquals(inventory.Database.GetDbConnection(),connection) || !ReferenceEquals(inventory.Database.CurrentTransaction?.GetDbTransaction(),tx))
             throw new InvalidOperationException("Inventory failed to enlist in the Fulfillment transaction.");
-        var releases=await new SqlStockDepartureStore(inventory).ReleaseForCancellationAsync(tx,company,fulfillment.Id.Value,actor,clock.GetUtcNow(),ct);
+        var store=new SqlStockDepartureStore(inventory);
+        if((await store.ReadFulfillmentHistoryAsync(tx,company,fulfillment.Id.Value,ct)).Count!=0) throw new InvalidOperationException("Fulfillment has physical departure history.");
+        var releases=await store.ReleaseForCancellationAsync(tx,company,fulfillment.Id.Value,actor,clock.GetUtcNow(),ct);
         var evidence=releases.Select(x=>new CancellationReservation(x.Id,x.Quantity)).ToArray();
         return new(Array.AsReadOnly(evidence),Array.AsReadOnly(evidence));
     }

@@ -91,6 +91,8 @@ builder.Services.AddScoped(services => {
 builder.Services.AddScoped(s=>new RecoverSalesCommitment(s.GetService<IEffectiveContextAccessor>(),s.GetService<ICommitSalesOrderAuthorizer>(),s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetService<ISalesMaterialReplayStore>()));
 builder.Services.AddDbContext<FulfillmentDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddScoped<SqlFulfillmentPlanStore>();
+builder.Services.AddScoped<SqlFulfillmentCancellationReplay>();
+builder.Services.AddScoped<IFulfillmentCancellationReplay>(s=>s.GetRequiredService<SqlFulfillmentCancellationReplay>());
 builder.Services.AddScoped<SqlFulfillmentProgressReader>();
 builder.Services.AddScoped<SqlShipmentCoordinator>();
 builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDestinationSnapshot>();
@@ -109,7 +111,7 @@ builder.Services.AddScoped<SqlReservationPolicyCoordinator>();
 builder.Services.AddScoped<IStockDepartureOwnerCoordinator,SqlStockDepartureOwnerCoordinator>();
 builder.Services.AddScoped(s=>new RecoverStockDeparture(s.GetService<IEffectiveContextAccessor>(),s.GetService<IDepartureAuthorizer>(),s.GetRequiredService<InventoryDbContext>(),s.GetRequiredService<SqlStockDepartureReplay>()));
 builder.Services.AddScoped(services => {
-    var replay=services.GetService<IFulfillmentCancellationCoordinator>();
+    var replay=services.GetService<IFulfillmentCancellationReplay>();
     var reservationAuthority=services.GetService<IFulfillmentInventoryReservationAuthority>();
     var cancellation=replay is not null && reservationAuthority is not null
         ? new SqlFulfillmentCancellationCoordinator(replay,reservationAuthority,services.GetService<TimeProvider>() ?? TimeProvider.System) : null;
@@ -222,6 +224,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                 if(priceEnabled && await http.RequestServices.GetRequiredService<ISalesDraftAuthorizer>().CanMaintainAsync(context,ct)) actions.Add("price");
                 if(commitEnabled && await http.RequestServices.GetRequiredService<ICommitSalesOrderAuthorizer>().CanCommitAsync(context,ct)) actions.Add("commit");
                 if(planEnabled && await http.RequestServices.GetRequiredService<IPlanFulfillmentAuthorizer>().CanPlanAsync(context,ct)) actions.Add("plan");
+                if(reservationEnabled && await http.RequestServices.GetRequiredService<ICancelFulfillmentAuthorizer>().CanCancelAsync(context,ct)) actions.Add("fulfillment-cancel");
                 if(destinationEnabled && await http.RequestServices.GetRequiredService<IDestinationChangeAuthorizer>().CanChangeDestinationAsync(context,ct)) actions.Add("destination");
                 if(departureEnabled && await http.RequestServices.GetRequiredService<IDepartureAuthorizer>().CanDepartAsync(context,ct)) actions.Add("depart");
                 if(reservationEnabled) {
@@ -279,6 +282,10 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.Plan(request,ct)));
         if(planEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/recover-create",async (HttpContext http,PlanRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverPlan(request,ct)));
+        if(reservationEnabled) {
+            endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/cancel",async (HttpContext http,string id,FulfillmentCancellationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.CancelFulfillment(id,request,false,ct)));
+            endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-cancel",async (HttpContext http,string id,FulfillmentCancellationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.CancelFulfillment(id,request,true,ct)));
+        }
         if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/destination",async (HttpContext http,string id,DestinationRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Destination(id,request,ct)));
         if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-destination",async (HttpContext http,string id,DestinationRequest request,CancellationToken ct) =>

@@ -433,6 +433,11 @@ public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
         if(delivery is not null && await ReadDeliveryInsideAsync(company,id.Value,0,ct) is null) throw new InvalidOperationException("Delivery history is unavailable.");
         return Restore(header,lines,history,destinations,cancellation,delivery is not null);
     }
+    public Task<SqlPlanResult> ReadInTransactionAsync(DbTransaction transaction,CompanyId company,FulfillmentId id,CancellationToken ct)
+    {
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable) throw new InvalidOperationException("The shared Fulfillment serializable transaction is required.");
+        return ReadInsideAsync(company,id,ct);
+    }
     internal static SqlPlanResult Restore(FulfillmentPlanRow header,FulfillmentPlanLineRow[] rows,FulfillmentWarehouseHistoryRow[]? history=null,FulfillmentDestinationHistoryRow[]? destinations=null,FulfillmentCancellationRow? cancellation=null,bool hasDelivery=false)
     {
         history ??= [];
