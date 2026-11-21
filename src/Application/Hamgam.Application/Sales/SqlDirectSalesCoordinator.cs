@@ -16,9 +16,30 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace Hamgam.Application.Sales;
 
 public sealed record DirectSalesResult(string Code,SalesOrderDraft? Order=null,SalesOrderVersion? Version=null,bool Replayed=false);
-public sealed class SqlDirectSalesCoordinator(SalesOrderPersistenceContext db,SqlSalesDraftStore store,ISalesDraftNumberIssuer issuer,IEffectiveContextAccessor? contexts,IDirectSalesDraftAuthorizer? authorizer)
+public sealed class SqlDirectSalesCoordinator(SalesOrderPersistenceContext db,SqlSalesDraftStore store,ISalesDraftNumberIssuer issuer,IEffectiveContextAccessor? contexts,IDirectSalesDraftAuthorizer? authorizer,IDirectSalesDraftMaintenanceAuthorizer? maintenanceAuthorizer)
 {
     private const int Action=2;
+    public async Task<DirectSalesResult> MaintainAsync(SalesOrderId id,SalesOrderVersion version,string key,string action,CustomerRelationshipReference? relationship,SalesOrderLineId? lineId,DerivedSalesOrderLine? line,bool recovery=false,CancellationToken ct=default)
+    {
+        if(contexts is null || maintenanceAuthorizer is null) return new("ContextUnavailable");
+        var context=await contexts.GetAsync(ct); if(context?.Actor is null || context.Company is null) return new("ContextUnavailable");
+        if(!await maintenanceAuthorizer.CanMaintainDirectAsync(context,ct)) return new("Unauthorized");
+        if(id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) || key.Length>200 || action is not ("put" or "remove" or "relationship") || (action=="relationship" && relationship is null) || (action=="put" && line is null) || (action=="remove" && lineId is null)) return new("InvalidInput");
+        try {
+            var company=InternalIdentityKeyV1.Encode(context.Company.Value); var keyBytes=SqlSalesMaterialReplayStore.Encode(context.Actor.Value,key); var hash=SHA256.HashData(keyBytes);
+            var payload=JsonSerializer.SerializeToUtf8Bytes(new { id=id.Value,version=version.OpaqueValue,action,relationship=relationship?.Value,lineId=lineId?.Value,line=line is null?null:new { id=line.Id.Value,product=line.Product.Value,amount=line.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value,price=line.Price?.Amount.ToString("G29",CultureInfo.InvariantCulture),currency=line.Price?.Currency.Value } });
+            var result=await store.MaintainAsync(context.Company,id,version.OpaqueValue,order=>action switch { "put"=>order.PutDirectLine(line!.Id,line.Product,line.Quantity,line.Price),"remove"=>order.RemoveDirectLine(lineId!),"relationship"=>order.ChangeRelationship(relationship!),_=>null },ct,
+                async (tx,token)=> { var prior=await db.MaterialRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==company && x.Action==3 && x.KeyHash==hash,token);
+                    if(prior is null) return recovery?new SqlSalesDraftResult(SqlSalesDraftStatus.UnknownOutcome):null;
+                    if(!prior.KeyBytes.SequenceEqual(keyBytes) || !prior.RequestBytes.SequenceEqual(payload)) return new(SqlSalesDraftStatus.IdempotencyConflict);
+                    var restored=SqlSalesMaterialReplayStore.RestoreSnapshot(prior.Outcome);
+                    if(restored.Company!=context.Company || restored.Id!=id || restored.Source is not null || restored.Commitment is not null || string.IsNullOrWhiteSpace(prior.ResultVersion)) return new(SqlSalesDraftStatus.UnknownOutcome);
+                    return new(SqlSalesDraftStatus.Success,restored,prior.ResultVersion,true); },
+                (tx,outcome,token)=> { if(outcome.Order is null || outcome.Version is null) throw new InvalidOperationException("Missing direct draft outcome.");
+                    db.MaterialRequests.Add(new() { Company=company,Action=3,KeyHash=hash,KeyBytes=keyBytes,RequestBytes=payload,Outcome=SqlSalesMaterialReplayStore.CaptureSnapshot(outcome.Order),ResultVersion=outcome.Version,CommittedAt=DateTimeOffset.UtcNow }); return Task.CompletedTask; });
+            return result.Status switch { SqlSalesDraftStatus.Success when result.Order is not null && result.Version is not null=>new("Success",result.Order,new(result.Version),result.Replayed),SqlSalesDraftStatus.NotFound=>new("NotFound"),SqlSalesDraftStatus.Stale=>new("StaleConflict"),SqlSalesDraftStatus.Rejected=>new("BusinessPrecondition"),SqlSalesDraftStatus.InvalidReference=>new("InvalidInput"),SqlSalesDraftStatus.IdempotencyConflict=>new("IdempotencyConflict"),SqlSalesDraftStatus.UnknownOutcome=>new("UnknownOutcome"),_=>new("TechnicalFailure") };
+        } catch(OperationCanceledException) { throw; } catch(ArgumentException) { return new("InvalidInput"); } catch(Exception) { return new("TechnicalFailure"); }
+    }
     public async Task<DirectSalesResult> CreateAsync(CustomerRelationshipReference relationship,DerivedSalesOrderLine[] lines,string key,bool recovery=false,CancellationToken ct=default)
     {
         if(contexts is null || authorizer is null) return new("ContextUnavailable");

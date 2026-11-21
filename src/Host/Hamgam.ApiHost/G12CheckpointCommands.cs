@@ -34,7 +34,7 @@ public sealed record ReservationPolicyRequest(string IdempotencyKey,long Expecte
 public sealed record ShipmentRequest(string ExpectedVersion,string IdempotencyKey,string Movement,string? Carrier,string? Tracking,string? Route,DateTimeOffset OccurredAt);
 public sealed record DirectSalesLineRequest(string LineId,string ProductId,string Amount,string Uom,string? Price,string? Currency);
 public sealed record DirectSalesCreateRequest(string RelationshipId,string IdempotencyKey,DirectSalesLineRequest[]? Lines);
-public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string Action,string? RelationshipId,DirectSalesLineRequest? Line);
+public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string Action,string? RelationshipId,DirectSalesLineRequest? Line,string? IdempotencyKey=null);
 
 // Deliberately excluded from MVC discovery and not mapped by the production host.
 // These adapters never accept actor or company from the request; each application
@@ -59,17 +59,16 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             return Result(result.Code,result.Order is null || result.Version is null?null:DerivedResult(result.Order,result.Version,result.Replayed));
         } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
-    public async Task<IActionResult> DirectSalesMaintain(string id,DirectSalesMaintenanceRequest request,CancellationToken ct)
+    public async Task<IActionResult> DirectSalesMaintain(string id,DirectSalesMaintenanceRequest request,CancellationToken ct,bool recovery=false)
     {
-        var service=services.GetService<DirectSalesDraftAccess>(); if(service is null) return Result("TechnicalFailure");
+        var service=services.GetService<SqlDirectSalesCoordinator>(); if(service is null) return Result("TechnicalFailure");
         try {
             var order=new SalesOrderId(id); var version=new SalesOrderVersion(request.ExpectedVersion);
-            SalesOrderAccessResult result;
-            if(request.Action=="relationship" && request.RelationshipId is not null) result=await service.ChangeRelationshipAsync(order,version,new(request.RelationshipId),ct);
-            else if(request.Action=="remove" && request.Line is not null) result=await service.RemoveLineAsync(order,version,new(request.Line.LineId),ct);
-            else if(request.Action=="put" && request.Line is not null) result=await service.PutLineAsync(order,version,new(request.Line.LineId),new(request.Line.ProductId),Quantity(request.Line.Amount,request.Line.Uom),DirectPrice(request.Line),ct);
-            else return Result("InvalidInput");
-            return Result(result.Code.ToString(),result.Order is null || result.Version is null?null:DerivedResult(result.Order,result.Version,false));
+            var relationship=request.Action=="relationship" && request.RelationshipId is not null?new CustomerRelationshipReference(request.RelationshipId):null;
+            var lineId=request.Action=="remove" && request.Line is not null?new SalesOrderLineId(request.Line.LineId):null;
+            var line=request.Action=="put" && request.Line is not null?new DerivedSalesOrderLine(new(request.Line.LineId),null,new(request.Line.ProductId),Quantity(request.Line.Amount,request.Line.Uom),DirectPrice(request.Line)):null;
+            var result=await service.MaintainAsync(order,version,request.IdempotencyKey ?? "",request.Action,relationship,lineId,line,recovery,ct);
+            return Result(result.Code,result.Order is null || result.Version is null?null:DerivedResult(result.Order,result.Version,result.Replayed));
         } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     public async Task<IActionResult> Shipment(string id,ShipmentRequest request,bool recovery,CancellationToken ct)

@@ -25,6 +25,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
   const [sales,setSales]=useState<OrderView<SalesOrderFacts>|null>(null);
   const [loading,setLoading]=useState(false); const [error,setError]=useState<ErrorCode|null>(null);
   const [authorizedCommands,setAuthorizedCommands]=useState<CheckpointCommandService|undefined>(undefined);
+  const [directDraft,setDirectDraft]=useState<{id:string;version:string}|null>(null);
   const request=useRef<AbortController|null>(null);
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{ let active=true;setAuthorizedCommands(undefined);
@@ -61,11 +62,11 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
     <div className="workspace"><header className="topbar">فضای عملیات / سفارش‌ها</header><main id="main">
       <div className="heading"><div><p className="eyebrow">سفارش‌ها و اجرای تعهد</p><h1>سفارش مشتری و فروش</h1></div></div>
       <section className="card primary" aria-label="خواندن سفارش‌ها">
-        <CheckpointCommands commands={reads.commands ?? authorizedCommands} onDocument={id=>{setDocument(null);setDocumentId(id);}} />
+        <CheckpointCommands commands={reads.commands ?? authorizedCommands} directDraft={directDraft} onDocument={id=>{setDocument(null);setDocumentId(id);}} />
         {reads.commandTransport && <ReservationWorkspace send={reads.commandTransport} />}
         {reads.commandTransport && <FulfillmentProgress send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
         {reads.commandTransport && <ShipmentWorkspace send={reads.commandTransport} />}
-        {reads.commandTransport && <DirectSalesWorkspace send={reads.commandTransport} />}
+        {reads.commandTransport && <DirectSalesWorkspace send={reads.commandTransport} onDraft={(id,version)=>setDirectDraft({id,version})} />}
         <form onSubmit={readCustomer}><label htmlFor="read-customer-id">شناسهٔ سفارش مشتری</label><div className="form-row"><input id="read-customer-id" dir="ltr" value={customerId} onChange={e=>setCustomerId(e.target.value)} /><button className="button" disabled={loading}>خواندن سفارش مشتری</button></div></form>
         {loading && <p role="status">در حال خواندن اطلاعات…</p>}{error && <p role="alert">{messages[error]}</p>}
         {!customer && !sales && !loading && !error && <p>شناسه‌ای برای نمایش انتخاب نشده است.</p>}

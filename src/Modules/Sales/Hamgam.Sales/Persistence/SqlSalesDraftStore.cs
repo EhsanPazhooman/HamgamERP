@@ -13,8 +13,8 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Hamgam.Sales.Persistence;
 
-public enum SqlSalesDraftStatus { Success, NotFound, Stale, Rejected, InvalidReference, TechnicalFailure, UnknownOutcome }
-public sealed record SqlSalesDraftResult(SqlSalesDraftStatus Status, SalesOrderDraft? Order = null, string? Version = null);
+public enum SqlSalesDraftStatus { Success, NotFound, Stale, Rejected, InvalidReference, TechnicalFailure, UnknownOutcome, IdempotencyConflict }
+public sealed record SqlSalesDraftResult(SqlSalesDraftStatus Status, SalesOrderDraft? Order = null, string? Version = null, bool Replayed = false);
 
 // Both delegates must enlist in the supplied transaction. The issuer must atomically
 // reserve a never-reused Sales Order number in Company scope; it is not a CO counter.
@@ -90,12 +90,15 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
     }
 
     public async Task<SqlSalesDraftResult> MaintainAsync(CompanyId company, SalesOrderId id, string version,
-        Func<SalesOrderDraft, SalesOrderDraft?> change, CancellationToken ct = default)
+        Func<SalesOrderDraft, SalesOrderDraft?> change, CancellationToken ct = default,
+        Func<DbTransaction,CancellationToken,Task<SqlSalesDraftResult?>>? begin=null,
+        Func<DbTransaction,SqlSalesDraftResult,CancellationToken,Task>? complete=null)
     {
         ArgumentNullException.ThrowIfNull(change); ArgumentException.ThrowIfNullOrWhiteSpace(version); EnsureClean(); var committing = false;
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            if(begin is not null) { var prior=await begin(tx.GetDbTransaction(),ct); if(prior is not null) return prior; }
             var key = Key(id.Value); var companyKey = Key(company.Value);
             var header = await db.DraftHeaders.SingleOrDefaultAsync(x => x.Id == key && x.Company == companyKey, ct);
             if (header is null) return new(SqlSalesDraftStatus.NotFound);
@@ -104,7 +107,10 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
             await ValidateSourceAsync(current.Order!, ct);
             if (!StringComparer.Ordinal.Equals(current.Version, version)) return new(SqlSalesDraftStatus.Stale);
             if (current.Order!.Commitment is not null) return new(SqlSalesDraftStatus.Rejected);
-            var updated = change(current.Order!);
+            SalesOrderDraft? updated;
+            try { updated=change(current.Order!); }
+            catch(ArgumentException) { return new(SqlSalesDraftStatus.InvalidReference); }
+            catch(InvalidOperationException) { return new(SqlSalesDraftStatus.Rejected); }
             if (updated is null) return new(SqlSalesDraftStatus.Rejected);
             ValidateChange(current.Order!, updated);
             if (!await validator.ValidateAsync(tx.GetDbTransaction(), updated, ct)) return new(SqlSalesDraftStatus.InvalidReference);
@@ -126,6 +132,7 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
                 result.Order.BusinessNumber != updated.BusinessNumber || result.Order.Source != updated.Source ||
                 result.Order.Relationship != updated.Relationship || !result.Order.Lines.SequenceEqual(updated.Lines))
                 throw new InvalidOperationException("Inconsistent Sales Order readback.");
+            if(complete is not null) { await complete(tx.GetDbTransaction(),result,ct); await db.SaveChangesAsync(ct); }
             committing = true; await tx.CommitAsync(ct); return result;
         }
         catch (DbUpdateConcurrencyException) when (!committing) { return new(SqlSalesDraftStatus.Stale); }

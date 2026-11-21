@@ -74,7 +74,7 @@ builder.Services.AddScoped(services => new SalesDraftAccess(services.GetService<
 builder.Services.AddScoped(services => new CreateDirectSalesDraft(services.GetService<IEffectiveContextAccessor>(), services.GetService<IDirectSalesDraftAuthorizer>(),
     services.GetRequiredService<SqlSalesDraftStore>(), services.GetService<ISalesDraftNumberIssuer>() ??
         (services.GetService<ISalesDraftNumberPolicy>() is { } policy ? new SqlSalesDraftNumberIssuer(services.GetRequiredService<SalesOrderPersistenceContext>(), policy) : null)));
-builder.Services.AddScoped(s=>new SqlDirectSalesCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetService<ISalesDraftNumberIssuer>() ?? new SqlSalesDraftNumberIssuer(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<ISalesDraftNumberPolicy>()),s.GetService<IEffectiveContextAccessor>(),s.GetService<IDirectSalesDraftAuthorizer>()));
+builder.Services.AddScoped(s=>new SqlDirectSalesCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetService<ISalesDraftNumberIssuer>() ?? new SqlSalesDraftNumberIssuer(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<ISalesDraftNumberPolicy>()),s.GetService<IEffectiveContextAccessor>(),s.GetService<IDirectSalesDraftAuthorizer>(),s.GetService<IDirectSalesDraftMaintenanceAuthorizer>()));
 builder.Services.AddScoped<DirectSalesDraftAccess>();
 builder.Services.AddScoped(services => {
     var issuer=services.GetService<ISalesDraftNumberIssuer>() ?? (services.GetService<ISalesDraftNumberPolicy>() is { } policy ? new SqlSalesDraftNumberIssuer(services.GetRequiredService<SalesOrderPersistenceContext>(),policy) : null);
@@ -263,6 +263,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             endpoints.MapPost("/candidate/checkpoint/sales-orders/direct",async (HttpContext http,DirectSalesCreateRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesCreate(request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/sales-orders/direct/recover",async (HttpContext http,DirectSalesCreateRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesCreate(request,true,ct)));
             endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/direct-maintenance",async (HttpContext http,string id,DirectSalesMaintenanceRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesMaintain(id,request,ct)));
+            endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-direct-maintenance",async (HttpContext http,string id,DirectSalesMaintenanceRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesMaintain(id,request,ct,true)));
         }
         if(commitEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/commit",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Commit(id,request,ct)));
