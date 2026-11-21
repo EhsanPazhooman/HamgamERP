@@ -48,8 +48,7 @@ public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulf
                 var reservations=await store.ReadFulfillmentReservationsAsync(sql,context.Company,snapshot.Plan.Id.Value,ct);
                 SqlFulfillmentDeliveryCoordinator.ValidateCommittedProvenance(snapshot.Plan,committed,departures);
                 _=SqlFulfillmentDeliveryCoordinator.MapDepartureFacts(context.Company,snapshot.Plan,departures);
-                if(reservations.Any(x=>(x.Remaining.Amount>0 && x.Warehouse!=snapshot.Plan.WarehouseId) || !snapshot.Plan.Lines.Any(l=>l.Id.Value==x.Line && l.Quantity.Uom==x.Original.Uom))) return new("TechnicalFailure");
-                if(reservations.Any(x=>!snapshot.Plan.Lines.Any(l=>l.Id.Value==x.Line && committed.Any(c=>c.Id.Value==l.SalesOrderLineId && c.Product.Value==x.Good)))) return new("TechnicalFailure");
+                if(reservations.Any(x=>x.Remaining.Amount>0 && (x.Warehouse!=snapshot.Plan.WarehouseId || !snapshot.Plan.Lines.Any(l=>l.Id.Value==x.Line && l.Quantity.Uom==x.Original.Uom && committed.Any(c=>c.Id.Value==l.SalesOrderLineId && c.Product.Value==x.Good))))) return new("TechnicalFailure");
                 if(snapshot.State is FulfillmentStoredState.Completed or FulfillmentStoredState.Cancelled && reservations.Any(x=>x.Remaining.Amount>0)) return new("TechnicalFailure");
                 details.Add((snapshot,departures,reservations));
             }
@@ -65,8 +64,9 @@ public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulf
             }).ToArray();
             var fulfillmentViews=details.Select(item=>new { id=item.Source.Plan.Id.Value,number=item.Source.Plan.BusinessNumber.Value,state=item.Source.State.ToString(),version=item.Source.Version,warehouseId=item.Source.Plan.WarehouseId,
                 delivery=item.Source.Delivery is null?null:new { id=item.Source.Delivery.Delivery.Id.Value,documentId=item.Source.Delivery.Document.Id.Value,number=item.Source.Delivery.Document.Number.Value,occurredAt=item.Source.Delivery.Delivery.Occurrence },
+                historicalReservations=item.Reservations.Where(x=>!item.Source.Plan.Lines.Any(l=>l.Id.Value==x.Line && l.Quantity.Uom==x.Original.Uom && committed.Any(c=>c.Id.Value==l.SalesOrderLineId && c.Product.Value==x.Good))).Select(SqlReservationCoordinator.Present).ToArray(),
                 lines=item.Source.Plan.Lines.Select(line=> {
-                    var departures=item.Departures.Where(x=>x.LineId==line.Id.Value).ToArray(); var reserved=item.Reservations.Where(x=>x.Line==line.Id.Value).ToArray();
+                    var departures=item.Departures.Where(x=>x.LineId==line.Id.Value).ToArray(); var reserved=item.Reservations.Where(x=>x.Line==line.Id.Value && x.Original.Uom==line.Quantity.Uom && committed.Any(c=>c.Id.Value==line.SalesOrderLineId && c.Product.Value==x.Good)).ToArray();
                     var departed=departures.Sum(x=>x.Quantity.Amount); var active=reserved.Sum(x=>x.Remaining.Amount);
                     if(departed>line.Quantity.Amount || active>line.Quantity.Amount-departed) throw new InvalidOperationException("Inconsistent Fulfillment progress.");
                     return new { lineId=line.Id.Value,salesOrderLineId=line.SalesOrderLineId,uom=line.Quantity.Uom.Value,allocated=Amount(line.Quantity.Amount),departed=Amount(departed),undeparted=Amount(line.Quantity.Amount-departed),physicalComplete=departed==line.Quantity.Amount,reserved=Amount(active),consumed=Amount(reserved.Sum(x=>x.Consumed.Amount)),released=Amount(reserved.Sum(x=>x.Released.Amount)),departures=departures.Select(x=>new { id=x.Id.Value,amount=Amount(x.Quantity.Amount),x.OccurredAt }).ToArray(),reservations=reserved.Select(SqlReservationCoordinator.Present).ToArray() };
