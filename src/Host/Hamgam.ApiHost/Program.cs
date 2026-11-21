@@ -217,6 +217,13 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                 if(planEnabled && await http.RequestServices.GetRequiredService<IPlanFulfillmentAuthorizer>().CanPlanAsync(context,ct)) actions.Add("plan");
                 if(destinationEnabled && await http.RequestServices.GetRequiredService<IDestinationChangeAuthorizer>().CanChangeDestinationAsync(context,ct)) actions.Add("destination");
                 if(departureEnabled && await http.RequestServices.GetRequiredService<IDepartureAuthorizer>().CanDepartAsync(context,ct)) actions.Add("depart");
+                if(reservationEnabled) {
+                    var reservation=http.RequestServices.GetRequiredService<IReservationAuthorizer>();
+                    if(await reservation.CanCreateAsync(context,ct)) actions.Add("reservation-create");
+                    if(await reservation.CanReleaseAsync(context,ct)) actions.Add("reservation-release");
+                    if(await reservation.CanReadAsync(context,ct)) actions.Add("reservation-read");
+                    if(await reservation.CanManagePolicyAsync(context,ct)) actions.Add("reservation-policy");
+                }
                 if(deliveryEnabled && await http.RequestServices.GetRequiredService<IDeliveryAuthorizer>().CanDeliverAsync(context,ct)) actions.Add("deliver");
                 return Results.Ok(new { companyId=context.Company!.Value,actions });
             } catch(OperationCanceledException) { throw; } catch(Exception) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }

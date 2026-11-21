@@ -40,8 +40,10 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
       const response=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});
       if(response.ok) {
         const body=await response.json() as {actions?:unknown};
-        if(Array.isArray(body?.actions) && body.actions.every(a=>a==='create' || a==='accept' || a==='derive' || a==='price' || a==='commit' || a==='plan' || a==='destination' || a==='depart' || a==='deliver'))
-          return new CheckpointHttpCommands(send,new Set<CheckpointAction>(body.actions));
+        if(Array.isArray(body?.actions) && body.actions.every(a=>typeof a==='string')) {
+          const known=new Set<string>(actions.map(([action])=>action));
+          return new CheckpointHttpCommands(send,new Set<CheckpointAction>(body.actions.filter((a:string)=>known.has(a)) as CheckpointAction[]));
+        }
       }
     } catch { /* An unavailable capability source grants nothing. */ }
     return new CheckpointHttpCommands(send,new Set<CheckpointAction>());
