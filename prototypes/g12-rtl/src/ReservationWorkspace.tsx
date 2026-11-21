@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {useWorkflow} from './workflow';
 
 type Transport=(path:string,init:RequestInit)=>Promise<Response>;
 type Pending={path:string;recovery:string;body:string;kind:'reservation'|'policy'};
@@ -20,6 +21,7 @@ function ReservationDetails({value}:{value:Reservation}) {
 }
 
 export function ReservationWorkspace({send}:{send:Transport}) {
+  const workflow=useWorkflow();
   const [permissions,setPermissions]=useState<Set<string>>(new Set());
   const [fulfillment,setFulfillment]=useState(''); const [line,setLine]=useState(''); const [warehouse,setWarehouse]=useState(''); const [good,setGood]=useState('');
   const [id,setId]=useState(''); const [version,setVersion]=useState(''); const [amount,setAmount]=useState(''); const [uom,setUom]=useState('');
@@ -27,6 +29,7 @@ export function ReservationWorkspace({send}:{send:Transport}) {
   const [busy,setBusy]=useState(false); const [uncertain,setUncertain]=useState(false); const [message,setMessage]=useState('');
   const [reservation,setReservation]=useState<Reservation|null>(null); const [stock,setStock]=useState<Stock|null>(null); const [policyView,setPolicyView]=useState<Policy|null>(null);
   const pending=useRef<Pending|null>(null); const lock=useRef(false);
+  useEffect(()=>{const current=workflow?.current;if(current?.fulfillmentId && !uncertain && !busy) {setFulfillment(current.fulfillmentId);setLine(current.lineId ?? '');setWarehouse(current.warehouseId ?? '');setUom(current.uom ?? '');if(!id)setVersion(current.fulfillmentVersion ?? '');}},[workflow?.current.fulfillmentId,workflow?.current.fulfillmentVersion]);
   useEffect(()=>{let active=true; void (async()=>{try {const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'}); const body=await r.json(); if(active && r.ok && Array.isArray(body.actions) && body.actions.every((x:unknown)=>typeof x==='string')) setPermissions(new Set(body.actions));} catch { if(active) setPermissions(new Set()); }})(); return ()=>{active=false;};},[send]);
   async function call(path:string,init:RequestInit) {
     const response=await send(path,init); const body=await response.json().catch(()=>null) as Record<string,unknown>|null;
@@ -41,12 +44,12 @@ export function ReservationWorkspace({send}:{send:Transport}) {
     catch(e) {const code=e instanceof Error?e.message:'TechnicalFailure';setMessage(messages[code] ?? code);} finally {lock.current=false;setBusy(false);}
   }
   async function execute(item:Pending,recover=false) {
-    if(lock.current || (!recover && uncertain)) return;lock.current=true;setBusy(true);if(!recover) pending.current=item;
+    if(lock.current || (!recover && (uncertain || workflow?.uncertain))) return;lock.current=true;setBusy(true);if(!recover) pending.current=item;
     try {const value=await call(recover?item.recovery:item.path,{method:'POST',headers:{'Content-Type':'application/json'},body:item.body});
       if(recover && value.replayed!==true) throw new Error('UnknownOutcome');
-      if(item.kind==='reservation') showReservation(value.reservation as Reservation); else showPolicy(value.policy as Policy);
-      setMessage(value.replayed===true?'نتیجه اصلی درخواست بازیابی شد.':'عملیات ثبت شد.');setUncertain(false);pending.current=null;setKey('');
-    } catch(e) {const code=e instanceof Error?e.message:'UnknownOutcome';if(code==='UnknownOutcome' || code==='TechnicalFailure') setUncertain(true);else if(!recover) pending.current=null;setMessage(messages[code] ?? code);}
+      if(item.kind==='reservation') {const fact=value.reservation as Reservation;showReservation(fact);workflow?.update({reservationId:fact.id});} else showPolicy(value.policy as Policy);
+      setMessage(value.replayed===true?'نتیجه اصلی درخواست بازیابی شد.':'عملیات ثبت شد.');setUncertain(false);workflow?.setUncertain(null);pending.current=null;setKey('');
+    } catch(e) {const code=e instanceof Error?e.message:'UnknownOutcome';if(code==='UnknownOutcome' || code==='TechnicalFailure') {setUncertain(true);workflow?.setUncertain('reservation');} else if(!recover) pending.current=null;setMessage(messages[code] ?? code);}
     finally {lock.current=false;setBusy(false);}
   }
   function submit(action:'create'|'release'|'policy') {
@@ -56,7 +59,7 @@ export function ReservationWorkspace({send}:{send:Transport}) {
       {path:`${base}/reservation-policy`,recovery:`${base}/reservation-policy/recover`,body:JSON.stringify({idempotencyKey:key,expectedRevision:Number(revision),policy,occurredAt}),kind:'policy'};
     if(action!=='create' && !window.confirm(action==='release'?'آزادسازی مقدار رزرو تأیید شود؟':'تغییر سیاست رزرو تأیید شود؟')) return;void execute(item);
   }
-  const disabled=busy || uncertain; const canRead=permissions.has('reservation-read'); const canPolicy=permissions.has('reservation-policy');
+  const disabled=busy || uncertain || !!workflow?.uncertain; const canRead=permissions.has('reservation-read'); const canPolicy=permissions.has('reservation-policy');
   return <section dir="rtl" aria-label="رزرو موجودی"><h2>رزرو موجودی</h2><p>رزرو موجودی فیزیکی را کاهش نمی‌دهد. مقدارها عین مقادیر ثبت‌شده نمایش داده می‌شوند.</p>
     <fieldset disabled={disabled}><legend>اطلاعات رزرو</legend>
       {[['شناسه اجرا',fulfillment,setFulfillment],['شناسه خط اجرا',line,setLine],['شناسه انبار',warehouse,setWarehouse],['شناسه رزرو',id,setId],['نسخه اجرا یا رزرو',version,setVersion],['مقدار',amount,setAmount],['واحد',uom,setUom],['کلید درخواست',key,setKey],['زمان وقوع ISO 8601',occurredAt,setOccurredAt]].map(([label,value,setter])=><label key={label as string}>{label as string}<input dir="ltr" value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}

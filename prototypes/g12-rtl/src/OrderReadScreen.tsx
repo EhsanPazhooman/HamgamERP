@@ -6,6 +6,7 @@ import {FulfillmentProgress} from './FulfillmentProgress';
 import {ShipmentWorkspace} from './ShipmentWorkspace';
 import {DirectSalesWorkspace} from './DirectSalesWorkspace';
 import {CustomerRejection} from './CustomerRejection';
+import {WorkflowContext,type Workflow} from './workflow';
 
 export interface OrderReadService {
   customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
@@ -27,6 +28,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
   const [loading,setLoading]=useState(false); const [error,setError]=useState<ErrorCode|null>(null);
   const [authorizedCommands,setAuthorizedCommands]=useState<CheckpointCommandService|undefined>(undefined);
   const [directDraft,setDirectDraft]=useState<{id:string;version:string}|null>(null);
+  const [workflow,setWorkflow]=useState<Workflow>({}); const [uncertainOwner,setUncertainOwner]=useState<string|null>(null);
   const request=useRef<AbortController|null>(null);
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{ let active=true;setAuthorizedCommands(undefined);
@@ -59,7 +61,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
       if(result.kind==='failure')setError(result.code);else setDocument(result.value);
     } catch { if(!current.signal.aborted)setError('TechnicalFailure'); } finally { if(!current.signal.aborted)setLoading(false); }
   }
-  return <div className="shell" dir="rtl"><aside className="sidebar" aria-label="ناوبری اصلی"><div className="brand"><span className="brand-mark">ه</span><div><strong>همگام</strong><small>سفارش‌ها</small></div></div></aside>
+  return <WorkflowContext.Provider value={{current:workflow,update:patch=>setWorkflow(current=>({...current,...patch})),uncertain:uncertainOwner,setUncertain:setUncertainOwner}}><div className="shell" dir="rtl"><aside className="sidebar" aria-label="ناوبری اصلی"><div className="brand"><span className="brand-mark">ه</span><div><strong>همگام</strong><small>سفارش‌ها</small></div></div></aside>
     <div className="workspace"><header className="topbar">فضای عملیات / سفارش‌ها</header><main id="main">
       <div className="heading"><div><p className="eyebrow">سفارش‌ها و اجرای تعهد</p><h1>سفارش مشتری و فروش</h1></div></div>
       <section className="card primary" aria-label="خواندن سفارش‌ها">
@@ -82,5 +84,5 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
         {document?.salesOrderId && <section aria-label="ردیابی سفارش تا سند"><h3>ردیابی سفارش تا سند</h3><p>سفارش مشتری: {document.customerOrderId ? code(document.customerOrderId) : 'مستقیم'} · سفارش فروش: {code(document.salesOrderId)} · اجرا: {code(document.fulfillment.id)} · تحویل: {code(document.delivery.id)} · سند: {code(document.document.id)}</p><ul>{document.lines.map(line=><li key={line.fulfillmentLineId}>{line.customerOrderLineId && <>{code(line.customerOrderLineId)} · </>}{code(line.salesOrderLineId)} · {code(line.fulfillmentLineId)}{line.productId && <> · {code(line.productId)}</>}</li>)}</ul>{document.departures && <ul>{document.departures.map(x=><li key={x.id}>خروج {code(x.id)} · {code(x.quantity.amount)} {code(x.quantity.uom)} · {code(x.occurredAt)}</li>)}</ul>}</section>}
         {reads.document && <><form onSubmit={readDocument}><label htmlFor="read-document-id">شناسهٔ سند تحویل</label><div className="form-row"><input id="read-document-id" dir="ltr" value={documentId} onChange={e=>setDocumentId(e.target.value)} /><button className="button" disabled={loading}>خواندن سند تحویل</button></div></form>
           {document && <section aria-label="نتیجهٔ سند تحویل"><h2>سند تحویل</h2><dl className="facts"><div><dt>شمارهٔ سند</dt><dd>{code(document.businessNumber)}</dd></div><div><dt>تحویل</dt><dd>{code(document.delivery.id)}</dd></div><div><dt>اجرا</dt><dd>{code(document.fulfillment.id)}</dd></div><div><dt>دریافت‌کننده</dt><dd>{document.receiver}</dd></div><div><dt>ثبت‌کننده</dt><dd>{code(document.actorId)}</dd></div><div><dt>زمان تحویل</dt><dd>{code(document.occurredAt)}</dd></div></dl><ul>{document.lines.map(l=><li key={l.fulfillmentLineId}>{code(l.fulfillmentLineId)} · {code(l.salesOrderLineId)} · {code(l.quantity.amount)} {code(l.quantity.uom)}</li>)}</ul></section>}</>}
-      </section></main></div></div>;
+      </section></main></div></div></WorkflowContext.Provider>;
 }
