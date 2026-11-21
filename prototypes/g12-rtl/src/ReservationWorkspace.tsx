@@ -47,7 +47,7 @@ export function ReservationWorkspace({send}:{send:Transport}) {
     if(lock.current || (!recover && (uncertain || workflow?.uncertain))) return;lock.current=true;setBusy(true);if(!recover) pending.current=item;
     try {const value=await call(recover?item.recovery:item.path,{method:'POST',headers:{'Content-Type':'application/json'},body:item.body});
       if(recover && value.replayed!==true) throw new Error('UnknownOutcome');
-      if(item.kind==='reservation') {const fact=value.reservation as Reservation;showReservation(fact);workflow?.update({reservationId:fact.id});} else showPolicy(value.policy as Policy);
+      if(item.kind==='reservation') {const fact=value.reservation as Reservation;showReservation(fact);workflow?.update({reservationId:fact.id,reservationVersion:fact.version});} else showPolicy(value.policy as Policy);
       setMessage(value.replayed===true?'نتیجه اصلی درخواست بازیابی شد.':'عملیات ثبت شد.');setUncertain(false);workflow?.setUncertain(null);pending.current=null;setKey('');
     } catch(e) {const code=e instanceof Error?e.message:'UnknownOutcome';if(code==='UnknownOutcome' || code==='TechnicalFailure') {setUncertain(true);workflow?.setUncertain('reservation');} else if(!recover) pending.current=null;setMessage(messages[code] ?? code);}
     finally {lock.current=false;setBusy(false);}
