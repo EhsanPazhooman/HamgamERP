@@ -26,6 +26,7 @@ public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyK
 public sealed record CustomerRejectionRequest(string ExpectedVersion,string IdempotencyKey,string? Reason);
 public sealed record FulfillmentCancellationRequest(string ExpectedVersion,string IdempotencyKey,string Reason);
 public sealed record RelationshipLifecycleRequest(string ExpectedVersion,string IdempotencyKey,string Target);
+public sealed record SalesTerminationRequest(string LineId,string ExpectedVersion,string IdempotencyKey,string Amount,string Uom,string Reason);
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
 public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
@@ -45,6 +46,12 @@ public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    public async Task<IActionResult> SalesTermination(string id,SalesTerminationRequest request,bool recovery,CancellationToken ct)
+    {
+        var service=services.GetService<SqlSalesTerminationCoordinator>();if(service is null)return Result("TechnicalFailure");
+        try {var result=await service.ExecuteAsync(new(id,request.LineId,request.ExpectedVersion,request.IdempotencyKey,Quantity(request.Amount,request.Uom),request.Reason),recovery,ct);return Result(result.Code,result.Fact is null?null:new { fact=result.Fact,replayed=result.Replayed });}
+        catch(Exception e) when(Invalid(e)) {return Result("InvalidInput");}
+    }
     private static object RelationshipView(Hamgam.Party.Contracts.VersionedRelationship item,bool replayed)=>new { id=item.Relationship.Id.Value,companyId=item.Relationship.Company.Value,state=item.Relationship.State.ToString(),version=item.Version.OpaqueValue,replayed,history=item.Relationship.History.Select(x=>new { state=x.State.ToString(),actorId=x.Actor.Value,occurredAt=x.At }).ToArray() };
     public async Task<IActionResult> RelationshipLifecycle(string id,RelationshipLifecycleRequest? request,bool recovery,CancellationToken ct)
     {

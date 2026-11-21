@@ -41,7 +41,7 @@ public sealed class DevelopmentCustomerOrderSecurity : IExternalActorDirectory,I
             ("AllowReservationCreate",CustomerOrderCommand.CreateReservation),("AllowReservationRelease",CustomerOrderCommand.ReleaseReservation),("AllowReservationRead",CustomerOrderCommand.ReadReservation),("AllowReservationPolicy",CustomerOrderCommand.ManageReservationPolicy),
             ("AllowShipmentRecord",CustomerOrderCommand.RecordShipment),("AllowShipmentRead",CustomerOrderCommand.ReadShipment),
             ("AllowDirectSalesCreate",CustomerOrderCommand.CreateDirectSales),("AllowDirectSalesMaintain",CustomerOrderCommand.MaintainDirectSales),("AllowCustomerReject",CustomerOrderCommand.RejectCustomerOrder),("AllowFulfillmentCancel",CustomerOrderCommand.CancelFulfillment),
-            ("AllowRelationshipInactivate",CustomerOrderCommand.InactivateRelationship),("AllowRelationshipReactivate",CustomerOrderCommand.ReactivateRelationship),("AllowRelationshipRead",CustomerOrderCommand.ReadRelationshipEligibility) };
+            ("AllowRelationshipInactivate",CustomerOrderCommand.InactivateRelationship),("AllowRelationshipReactivate",CustomerOrderCommand.ReactivateRelationship),("AllowRelationshipRead",CustomerOrderCommand.ReadRelationshipEligibility),("AllowSalesTerminate",CustomerOrderCommand.TerminateSales) };
         var grants=new HashSet<CustomerOrderCommand>();
         foreach(var (name,action) in fields)
         {

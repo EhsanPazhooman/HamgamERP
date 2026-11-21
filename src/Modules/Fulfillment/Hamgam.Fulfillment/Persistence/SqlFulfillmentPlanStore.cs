@@ -417,6 +417,11 @@ public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
         else row.Revision=checked(row.Revision+1);
         await db.SaveChangesAsync(ct);
     }
+    public Task LockSourceForActionAsync(DbTransaction transaction,CompanyId company,string source,CancellationToken ct)
+    {
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable) throw new InvalidOperationException("The shared serializable Fulfillment transaction is required.");
+        return LockSourceAsync(company,source,ct);
+    }
     private Task<FulfillmentPlanRow?> LoadForUpdateAsync(byte[] company,byte[] id,CancellationToken ct)=>
         db.Plans.FromSqlInterpolated($"SELECT * FROM [fulfillment].[Fulfillments] WITH (UPDLOCK,HOLDLOCK) WHERE [Company] = {company} AND [Id] = {id}").SingleOrDefaultAsync(ct);
     private async Task<SqlPlanResult> ReadInsideAsync(CompanyId company,FulfillmentId id,CancellationToken ct)

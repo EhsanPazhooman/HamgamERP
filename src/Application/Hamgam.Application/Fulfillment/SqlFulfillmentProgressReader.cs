@@ -37,6 +37,8 @@ public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulf
             var saved=await new SqlSalesDraftStore(sales,references).ReadSavedAsync(context.Company,sourceId,ct);
             var order=saved.Order; if(order?.Commitment is null) return new("NotFound");
             var terminated=await terminations.ReadAsync(sql,order,ct); if(terminated is null) return new("TechnicalFailure");
+            if(terminations is not SqlCheckpointTerminationCoverageReader historyReader) return new("TechnicalFailure");
+            var terminationHistory=await historyReader.ReadHistoryAsync(sql,order,ct); if(terminationHistory is null) return new("TechnicalFailure");
             var committed=order.Commitment.Lines.Where(x=>x.ProductKind==CommittedProductKind.Good).ToArray();
             if(terminated.Count!=committed.Length || committed.Any(x=>!terminated.ContainsKey(x.Id.Value))) return new("TechnicalFailure");
             var policy=await policyReader.ReadAsync(sql,context.Company,ct); if(policy is null) return new("TechnicalFailure");
@@ -97,7 +99,7 @@ public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulf
                 }).ToArray() }).ToArray();
             if(details.SelectMany(x=>x.Source.Plan.Lines).Any(x=>!committed.Any(c=>c.Id.Value==x.SalesOrderLineId))) return new("TechnicalFailure");
             var overall=lineViews.All(x=>x.status=="Fulfilled")?"Fulfilled":lineViews.All(x=>x.status=="NotFulfilled")?"NotFulfilled":"PartiallyFulfilled";
-            var view=new { salesOrderId,status=overall,reservationPolicy=policy.ToString(),advisory=true,lines=lineViews,fulfillments=fulfillmentViews }; await tx.CommitAsync(ct); return new("Success",view);
+            var view=new { salesOrderId,status=overall,reservationPolicy=policy.ToString(),advisory=true,lines=lineViews,terminationHistory,fulfillments=fulfillmentViews }; await tx.CommitAsync(ct); return new("Success",view);
         } catch(OperationCanceledException) { throw; } catch(ArgumentException) { return new("InvalidInput"); } catch(Exception) { return new("TechnicalFailure"); }
     }
 }

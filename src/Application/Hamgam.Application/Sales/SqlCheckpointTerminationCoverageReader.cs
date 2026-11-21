@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Linq;
+using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,6 +22,16 @@ namespace Hamgam.Application.Sales;
 public sealed class SqlCheckpointTerminationCoverageReader : ISalesTerminationCoverageReader
 {
     private const string LastCoveredMigration="20261120192345_AddCheckpointReservationPolicy";
+    private const string TerminationMigration="20261121193940_AddSalesTerminationFacts";
+    public async Task<IReadOnlyList<SalesTerminationView>?> ReadHistoryAsync(DbTransaction transaction,SalesOrderDraft order,CancellationToken ct)
+    {
+        if(await ReadAsync(transaction,order,ct) is null || transaction.Connection is not SqlConnection connection) return null;
+        await using var db=new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection,sql=>sql.MigrationsHistoryTable("__EFMigrationsHistory","sales")).Options);
+        await db.Database.UseTransactionAsync(transaction,ct);
+        if(!(await db.Database.GetAppliedMigrationsAsync(ct)).Contains(TerminationMigration,StringComparer.Ordinal)) return Array.Empty<SalesTerminationView>();
+        var id=InternalIdentityKeyV1.Encode(order.Id.Value);var rows=await db.Terminations.AsNoTracking().Where(x=>x.OrderId==id).OrderBy(x=>x.Sequence).ToArrayAsync(ct);
+        return rows.Select(x=> {using var r=new BinaryReader(new MemoryStream(x.AmountBits));var amount=new decimal([r.ReadInt32(),r.ReadInt32(),r.ReadInt32(),r.ReadInt32()]);return new SalesTerminationView(InternalIdentityKeyV1.Decode(x.Id),order.Id.Value,InternalIdentityKeyV1.Decode(x.LineId),InternalIdentityKeyV1.Decode(x.Product),amount.ToString("G29",System.Globalization.CultureInfo.InvariantCulture),InternalIdentityKeyV1.Decode(x.Uom),x.Reason,InternalIdentityKeyV1.Decode(x.Actor),x.At,x.SourceAction,Convert.ToBase64String(x.ResultVersion));}).ToArray();
+    }
     public async Task<IReadOnlyDictionary<string,Quantity>?> ReadAsync(DbTransaction transaction,SalesOrderDraft order,CancellationToken ct)
     {
         if(transaction.Connection is not SqlConnection connection || connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable || order.Commitment is null) return null;
@@ -28,14 +39,30 @@ public sealed class SqlCheckpointTerminationCoverageReader : ISalesTerminationCo
         await using var db=new SalesOrderPersistenceContext(options);
         await db.Database.UseTransactionAsync(transaction,ct);
         var applied=(await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
-        var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,LastCoveredMigration)<=0).ToArray();
-        if(!applied.Order(StringComparer.Ordinal).SequenceEqual(expected.Order(StringComparer.Ordinal),StringComparer.Ordinal) || !applied.Contains(LastCoveredMigration,StringComparer.Ordinal)) return null;
+        var hasTermination=applied.Contains(TerminationMigration,StringComparer.Ordinal);
+        var last=hasTermination?TerminationMigration:LastCoveredMigration;
+        var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,last)<=0).ToArray();
+        if(!applied.Order(StringComparer.Ordinal).SequenceEqual(expected.Order(StringComparer.Ordinal),StringComparer.Ordinal) || !applied.Contains(last,StringComparer.Ordinal)) return null;
         var id=InternalIdentityKeyV1.Encode(order.Id.Value); var company=InternalIdentityKeyV1.Encode(order.Company.Value);
         var header=await db.DraftHeaders.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id && x.Company==company && x.State==1,ct);
         var certificate=await db.CheckpointCoverage.AsNoTracking().SingleOrDefaultAsync(x=>x.OrderId==id,ct);
-        if(header is null || certificate is null || header.Version is not {Length:8} || !header.Version.SequenceEqual(certificate.Version) ||
+        if(header is null || certificate is null || header.Version is not {Length:8} || certificate.Version is not {Length:8} ||
            certificate.SnapshotHash is not {Length:32} || !CryptographicOperations.FixedTimeEquals(certificate.SnapshotHash,SHA256.HashData(SqlSalesMaterialReplayStore.CaptureSnapshot(order))) ||
            order.Commitment.Lines.Count==0 || order.Commitment.Lines.Any(x=>x.ProductKind!=CommittedProductKind.Good)) return null;
-        return order.Commitment.Lines.ToDictionary(x=>x.Id.Value,x=>new Quantity(0,x.Quantity.Uom),StringComparer.Ordinal);
+        var totals=order.Commitment.Lines.ToDictionary(x=>x.Id.Value,x=>new Quantity(0,x.Quantity.Uom),StringComparer.Ordinal);
+        var previous=certificate.Version;
+        if(hasTermination) {
+            var rows=await db.Terminations.AsNoTracking().Where(x=>x.OrderId==id).OrderBy(x=>x.Sequence).ToArrayAsync(ct);
+            for(var i=0;i<rows.Length;i++) {
+                var row=rows[i]; if(!row.Company.SequenceEqual(company) || row.Sequence!=i+1 || row.PreviousVersion is not {Length:8} || row.ResultVersion is not {Length:8} || !row.PreviousVersion.SequenceEqual(previous) || row.ResultVersion.SequenceEqual(previous) || row.AmountBits is not {Length:16} || row.SourceAction!="SAL-13" || string.IsNullOrWhiteSpace(row.Reason) || row.At==default) return null;
+                string lineId; try { lineId=InternalIdentityKeyV1.Decode(row.LineId); _=InternalIdentityKeyV1.Decode(row.Actor); _=InternalIdentityKeyV1.Decode(row.Id); } catch(ArgumentException) {return null;}
+                var line=order.Commitment.Lines.SingleOrDefault(x=>x.Id.Value==lineId);
+                if(line is null || !row.Product.SequenceEqual(InternalIdentityKeyV1.Encode(line.Product.Value)) || !row.Uom.SequenceEqual(InternalIdentityKeyV1.Encode(line.Quantity.Uom.Value))) return null;
+                decimal amount; try {using var reader=new BinaryReader(new MemoryStream(row.AmountBits));amount=new decimal([reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32()]);} catch(ArgumentException) {return null;}
+                if(amount<=0) return null;var total=checked(totals[lineId].Amount+amount); if(total>line.Quantity.Amount) return null;totals[lineId]=new(total,line.Quantity.Uom);previous=row.ResultVersion;
+            }
+        }
+        if(!header.Version.SequenceEqual(previous)) return null;
+        return totals;
     }
 }

@@ -483,6 +483,71 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.ToTable("CustomerOrderLines", "sales");
                 });
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.SalesTerminationRow", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("Actor")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("AmountBits")
+                        .IsRequired()
+                        .HasColumnType("binary(16)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("Company")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("LineId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("OrderId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("PreviousVersion")
+                        .IsRequired()
+                        .HasColumnType("binary(8)");
+
+                    b.Property<byte[]>("Product")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("ResultVersion")
+                        .IsRequired()
+                        .HasColumnType("binary(8)");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("SourceAction")
+                        .IsRequired()
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<byte[]>("Uom")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("Company", "OrderId", "Sequence")
+                        .IsUnique();
+
+                    b.ToTable("TerminationFacts", "sales");
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesAcceptanceRequest", b =>
                 {
                     b.HasOne("Hamgam.Sales.Persistence.SalesOrderHeader", null)
@@ -549,6 +614,15 @@ namespace Hamgam.Sales.Persistence.Migrations
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesOrderLine", b =>
                 {
                     b.HasOne("Hamgam.Sales.Persistence.SalesOrderHeader", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.SalesTerminationRow", b =>
+                {
+                    b.HasOne("Hamgam.Sales.Persistence.SalesCommitmentRow", null)
                         .WithMany()
                         .HasForeignKey("OrderId")
                         .OnDelete(DeleteBehavior.Restrict)

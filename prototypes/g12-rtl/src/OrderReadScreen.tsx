@@ -7,6 +7,7 @@ import {ShipmentWorkspace} from './ShipmentWorkspace';
 import {DirectSalesWorkspace} from './DirectSalesWorkspace';
 import {CustomerRejection} from './CustomerRejection';
 import {RelationshipLifecycle} from './RelationshipLifecycle';
+import {SalesTermination} from './SalesTermination';
 import {WorkflowContext,type Workflow} from './workflow';
 
 export interface OrderReadService {
@@ -81,6 +82,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
         {reads.commandTransport && <DirectSalesWorkspace send={reads.commandTransport} onDraft={(id,version)=>setDirectDraft({id,version})} />}
         {reads.commandTransport && <CustomerRejection send={reads.commandTransport} />}
         {reads.commandTransport && <RelationshipLifecycle send={reads.commandTransport} />}
+        {reads.commandTransport && <SalesTermination send={reads.commandTransport} />}
         <form onSubmit={readCustomer}><label htmlFor="read-customer-id">شناسهٔ سفارش مشتری</label><div className="form-row"><input id="read-customer-id" dir="ltr" value={customerId} onChange={e=>setCustomerId(e.target.value)} /><button className="button" disabled={loading}>خواندن سفارش مشتری</button></div></form>
         {loading && <p role="status">در حال خواندن اطلاعات…</p>}{error && <p role="alert">{messages[error]}</p>}
         {!customer && !sales && !loading && !error && <p>شناسه‌ای برای نمایش انتخاب نشده است.</p>}
