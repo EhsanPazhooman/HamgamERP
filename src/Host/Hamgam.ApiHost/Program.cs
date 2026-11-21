@@ -104,6 +104,7 @@ builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDest
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
 builder.Services.AddScoped(s=>new SqlSalesTerminationCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetRequiredService<ISalesTerminationCoverageReader>(),s.GetRequiredService<SqlCheckpointApprovalPolicy>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<ISalesTerminationAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped(s=>new SqlSalesFinalizationCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetRequiredService<ISalesTerminationCoverageReader>(),s.GetRequiredService<SqlCheckpointApprovalPolicy>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<ISalesFinalizationAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
+builder.Services.AddScoped<SqlSalesFinalizationRead>();
 builder.Services.AddScoped<IFulfillmentPlanningOwnerCoordinator>(services => new SqlFulfillmentPlanningCoordinator(
     services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetRequiredService<ISalesDraftReferenceValidator>(),
     services.GetService<ISalesTerminationCoverageReader>()));
@@ -233,6 +234,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                     if(await party.IsAllowedAsync(context,PartyOperation.ReactivateRelationship,ct)) actions.Add("relationship-reactivate"); }
                 if(deriveEnabled && await http.RequestServices.GetRequiredService<IDerivedOrderAuthorizer>().CanDeriveAsync(context,ct)) actions.Add("derive");
                 if(priceEnabled && await http.RequestServices.GetRequiredService<ISalesDraftAuthorizer>().CanMaintainAsync(context,ct)) actions.Add("price");
+                if(orderReadEnabled && await http.RequestServices.GetRequiredService<ISalesDraftAuthorizer>().CanReadAsync(context,ct)) actions.Add("sales-read");
                 if(commitEnabled && await http.RequestServices.GetRequiredService<ICommitSalesOrderAuthorizer>().CanCommitAsync(context,ct)) actions.Add("commit");
                 if(planEnabled && await http.RequestServices.GetRequiredService<IPlanFulfillmentAuthorizer>().CanPlanAsync(context,ct)) actions.Add("plan");
                 if(planEnabled && await http.RequestServices.GetRequiredService<ISalesTerminationAuthorizer>().CanTerminateAsync(context,ct)) actions.Add("sales-terminate");
@@ -264,6 +266,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.Create(request,ct)));
         if(orderReadEnabled) endpoints.MapGet("/candidate/customer-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.CustomerAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
         if(orderReadEnabled) endpoints.MapGet("/candidate/sales-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.SalesAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
+        if(orderReadEnabled) endpoints.MapGet("/candidate/checkpoint/sales-orders/{id}/finalization-readiness",async (HttpContext http,string id,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesFinalizationRead(id,ct)));
         if(orderReadEnabled && reservationEnabled && departureReadEnabled && deliveryReadEnabled) endpoints.MapGet("/candidate/checkpoint/sales-orders/{id}/fulfillment-progress",async (HttpContext http,string id,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.FulfillmentProgress(id,ct)));
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));

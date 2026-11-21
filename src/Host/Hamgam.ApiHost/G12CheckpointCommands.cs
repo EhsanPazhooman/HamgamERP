@@ -47,6 +47,10 @@ public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    public async Task<IActionResult> SalesFinalizationRead(string id,CancellationToken ct)
+    {
+        var reader=services.GetService<SqlSalesFinalizationRead>();if(reader is null)return Result("TechnicalFailure");var result=await reader.ReadAsync(id,ct);return Result(result.Code,result.View);
+    }
     public async Task<IActionResult> SalesFinalization(string id,SalesFinalizationRequest request,bool recovery,CancellationToken ct)
     {
         var service=services.GetService<SqlSalesFinalizationCoordinator>();if(service is null)return Result("TechnicalFailure");
