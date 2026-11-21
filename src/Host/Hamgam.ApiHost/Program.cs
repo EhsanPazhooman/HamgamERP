@@ -103,6 +103,7 @@ builder.Services.AddScoped<SqlInventoryReservationCoverage>();
 builder.Services.AddScoped<IFulfillmentInventoryReservationAuthority>(s=>s.GetRequiredService<SqlInventoryReservationCoverage>());
 builder.Services.AddScoped<SqlStockDepartureReplay>();
 builder.Services.AddScoped<SqlReservationCoordinator>();
+builder.Services.AddScoped<SqlDepartureProposalReader>();
 builder.Services.AddScoped<SqlReservationPolicyCoordinator>();
 builder.Services.AddScoped<IStockDepartureOwnerCoordinator,SqlStockDepartureOwnerCoordinator>();
 builder.Services.AddScoped(s=>new RecoverStockDeparture(s.GetService<IEffectiveContextAccessor>(),s.GetService<IDepartureAuthorizer>(),s.GetRequiredService<InventoryDbContext>(),s.GetRequiredService<SqlStockDepartureReplay>()));
@@ -277,6 +278,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDestination(id,request,ct)));
         if(departureEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/departures",async (HttpContext http,string id,DepartureRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Depart(id,request,ct)));
+        if(departureEnabled && departureReadEnabled && reservationEnabled && orderReadEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/departure-readiness",async (HttpContext http,string id,DepartureRequest request,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.DepartureReadiness(id,request,ct)));
         if(departureEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-departure",async (HttpContext http,string id,DepartureRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDeparture(id,request,ct)));
         if(departureReadEnabled) endpoints.MapGet("/candidate/checkpoint/departures/{id}",async (HttpContext http,string id,CancellationToken ct) =>

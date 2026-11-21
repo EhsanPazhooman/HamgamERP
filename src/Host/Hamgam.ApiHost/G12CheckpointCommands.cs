@@ -42,6 +42,13 @@ public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    public async Task<IActionResult> DepartureReadiness(string id,DepartureRequest request,CancellationToken ct)
+    {
+        var reader=services.GetService<SqlDepartureProposalReader>(); if(reader is null) return Result("TechnicalFailure");
+        try { var mapping=(request.Reservations ?? []).Select(x=>new ReservationConsumption(x.ReservationId,Quantity(x.Amount,x.Uom))).ToArray();
+            var result=await reader.ReadAsync(new(id,request.LineId,request.ExpectedVersion,request.WarehouseId,Quantity(request.Amount,request.Uom),request.OccurredAt,mapping),ct); return Result(result.Code,result.View); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
     private static MonetaryAmount? DirectPrice(DirectSalesLineRequest line) => line.Price is null && line.Currency is null ? null : new(decimal.Parse(line.Price!,NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new CurrencyId(line.Currency!));
     public async Task<IActionResult> DirectSalesCreate(DirectSalesCreateRequest request,bool recovery,CancellationToken ct)
     {
