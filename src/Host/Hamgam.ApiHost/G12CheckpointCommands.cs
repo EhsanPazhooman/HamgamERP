@@ -38,6 +38,11 @@ public sealed record ReservationPolicyRequest(string IdempotencyKey,long Expecte
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    public async Task<IActionResult> FulfillmentProgress(string id,CancellationToken ct)
+    {
+        var reader=services.GetService<SqlFulfillmentProgressReader>(); if(reader is null) return Result("TechnicalFailure");
+        var result=await reader.ReadAsync(id,ct); return Result(result.Code,result.View);
+    }
     public async Task<IActionResult> ReservationPolicy(ReservationPolicyRequest? request,bool recovery,CancellationToken ct)
     {
         var coordinator=services.GetService<SqlReservationPolicyCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");

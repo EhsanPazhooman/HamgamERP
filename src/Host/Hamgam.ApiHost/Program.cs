@@ -88,6 +88,7 @@ builder.Services.AddScoped(services => {
 builder.Services.AddScoped(s=>new RecoverSalesCommitment(s.GetService<IEffectiveContextAccessor>(),s.GetService<ICommitSalesOrderAuthorizer>(),s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetService<ISalesMaterialReplayStore>()));
 builder.Services.AddDbContext<FulfillmentDbContext>(options => options.UseSqlServer(connectionString));
 builder.Services.AddScoped<SqlFulfillmentPlanStore>();
+builder.Services.AddScoped<SqlFulfillmentProgressReader>();
 builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDestinationSnapshot>();
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
 builder.Services.AddScoped<IFulfillmentPlanningOwnerCoordinator>(services => new SqlFulfillmentPlanningCoordinator(
@@ -232,6 +233,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.Create(request,ct)));
         if(orderReadEnabled) endpoints.MapGet("/candidate/customer-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.CustomerAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
         if(orderReadEnabled) endpoints.MapGet("/candidate/sales-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.SalesAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
+        if(orderReadEnabled && reservationEnabled && departureReadEnabled && deliveryReadEnabled) endpoints.MapGet("/candidate/checkpoint/sales-orders/{id}/fulfillment-progress",async (HttpContext http,string id,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.FulfillmentProgress(id,ct)));
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>

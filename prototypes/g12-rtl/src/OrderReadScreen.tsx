@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CustomerOrderFacts, DeliveryDocumentFacts, DeliveryDocumentResult, OrderReadResult, OrderView, SalesOrderFacts } from './order-read-client';
 import {CheckpointCommands, CheckpointHttpCommands, type CheckpointCommandService} from './CheckpointCommands';
 import {ReservationWorkspace} from './ReservationWorkspace';
+import {FulfillmentProgress} from './FulfillmentProgress';
 
 export interface OrderReadService {
   customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
@@ -44,10 +45,13 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
     } catch { if(!current.signal.aborted)setError('TechnicalFailure'); } finally { if(!current.signal.aborted)setLoading(false); }
   }
   async function readDocument(e:FormEvent) {
-    e.preventDefault(); request.current?.abort(); const current=new AbortController(); request.current=current;
+    e.preventDefault(); await loadDocument(documentId);
+  }
+  async function loadDocument(id:string) {
+    request.current?.abort(); const current=new AbortController(); request.current=current;
     setDocument(null);setError(null);setLoading(true);
     try { if(!reads.document) { setError('TechnicalFailure'); return; }
-      const result=await reads.document(documentId.trim(),current.signal); if(current.signal.aborted)return;
+      const result=await reads.document(id.trim(),current.signal); if(current.signal.aborted)return;
       if(result.kind==='failure')setError(result.code);else setDocument(result.value);
     } catch { if(!current.signal.aborted)setError('TechnicalFailure'); } finally { if(!current.signal.aborted)setLoading(false); }
   }
@@ -57,6 +61,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
       <section className="card primary" aria-label="خواندن سفارش‌ها">
         <CheckpointCommands commands={reads.commands ?? authorizedCommands} onDocument={id=>{setDocument(null);setDocumentId(id);}} />
         {reads.commandTransport && <ReservationWorkspace send={reads.commandTransport} />}
+        {reads.commandTransport && <FulfillmentProgress send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
         <form onSubmit={readCustomer}><label htmlFor="read-customer-id">شناسهٔ سفارش مشتری</label><div className="form-row"><input id="read-customer-id" dir="ltr" value={customerId} onChange={e=>setCustomerId(e.target.value)} /><button className="button" disabled={loading}>خواندن سفارش مشتری</button></div></form>
         {loading && <p role="status">در حال خواندن اطلاعات…</p>}{error && <p role="alert">{messages[error]}</p>}
         {!customer && !sales && !loading && !error && <p>شناسه‌ای برای نمایش انتخاب نشده است.</p>}

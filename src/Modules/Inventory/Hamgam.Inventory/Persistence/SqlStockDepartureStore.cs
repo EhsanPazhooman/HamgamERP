@@ -273,6 +273,23 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
             result.Add(await ReadInsideAsync(company,new(Unkey(row.Id)),ct) ?? throw new InvalidOperationException("Departure history changed within transaction."));
         return result.AsReadOnly();
     }
+    public async Task<IReadOnlyList<InventoryReservationView>> ReadFulfillmentReservationsAsync(DbTransaction transaction,CompanyId company,string fulfillment,CancellationToken ct=default)
+    {
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable)
+            throw new InvalidOperationException("The shared Inventory serializable transaction is required.");
+        var owner=Key(company.Value); var target=Key(fulfillment);
+        var rows=await db.Reservations.AsNoTracking().Where(x=>x.Company==owner && x.Fulfillment==target).ToArrayAsync(ct);
+        var views=new List<InventoryReservationView>();
+        foreach(var row in rows) {
+            if(row.Version is not {Length:8}) throw new InvalidOperationException("Invalid reservation version.");
+            var events=await db.ReservationFacts.AsNoTracking().Where(x=>x.ReservationId==row.Id).OrderBy(x=>x.Sequence).ToArrayAsync(ct);
+            var unit=new UomId(Unkey(row.Uom)); var original=Decimal(row.OriginalBits); var remaining=ReservationRemaining(original,events);
+            await ValidateReservationFactsAsync(row,events,ct);
+            var history=events.Select(x=>new InventoryReservationEvent(x.Kind==1,x.DepartureId is null?null:Unkey(x.DepartureId),new(Decimal(x.AmountBits),unit),new(Unkey(x.Actor)),x.At)).ToArray();
+            views.Add(new(Unkey(row.Id),company,fulfillment,Unkey(row.Line),Unkey(row.Warehouse),Unkey(row.Good),new(original,unit),new(remaining,unit),new(Unkey(row.CreatedBy)),row.CreatedAt,Convert.ToBase64String(row.Version),Array.AsReadOnly(history)));
+        }
+        return views.AsReadOnly();
+    }
     public async Task<StockDeparture?> ReadInsideAsync(CompanyId company,StockDepartureId id,CancellationToken ct)
     {
         if(db.Database.CurrentTransaction is null || db.Database.CurrentTransaction.GetDbTransaction().IsolationLevel!=IsolationLevel.Serializable) throw new InvalidOperationException("An enlisted serializable Inventory transaction is required.");

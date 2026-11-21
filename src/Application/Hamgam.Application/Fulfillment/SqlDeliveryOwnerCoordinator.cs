@@ -47,6 +47,14 @@ public sealed class SqlDeliveryOwnerCoordinator(FulfillmentDbContext db,IFulfill
         await sales.Database.UseTransactionAsync(tx,ct);
         var source=await new SqlSalesDraftStore(sales,references).ReadSavedAsync(company,new SalesOrderId(plan.SalesOrderId),ct);
         if(source.Order?.Commitment is null || await salesCoverage.ReadAsync(tx,source.Order,ct) is null) return null;
+        // Reconcile this Fulfillment against all other open allocations and actual
+        // deliveries while the shared Sales source lock is held by DeliverAsync.
+        var planning=new SqlFulfillmentPlanningCoordinator(new SqlFulfillmentPlanStore(db),references,salesCoverage);
+        var capacity=await planning.ForMaintenanceAsync(tx,company,actor,plan,ct);
+        if(capacity is null) return null;
+        try { _=PlannedFulfillment.Create(plan.Id,plan.BusinessNumber,company,plan.SalesOrderId,plan.WarehouseId,plan.Lines,capacity.CapacityExcludingCurrent); }
+        catch(ArgumentException) { return null; }
+        catch(InvalidOperationException) { return null; }
         // The calling store has already locked the In Progress header and checked
         // the absence of a Delivery. The wrapper supplies actual departure lines.
         return new(new DeliveryOwnerFacts(company,plan.Id,true,false,Array.Empty<DeliverySourceLine>(),new DeliveryId(Guid.NewGuid().ToString("N")),new DeliveryDocumentId(Guid.NewGuid().ToString("N")),null));
