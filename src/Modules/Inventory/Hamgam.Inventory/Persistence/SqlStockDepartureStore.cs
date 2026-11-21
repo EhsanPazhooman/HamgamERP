@@ -229,6 +229,12 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
     {
         if(db.Database.CurrentTransaction is not null || db.ChangeTracker.Entries().Any()) throw new InvalidOperationException("An empty Inventory context is required.");
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        var result=await ReadStockSituationAsync(tx.GetDbTransaction(),company,warehouse,good,ct);
+        await tx.CommitAsync(ct); return result;
+    }
+    public async Task<InventoryStockSituation?> ReadStockSituationAsync(DbTransaction transaction,CompanyId company,string warehouse,string good,CancellationToken ct=default)
+    {
+        if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable) throw new InvalidOperationException("The shared Inventory serializable transaction is required.");
         var owner=Key(company.Value); var wh=Key(warehouse); var product=Key(good);
         var stock=await db.OnHand.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Warehouse==wh && x.Good==product,ct);
         if(stock is null) return null;
@@ -245,7 +251,7 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
         }
         var active=views.Sum(x=>x.Remaining.Amount);
         if(active>onHand) throw new InvalidOperationException("Reservations exceed on-hand.");
-        await tx.CommitAsync(ct); return new(new(onHand,unit),new(active,unit),new(onHand-active,unit),views.AsReadOnly());
+        return new(new(onHand,unit),new(active,unit),new(onHand-active,unit),views.AsReadOnly());
     }
     public async Task<IReadOnlyList<StockDeparture>> ReadLineHistoryAsync(CompanyId company,string fulfillment,string line,CancellationToken ct=default)
     {
