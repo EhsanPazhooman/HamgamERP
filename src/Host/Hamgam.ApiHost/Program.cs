@@ -103,6 +103,7 @@ builder.Services.AddScoped<SqlShipmentCoordinator>();
 builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDestinationSnapshot>();
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
 builder.Services.AddScoped(s=>new SqlSalesTerminationCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetRequiredService<ISalesTerminationCoverageReader>(),s.GetRequiredService<SqlCheckpointApprovalPolicy>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<ISalesTerminationAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
+builder.Services.AddScoped(s=>new SqlSalesFinalizationCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetRequiredService<ISalesTerminationCoverageReader>(),s.GetRequiredService<SqlCheckpointApprovalPolicy>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<ISalesFinalizationAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped<IFulfillmentPlanningOwnerCoordinator>(services => new SqlFulfillmentPlanningCoordinator(
     services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetRequiredService<ISalesDraftReferenceValidator>(),
     services.GetService<ISalesTerminationCoverageReader>()));
@@ -235,6 +236,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                 if(commitEnabled && await http.RequestServices.GetRequiredService<ICommitSalesOrderAuthorizer>().CanCommitAsync(context,ct)) actions.Add("commit");
                 if(planEnabled && await http.RequestServices.GetRequiredService<IPlanFulfillmentAuthorizer>().CanPlanAsync(context,ct)) actions.Add("plan");
                 if(planEnabled && await http.RequestServices.GetRequiredService<ISalesTerminationAuthorizer>().CanTerminateAsync(context,ct)) actions.Add("sales-terminate");
+                if(planEnabled) {var final=http.RequestServices.GetRequiredService<ISalesFinalizationAuthorizer>();if(await final.CanCancelAsync(context,ct))actions.Add("sales-cancel");if(await final.CanCloseAsync(context,ct))actions.Add("sales-close");}
                 if(reservationEnabled && await http.RequestServices.GetRequiredService<ICancelFulfillmentAuthorizer>().CanCancelAsync(context,ct)) actions.Add("fulfillment-cancel");
                 if(destinationEnabled && await http.RequestServices.GetRequiredService<IDestinationChangeAuthorizer>().CanChangeDestinationAsync(context,ct)) actions.Add("destination");
                 if(departureEnabled && await http.RequestServices.GetRequiredService<IDepartureAuthorizer>().CanDepartAsync(context,ct)) actions.Add("depart");
@@ -293,6 +295,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(planEnabled) {
             endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/termination",async (HttpContext http,string id,SalesTerminationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesTermination(id,request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-termination",async (HttpContext http,string id,SalesTerminationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesTermination(id,request,true,ct)));
+            endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/finalize",async (HttpContext http,string id,SalesFinalizationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesFinalization(id,request,false,ct)));
+            endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-finalization",async (HttpContext http,string id,SalesFinalizationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesFinalization(id,request,true,ct)));
         }
         if(commitEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-commit",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCommit(id,request,ct)));

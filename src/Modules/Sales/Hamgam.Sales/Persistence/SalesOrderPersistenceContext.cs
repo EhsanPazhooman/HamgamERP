@@ -25,6 +25,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
     internal DbSet<CheckpointApprovalPolicyRow> CheckpointApprovalPolicies => Set<CheckpointApprovalPolicyRow>();
     internal DbSet<CheckpointReservationPolicyRow> CheckpointReservationPolicies => Set<CheckpointReservationPolicyRow>();
     internal DbSet<SalesTerminationRow> Terminations => Set<SalesTerminationRow>();
+    internal DbSet<SalesFinalizationRow> Finalizations => Set<SalesFinalizationRow>();
 
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -121,6 +122,8 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         var termination=model.Entity<SalesTerminationRow>(); termination.ToTable("TerminationFacts"); termination.HasKey(x=>x.Id);
         termination.Property(x=>x.Id).HasColumnType("varbinary(258)").ValueGeneratedNever(); termination.Property(x=>x.Company).HasColumnType("varbinary(258)").IsRequired(); termination.Property(x=>x.OrderId).HasColumnType("varbinary(258)").IsRequired(); termination.Property(x=>x.LineId).HasColumnType("varbinary(258)").IsRequired(); termination.Property(x=>x.Product).HasColumnType("varbinary(258)").IsRequired(); termination.Property(x=>x.Uom).HasColumnType("varbinary(258)").IsRequired(); termination.Property(x=>x.AmountBits).HasColumnType("binary(16)").IsRequired(); termination.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired(); termination.Property(x=>x.Reason).IsRequired(); termination.Property(x=>x.SourceAction).HasColumnType("varchar(32)").IsRequired(); termination.Property(x=>x.PreviousVersion).HasColumnType("binary(8)").IsRequired(); termination.Property(x=>x.ResultVersion).HasColumnType("binary(8)").IsRequired();
         termination.HasIndex(x=>new { x.Company,x.OrderId,x.Sequence }).IsUnique(); termination.HasOne<SalesCommitmentRow>().WithMany().HasForeignKey(x=>x.OrderId).OnDelete(DeleteBehavior.Restrict);
+        var finalization=model.Entity<SalesFinalizationRow>();finalization.ToTable("FinalizationFacts",t=>t.HasCheckConstraint("CK_FinalizationFacts_State","[State] IN (2,3)"));finalization.HasKey(x=>x.OrderId);
+        finalization.Property(x=>x.OrderId).HasColumnType("varbinary(258)");finalization.Property(x=>x.Company).HasColumnType("varbinary(258)").IsRequired();finalization.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired();finalization.Property(x=>x.PreviousVersion).HasColumnType("binary(8)").IsRequired();finalization.Property(x=>x.ResultVersion).HasColumnType("binary(8)").IsRequired();finalization.HasOne<SalesCommitmentRow>().WithOne().HasForeignKey<SalesFinalizationRow>(x=>x.OrderId).OnDelete(DeleteBehavior.Restrict);
         // Configuration owns this table. Rows are an append-only policy history;
         // absence means the approved initial no-custom-prerequisite default.
         var policy=model.Entity<CheckpointApprovalPolicyRow>();
@@ -163,6 +166,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         if (ChangeTracker.Entries<SalesCheckpointCoverageRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
             throw new InvalidOperationException("Checkpoint commitment coverage is immutable.");
         if (ChangeTracker.Entries<SalesTerminationRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Termination facts are immutable.");
+        if (ChangeTracker.Entries<SalesFinalizationRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Sales finalization is immutable.");
         if (ChangeTracker.Entries<CheckpointApprovalPolicyRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
             throw new InvalidOperationException("Checkpoint policy history is immutable.");
         if (ChangeTracker.Entries<CheckpointReservationPolicyRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
@@ -187,5 +191,6 @@ internal sealed class SalesCommitmentRow { public byte[] OrderId { get; set; } =
 internal sealed class SalesCommitmentLineRow { public byte[] OrderId { get; set; } = []; public byte[] LineId { get; set; } = []; public byte[]? SourceLine { get; set; } public byte[] Product { get; set; } = []; public byte[] QuantityBits { get; set; } = []; public byte[] Uom { get; set; } = []; public byte[] PriceBits { get; set; } = []; public string Currency { get; set; } = ""; public int ProductKind { get; set; } }
 internal sealed class SalesCheckpointCoverageRow { public byte[] OrderId { get; set; } = []; public byte[] Version { get; set; } = []; public byte[] SnapshotHash { get; set; } = []; }
 internal sealed class SalesTerminationRow { public byte[] Id {get;set;}=[]; public byte[] Company {get;set;}=[]; public byte[] OrderId {get;set;}=[]; public long Sequence {get;set;} public byte[] LineId {get;set;}=[]; public byte[] Product {get;set;}=[]; public byte[] Uom {get;set;}=[]; public byte[] AmountBits {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} public string Reason {get;set;}=""; public string SourceAction {get;set;}=""; public byte[] PreviousVersion {get;set;}=[]; public byte[] ResultVersion {get;set;}=[]; }
+internal sealed class SalesFinalizationRow { public byte[] OrderId {get;set;}=[]; public byte[] Company {get;set;}=[]; public int State {get;set;} public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} public string? Reason {get;set;} public byte[] PreviousVersion {get;set;}=[]; public byte[] ResultVersion {get;set;}=[]; }
 internal sealed class CheckpointApprovalPolicyRow { public byte[] Company { get; set; } = []; public string Action { get; set; } = ""; public long Revision { get; set; } public int Requirement { get; set; } public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } }
 internal sealed class CheckpointReservationPolicyRow { public byte[] Company { get; set; } = []; public long Revision { get; set; } public int Requirement { get; set; } public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } }

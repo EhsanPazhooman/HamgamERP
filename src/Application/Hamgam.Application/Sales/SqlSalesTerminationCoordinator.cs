@@ -41,7 +41,7 @@ public sealed class SqlSalesTerminationCoordinator(SalesOrderPersistenceContext 
             if(prior is not null) {
                 if(!prior.KeyBytes.SequenceEqual(keyBytes) || !prior.RequestBytes.SequenceEqual(request))return new("IdempotencyConflict");
                 var result=JsonSerializer.Deserialize<SalesTerminationView>(prior.Outcome);
-                if(result is null || result.OrderId!=order.Value || result.LineId!=lineId.Value || result.ActorId!=context.Actor.Value || result.Version!=prior.ResultVersion)return new("UnknownOutcome");
+                if(result is null || result.OrderId!=order.Value || result.LineId!=lineId.Value || result.ActorId!=context.Actor.Value || result.Version!=prior.ResultVersion || string.IsNullOrWhiteSpace(result.Version) || result.OccurredAt==default || result.SourceAction!="SAL-13" || result.Reason!=command.Reason || result.Uom!=command.Quantity.Uom.Value || result.Amount!=command.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture))return new("UnknownOutcome");
                 return new("Success",result,true);
             }
             if(recovery)return new("UnknownOutcome");

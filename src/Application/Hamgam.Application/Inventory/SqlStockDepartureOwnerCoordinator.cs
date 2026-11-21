@@ -37,7 +37,7 @@ public sealed class SqlStockDepartureOwnerCoordinator(InventoryDbContext invento
         await using var sales=new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options);
         await sales.Database.UseTransactionAsync(tx,ct);
         var order=await new SqlSalesDraftStore(sales,salesReferences).ReadSavedAsync(company,new SalesOrderId(material.Fulfillment.SalesOrderId),ct);
-        if(order.Order?.Commitment is null || await salesCoverage.ReadAsync(tx,order.Order,ct) is null) return null;
+        if(order.Order?.Commitment is null || order.Order.Finalization is not null || await salesCoverage.ReadAsync(tx,order.Order,ct) is null) return null;
         var source=order.Order?.Commitment?.Lines.SingleOrDefault(x=>x.Id.Value==material.Line.SalesOrderLineId);
         SqlFulfillmentDepartureCoordinator.ValidateCommittedLine(material.Line,source,null);
         await using var products=new ProductDbContext(new DbContextOptionsBuilder<ProductDbContext>().UseSqlServer(connection).Options);

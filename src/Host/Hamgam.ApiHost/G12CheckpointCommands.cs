@@ -27,6 +27,7 @@ public sealed record CustomerRejectionRequest(string ExpectedVersion,string Idem
 public sealed record FulfillmentCancellationRequest(string ExpectedVersion,string IdempotencyKey,string Reason);
 public sealed record RelationshipLifecycleRequest(string ExpectedVersion,string IdempotencyKey,string Target);
 public sealed record SalesTerminationRequest(string LineId,string ExpectedVersion,string IdempotencyKey,string Amount,string Uom,string Reason);
+public sealed record SalesFinalizationRequest(string ExpectedVersion,string IdempotencyKey,string Action,string? Reason);
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
 public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
@@ -46,6 +47,11 @@ public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    public async Task<IActionResult> SalesFinalization(string id,SalesFinalizationRequest request,bool recovery,CancellationToken ct)
+    {
+        var service=services.GetService<SqlSalesFinalizationCoordinator>();if(service is null)return Result("TechnicalFailure");
+        var result=await service.ExecuteAsync(new(id,request.ExpectedVersion,request.IdempotencyKey,request.Action,request.Reason),recovery,ct);return Result(result.Code,result.Fact is null?null:new { fact=result.Fact,replayed=result.Replayed });
+    }
     public async Task<IActionResult> SalesTermination(string id,SalesTerminationRequest request,bool recovery,CancellationToken ct)
     {
         var service=services.GetService<SqlSalesTerminationCoordinator>();if(service is null)return Result("TechnicalFailure");

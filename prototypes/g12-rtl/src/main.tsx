@@ -11,11 +11,17 @@ function CheckpointApp() {
   const [reads,setReads]=useState<OrderReadService>(unavailable);
   useEffect(()=>{
     let active=true;
+    let materialInFlight=false;
     const send=async (path:string,init:RequestInit)=>{
+      const material=(init.method ?? 'GET').toUpperCase()==='POST' && !path.endsWith('/departure-readiness');
+      if(material && materialInFlight) return new Response(JSON.stringify({code:'InProgress'}),{status:409,headers:{'Content-Type':'application/json'}});
+      if(material) materialInFlight=true;
+      try {
       const token=await window.hamgamAccessToken?.();
       if(!token) return new Response(null,{status:401});
       const headers=new Headers(init.headers); headers.set('Authorization',`Bearer ${token}`);
-      return fetch(path,{...init,headers});
+      return await fetch(path,{...init,headers});
+      } finally {if(material) materialInFlight=false;}
     };
     void (async()=>{ try {
       const response=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});

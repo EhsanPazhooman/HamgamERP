@@ -24,12 +24,12 @@ export function ReservationWorkspace({send}:{send:Transport}) {
   const workflow=useWorkflow();
   const [permissions,setPermissions]=useState<Set<string>>(new Set());
   const [fulfillment,setFulfillment]=useState(''); const [line,setLine]=useState(''); const [warehouse,setWarehouse]=useState(''); const [good,setGood]=useState('');
-  const [id,setId]=useState(''); const [version,setVersion]=useState(''); const [amount,setAmount]=useState(''); const [uom,setUom]=useState('');
+  const [id,setId]=useState(''); const [version,setVersion]=useState(''); const [fulfillmentVersion,setFulfillmentVersion]=useState(''); const [amount,setAmount]=useState(''); const [uom,setUom]=useState('');
   const [key,setKey]=useState(''); const [occurredAt,setOccurredAt]=useState(''); const [revision,setRevision]=useState('0'); const [policy,setPolicy]=useState('Optional');
   const [busy,setBusy]=useState(false); const [uncertain,setUncertain]=useState(false); const [message,setMessage]=useState('');
   const [reservation,setReservation]=useState<Reservation|null>(null); const [stock,setStock]=useState<Stock|null>(null); const [policyView,setPolicyView]=useState<Policy|null>(null);
   const pending=useRef<Pending|null>(null); const lock=useRef(false);
-  useEffect(()=>{const current=workflow?.current;if(current?.fulfillmentId && !uncertain && !busy) {setFulfillment(current.fulfillmentId);setLine(current.lineId ?? '');setWarehouse(current.warehouseId ?? '');setUom(current.uom ?? '');if(!id)setVersion(current.fulfillmentVersion ?? '');}},[workflow?.current.fulfillmentId,workflow?.current.fulfillmentVersion]);
+  useEffect(()=>{const current=workflow?.current;if(current?.fulfillmentId && !uncertain && !busy) {setFulfillment(current.fulfillmentId);setLine(current.lineId ?? '');setWarehouse(current.warehouseId ?? '');setUom(current.uom ?? '');setFulfillmentVersion(current.fulfillmentVersion ?? '');}},[workflow?.current.fulfillmentId,workflow?.current.fulfillmentVersion,workflow?.current.warehouseId,workflow?.current.lineId,workflow?.current.uom]);
   useEffect(()=>{let active=true; void (async()=>{try {const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'}); const body=await r.json(); if(active && r.ok && Array.isArray(body.actions) && body.actions.every((x:unknown)=>typeof x==='string')) setPermissions(new Set(body.actions));} catch { if(active) setPermissions(new Set()); }})(); return ()=>{active=false;};},[send]);
   async function call(path:string,init:RequestInit) {
     const response=await send(path,init); const body=await response.json().catch(()=>null) as Record<string,unknown>|null;
@@ -53,7 +53,7 @@ export function ReservationWorkspace({send}:{send:Transport}) {
     finally {lock.current=false;setBusy(false);}
   }
   function submit(action:'create'|'release'|'policy') {
-    const common={expectedVersion:version,idempotencyKey:key,lineId:line,warehouseId:warehouse,amount,uom,occurredAt}; const base='/candidate/checkpoint';
+    const common={expectedVersion:action==='create'?fulfillmentVersion:version,idempotencyKey:key,lineId:line,warehouseId:warehouse,amount,uom,occurredAt}; const base='/candidate/checkpoint';
     const item:Pending=action==='create'?{path:`${base}/fulfillments/${encodeURIComponent(fulfillment)}/reservations`,recovery:`${base}/fulfillments/${encodeURIComponent(fulfillment)}/recover-reservation`,body:JSON.stringify(common),kind:'reservation'}:
       action==='release'?{path:`${base}/reservations/${encodeURIComponent(id)}/release`,recovery:`${base}/reservations/${encodeURIComponent(id)}/recover-release`,body:JSON.stringify(common),kind:'reservation'}:
       {path:`${base}/reservation-policy`,recovery:`${base}/reservation-policy/recover`,body:JSON.stringify({idempotencyKey:key,expectedRevision:Number(revision),policy,occurredAt}),kind:'policy'};
@@ -62,7 +62,7 @@ export function ReservationWorkspace({send}:{send:Transport}) {
   const disabled=busy || uncertain || !!workflow?.uncertain; const canRead=permissions.has('reservation-read'); const canPolicy=permissions.has('reservation-policy');
   return <section dir="rtl" aria-label="رزرو موجودی"><h2>رزرو موجودی</h2><p>رزرو موجودی فیزیکی را کاهش نمی‌دهد. مقدارها عین مقادیر ثبت‌شده نمایش داده می‌شوند.</p>
     <fieldset disabled={disabled}><legend>اطلاعات رزرو</legend>
-      {[['شناسه اجرا',fulfillment,setFulfillment],['شناسه خط اجرا',line,setLine],['شناسه انبار',warehouse,setWarehouse],['شناسه رزرو',id,setId],['نسخه اجرا یا رزرو',version,setVersion],['مقدار',amount,setAmount],['واحد',uom,setUom],['کلید درخواست',key,setKey],['زمان وقوع ISO 8601',occurredAt,setOccurredAt]].map(([label,value,setter])=><label key={label as string}>{label as string}<input dir="ltr" value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}
+      {[['شناسه اجرا',fulfillment,setFulfillment],['شناسه خط اجرا',line,setLine],['شناسه انبار',warehouse,setWarehouse],['شناسه رزرو',id,setId],['نسخه اجرا',fulfillmentVersion,setFulfillmentVersion],['نسخه رزرو',version,setVersion],['مقدار',amount,setAmount],['واحد',uom,setUom],['کلید درخواست',key,setKey],['زمان وقوع ISO 8601',occurredAt,setOccurredAt]].map(([label,value,setter])=><label key={label as string}>{label as string}<input dir="ltr" value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}
       {permissions.has('reservation-create') && <button type="button" onClick={()=>submit('create')}>ایجاد رزرو</button>}
       {permissions.has('reservation-release') && <><button type="button" onClick={()=>submit('release')}>آزادسازی مقدار واردشده</button>{reservation && <button type="button" onClick={()=>setAmount(reservation.remaining.amount)}>انتخاب کل باقیمانده</button>}</>}
       {canRead && <><button type="button" onClick={()=>void read(`/candidate/checkpoint/reservations/${encodeURIComponent(id)}`,'reservation')}>مشاهده رزرو</button><label>شناسه کالا<input dir="ltr" value={good} onChange={e=>setGood(e.target.value)} /></label><button type="button" onClick={()=>void read(`/candidate/checkpoint/warehouses/${encodeURIComponent(warehouse)}/goods/${encodeURIComponent(good)}/reservations`,'stock')}>مشاهده موجودی و رزروها</button></>}

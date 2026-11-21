@@ -25,7 +25,7 @@ public sealed class SqlCheckpointApprovalPolicy : ISalesCommitPrerequisites, ICu
 
     public async Task<bool> IsEligibleAsync(DbTransaction transaction,CompanyId company,string action,CancellationToken ct)
     {
-        if(action is not ("SAL-04" or "SAL-10" or "SAL-13") || transaction.Connection is not SqlConnection connection ||
+        if(action is not ("SAL-04" or "SAL-10" or "SAL-13" or "SAL-14" or "SAL-15") || transaction.Connection is not SqlConnection connection ||
            connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable) return false;
         await using var db=new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options);
         await db.Database.UseTransactionAsync(transaction,ct);

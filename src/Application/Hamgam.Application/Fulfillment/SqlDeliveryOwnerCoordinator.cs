@@ -46,7 +46,7 @@ public sealed class SqlDeliveryOwnerCoordinator(FulfillmentDbContext db,IFulfill
         await using var sales=new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(tx.Connection).Options);
         await sales.Database.UseTransactionAsync(tx,ct);
         var source=await new SqlSalesDraftStore(sales,references).ReadSavedAsync(company,new SalesOrderId(plan.SalesOrderId),ct);
-        if(source.Order?.Commitment is null || await salesCoverage.ReadAsync(tx,source.Order,ct) is null) return null;
+        if(source.Order?.Commitment is null || source.Order.Finalization is not null || await salesCoverage.ReadAsync(tx,source.Order,ct) is null) return null;
         // Reconcile this Fulfillment against all other open allocations and actual
         // deliveries while the shared Sales source lock is held by DeliverAsync.
         var planning=new SqlFulfillmentPlanningCoordinator(new SqlFulfillmentPlanStore(db),references,salesCoverage);

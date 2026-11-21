@@ -20,7 +20,7 @@ namespace Hamgam.Application.Fulfillment;
 public sealed record SqlFulfillmentProgressResult(string Code,object? View=null);
 // This read does not certify absent legacy facts: both Sales termination and
 // Inventory coverage owners must establish completeness within the transaction.
-public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulfillmentPlanStore plans,ISalesDraftReferenceValidator references,ISalesTerminationCoverageReader terminations,SqlInventoryReservationCoverage inventoryCoverage,SqlCheckpointReservationPolicy policyReader,IFulfillmentDestinationCompleteness destinationCompleteness,IDepartureAuthorizer departureActions,IDeliveryAuthorizer deliveryActions,IShipmentAuthorizer shipmentAuthorization,IEffectiveContextAccessor? contexts,ISalesDraftAuthorizer? salesAuthorization,IStockDepartureHistoryAuthorizer? departuresAuthorization,IReservationAuthorizer? reservationAuthorization,IDeliveryHistoryAuthorizer? deliveryAuthorization)
+public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulfillmentPlanStore plans,ISalesDraftReferenceValidator references,ISalesTerminationCoverageReader terminations,SqlInventoryReservationCoverage inventoryCoverage,SqlCheckpointReservationPolicy policyReader,SqlCheckpointApprovalPolicy approvalPolicy,IFulfillmentDestinationCompleteness destinationCompleteness,IDepartureAuthorizer departureActions,IDeliveryAuthorizer deliveryActions,IShipmentAuthorizer shipmentAuthorization,ISalesFinalizationAuthorizer salesFinalization,IEffectiveContextAccessor? contexts,ISalesDraftAuthorizer? salesAuthorization,IStockDepartureHistoryAuthorizer? departuresAuthorization,IReservationAuthorizer? reservationAuthorization,IDeliveryHistoryAuthorizer? deliveryAuthorization)
 {
     public async Task<SqlFulfillmentProgressResult> ReadAsync(string salesOrderId,CancellationToken ct=default)
     {
@@ -39,10 +39,13 @@ public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulf
             var terminated=await terminations.ReadAsync(sql,order,ct); if(terminated is null) return new("TechnicalFailure");
             if(terminations is not SqlCheckpointTerminationCoverageReader historyReader) return new("TechnicalFailure");
             var terminationHistory=await historyReader.ReadHistoryAsync(sql,order,ct); if(terminationHistory is null) return new("TechnicalFailure");
+            var finalizationAvailable=await historyReader.IsFinalizationAvailableAsync(sql,ct);
             var committed=order.Commitment.Lines.Where(x=>x.ProductKind==CommittedProductKind.Good).ToArray();
             if(terminated.Count!=committed.Length || committed.Any(x=>!terminated.ContainsKey(x.Id.Value))) return new("TechnicalFailure");
             var policy=await policyReader.ReadAsync(sql,context.Company,ct); if(policy is null) return new("TechnicalFailure");
             var canDepart=await departureActions.CanDepartAsync(context,ct); var canDeliver=await deliveryActions.CanDeliverAsync(context,ct);
+            var canCancelSales=await salesFinalization.CanCancelAsync(context,ct);var canCloseSales=await salesFinalization.CanCloseAsync(context,ct);
+            var cancelPrerequisite=await approvalPolicy.IsEligibleAsync(sql,context.Company,"SAL-14",ct);var closePrerequisite=await approvalPolicy.IsEligibleAsync(sql,context.Company,"SAL-15",ct);
             var canReadShipment=await shipmentAuthorization.CanReadAsync(context,ct);
             var shipmentRows=new System.Collections.Generic.Dictionary<string,FulfillmentShipmentRow?>();
             if(canReadShipment) foreach(var snapshot in snapshots) {
@@ -99,7 +102,11 @@ public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulf
                 }).ToArray() }).ToArray();
             if(details.SelectMany(x=>x.Source.Plan.Lines).Any(x=>!committed.Any(c=>c.Id.Value==x.SalesOrderLineId))) return new("TechnicalFailure");
             var overall=lineViews.All(x=>x.status=="Fulfilled")?"Fulfilled":lineViews.All(x=>x.status=="NotFulfilled")?"NotFulfilled":"PartiallyFulfilled";
-            var view=new { salesOrderId,status=overall,reservationPolicy=policy.ToString(),advisory=true,lines=lineViews,terminationHistory,fulfillments=fulfillmentViews }; await tx.CommitAsync(ct); return new("Success",view);
+            var finalization=order.Finalization is null?null:new { state=order.Finalization.State.ToString(),actorId=order.Finalization.Actor.Value,occurredAt=order.Finalization.At,reason=order.Finalization.Reason };
+            var openExists=details.Any(x=>x.Source.State is FulfillmentStoredState.Planned or FulfillmentStoredState.InProgress);var deliveredExists=details.Any(x=>x.Source.Delivery is not null);
+            var cancelBlockers=new[] { !canCancelSales?"Unauthorized":null,!finalizationAvailable?"FinalizationStorageUnavailable":null,order.Finalization is not null?"AlreadyFinal":null,openExists?"OpenFulfillment":null,deliveredExists?"DeliveryExists":null,!cancelPrerequisite?"ApprovalPrerequisite":null }.Where(x=>x is not null).ToArray();
+            var closeBlockers=new[] { !canCloseSales?"Unauthorized":null,!finalizationAvailable?"FinalizationStorageUnavailable":null,order.Finalization is not null?"AlreadyFinal":null,openExists?"OpenFulfillment":null,lineViews.Any(x=>x.remaining!="0")?"RemainingCommitment":null,!closePrerequisite?"ApprovalPrerequisite":null }.Where(x=>x is not null).ToArray();
+            var view=new { salesOrderId,status=overall,finalization,finalizationReadiness=new { cancel=new { canProceed=cancelBlockers.Length==0,blockers=cancelBlockers },close=new { canProceed=closeBlockers.Length==0,blockers=closeBlockers } },reservationPolicy=policy.ToString(),advisory=true,lines=lineViews,terminationHistory,fulfillments=fulfillmentViews }; await tx.CommitAsync(ct); return new("Success",view);
         } catch(OperationCanceledException) { throw; } catch(ArgumentException) { return new("InvalidInput"); } catch(Exception) { return new("TechnicalFailure"); }
     }
 }

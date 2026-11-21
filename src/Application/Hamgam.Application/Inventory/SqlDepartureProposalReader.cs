@@ -54,6 +54,7 @@ public sealed class SqlDepartureProposalReader(FulfillmentDbContext db,SqlFulfil
             var relevant=reservations.Where(x=>x.Line==line.Id.Value && x.Warehouse==snapshot.Plan.WarehouseId && x.Good==committed.Product.Value && x.Remaining.Amount>0).ToArray();
             var policy=await policies.ReadAsync(sql,context.Company,ct); if(policy is null) return new("TechnicalFailure");
             var blockers=new List<object>(); void Block(string code,string message)=>blockers.Add(new { code,message });
+            if(order.Order.Finalization is not null) Block("FinalSalesOrder","سفارش فروش نهایی است.");
             if(!await departureAuthorization.CanDepartAsync(context,ct)) Block("Unauthorized","مجوز ثبت خروج وجود ندارد.");
             if(snapshot.Version!=proposal.ExpectedVersion) Block("StaleConflict","نسخه اجرا تغییر کرده است.");
             if(snapshot.State is not (FulfillmentStoredState.Planned or FulfillmentStoredState.InProgress)) Block("FinalFulfillment","اجرا نهایی است.");

@@ -2,7 +2,7 @@
 export type OrderReadRef = Readonly<{companyId:string;objectType:'CustomerOrder'|'SalesOrder'|'CustomerRelationship'|'Fulfillment'|'Delivery'|'DeliveryDocument';id:string}>;
 export type OrderQuantity = Readonly<{amount:string;uom:string}>;
 export type CustomerOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Open'|'Accepted'|'Rejected';lines:ReadonlyArray<{lineId:string;productId:string;quantity:OrderQuantity}>}>;
-export type SalesOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Draft'|'Committed';source?:OrderReadRef|null;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;quantity:OrderQuantity;price?:Readonly<{amount:string;currency:string}>}>;commitment?:Readonly<{actorId:string;at:string;partyKind:'Person'|'Company';partyId:string;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;productKind:'Good'|'Service';quantity:OrderQuantity;price:Readonly<{amount:string;currency:string}>}>}>}>;
+export type SalesOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Draft'|'Committed'|'Cancelled'|'Closed';source?:OrderReadRef|null;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;quantity:OrderQuantity;price?:Readonly<{amount:string;currency:string}>}>;commitment?:Readonly<{actorId:string;at:string;partyKind:'Person'|'Company';partyId:string;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;productKind:'Good'|'Service';quantity:OrderQuantity;price:Readonly<{amount:string;currency:string}>}>}>}>;
 export type OrderView<T> = Readonly<{ref:OrderReadRef;version:string;facts:T}>;
 export type OrderReadResult<T> = {kind:'success';value:OrderView<T>} | {kind:'failure';code:'Unauthorized'|'Forbidden'|'NotFound'|'InvalidInput'|'TechnicalFailure'};
 export type DeliveryDocumentFacts = Readonly<{document:OrderReadRef;businessNumber:string;delivery:OrderReadRef;fulfillment:OrderReadRef;receiver:string;actorId:string;occurredAt:string;destinationSnapshotBase64:string;salesOrderId?:string;customerOrderId?:string|null;departures?:ReadonlyArray<{id:string;lineId:string;actorId:string;occurredAt:string;quantity:OrderQuantity}>|null;lines:ReadonlyArray<{fulfillmentLineId:string;salesOrderLineId:string;customerOrderLineId?:string|null;productId?:string;quantity:OrderQuantity}>}>;
@@ -32,15 +32,15 @@ export class OrderReadClient {
     const r=await this.get<SalesOrderFacts>(`/candidate/sales-orders/${encodeURIComponent(id)}`,id,'SalesOrder',signal);
     if(r.kind==='success') {
       const f=r.value.facts; const derived=f.source!=null;
-      if(!['Draft','Committed'].includes(f.state) || typeof f.businessNumber!=='string' || !f.businessNumber.trim() || !this.ref(f.relationship,'CustomerRelationship') ||
+      if(!['Draft','Committed','Cancelled','Closed'].includes(f.state) || typeof f.businessNumber!=='string' || !f.businessNumber.trim() || !this.ref(f.relationship,'CustomerRelationship') ||
         (derived && !this.ref(f.source!,'CustomerOrder')) || !this.lines(f.lines) || (derived && f.lines.length===0) ||
-        (f.state==='Committed' && f.lines.length===0) || new Set(f.lines.map(l=>l.lineId)).size!==f.lines.length ||
+        (f.state!=='Draft' && f.lines.length===0) || new Set(f.lines.map(l=>l.lineId)).size!==f.lines.length ||
         (derived && new Set(f.lines.map(l=>l.sourceLineId)).size!==f.lines.length) ||
-        f.lines.some(l=>(derived ? !l.sourceLineId : l.sourceLineId!=null) || (f.state==='Committed' && !l.price) ||
+        f.lines.some(l=>(derived ? !l.sourceLineId : l.sourceLineId!=null) || (f.state!=='Draft' && !l.price) ||
           (l.price!==undefined && (!l.price || typeof l.price.amount!=='string' || !/^(0|[1-9]\d*)(\.\d+)?$/.test(l.price.amount) || !l.price.currency)))) return {kind:'failure',code:'TechnicalFailure'};
       const c=f.commitment;
       if(f.state==='Draft' && c!=null) return {kind:'failure',code:'TechnicalFailure'};
-      if(f.state==='Committed' && (!c || !c.actorId || !c.at || !['Person','Company'].includes(c.partyKind) || !c.partyId || !Array.isArray(c.lines) ||
+      if(f.state!=='Draft' && (!c || !c.actorId || !c.at || !['Person','Company'].includes(c.partyKind) || !c.partyId || !Array.isArray(c.lines) ||
         c.lines.length!==f.lines.length || c.lines.some(l=>!l) || new Set(c.lines.map(l=>l.lineId)).size!==c.lines.length ||
         f.lines.some(l=>!c.lines.some(h=>h.lineId===l.lineId && (h.sourceLineId??null)===(l.sourceLineId??null) && h.productId===l.productId &&
           ['Good','Service'].includes(h.productKind) && h.quantity?.amount===l.quantity.amount && h.quantity?.uom===l.quantity.uom && h.price?.amount===l.price?.amount && h.price?.currency===l.price?.currency)) ||

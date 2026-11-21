@@ -327,6 +327,44 @@ namespace Hamgam.Sales.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.SalesFinalizationRow", b =>
+                {
+                    b.Property<byte[]>("OrderId")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("Actor")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("Company")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("PreviousVersion")
+                        .IsRequired()
+                        .HasColumnType("binary(8)");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("ResultVersion")
+                        .IsRequired()
+                        .HasColumnType("binary(8)");
+
+                    b.Property<int>("State")
+                        .HasColumnType("int");
+
+                    b.HasKey("OrderId");
+
+                    b.ToTable("FinalizationFacts", "sales", t =>
+                        {
+                            t.HasCheckConstraint("CK_FinalizationFacts_State", "[State] IN (2,3)");
+                        });
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesMaterialRequest", b =>
                 {
                     b.Property<byte[]>("Company")
@@ -598,6 +636,15 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.HasOne("Hamgam.Sales.Persistence.SalesDraftHeader", null)
                         .WithMany()
                         .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.SalesFinalizationRow", b =>
+                {
+                    b.HasOne("Hamgam.Sales.Persistence.SalesCommitmentRow", null)
+                        .WithOne()
+                        .HasForeignKey("Hamgam.Sales.Persistence.SalesFinalizationRow", "OrderId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

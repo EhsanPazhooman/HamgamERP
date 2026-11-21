@@ -159,7 +159,8 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
     {
         var fact = await db.Commitments.AsNoTracking().SingleOrDefaultAsync(x => x.OrderId == header.Id, ct);
         var facts = await db.CommitmentLines.AsNoTracking().Where(x => x.OrderId == header.Id).ToArrayAsync(ct);
-        return Restore(header, rows, fact, facts);
+        var finalization=header.State is 2 or 3 ? await db.Finalizations.AsNoTracking().SingleOrDefaultAsync(x=>x.OrderId==header.Id,ct) : null;
+        return Restore(header, rows, fact, facts,finalization);
     }
     internal async Task ValidateSourceAsync(SalesOrderDraft order, CancellationToken ct)
     {
@@ -182,20 +183,22 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
                 before.Lines.Where((line, i) => line.Id != after.Lines[i].Id || line.SourceLineId != after.Lines[i].SourceLineId || line.Product != after.Lines[i].Product || line.Quantity != after.Lines[i].Quantity).Any())))
             throw new InvalidOperationException("Invalid Draft mutation.");
     }
-    internal static SqlSalesDraftResult Restore(SalesDraftHeader h, SalesDraftLine[] rows, SalesCommitmentRow? fact = null, SalesCommitmentLineRow[]? facts = null)
+    internal static SqlSalesDraftResult Restore(SalesDraftHeader h, SalesDraftLine[] rows, SalesCommitmentRow? fact = null, SalesCommitmentLineRow[]? facts = null,SalesFinalizationRow? finalization=null)
     {
         facts ??= [];
-        if (h.Version is not { Length: 8 } || h.NumberKeyHash is not { Length: 32 } || h.State is not (0 or 1) || h.SourceKind is not (0 or 1) || (h.SourceKind == 0) != (h.SourceOrder is null) ||
+        if (h.Version is not { Length: 8 } || h.NumberKeyHash is not { Length: 32 } || h.State is not (0 or 1 or 2 or 3) || h.SourceKind is not (0 or 1) || (h.SourceKind == 0) != (h.SourceOrder is null) ||
             rows.Where((r, i) => r.Position != i || !r.OrderId.SequenceEqual(h.Id)).Any()) throw new InvalidOperationException("Invalid persisted Sales Order.");
         var lines = rows.Select(r => new DerivedSalesOrderLine(new(Unkey(r.LineId)), r.SourceLine is null ? null : new(Unkey(r.SourceLine)),
             new(Unkey(r.Product)), new(Decimal(r.QuantityBits), new(Unkey(r.Uom))),
             r.PriceBits is null && r.Currency is null ? null : r.PriceBits is not null && r.Currency is not null ? new(Decimal(r.PriceBits), new(r.Currency)) : throw new InvalidOperationException("Invalid price."))).ToArray();
-        if ((h.State == 0 && (fact is not null || facts.Length != 0)) || (h.State == 1 && (fact is null || !fact.OrderId.SequenceEqual(h.Id))) || facts.Any(x => !x.OrderId.SequenceEqual(h.Id)))
+        if ((h.State == 0 && (fact is not null || facts.Length != 0)) || (h.State is 1 or 2 or 3 && (fact is null || !fact.OrderId.SequenceEqual(h.Id))) || facts.Any(x => !x.OrderId.SequenceEqual(h.Id)) ||
+            (h.State is 2 or 3 ? finalization is null || finalization.State!=h.State || !finalization.OrderId.SequenceEqual(h.Id) || !finalization.Company.SequenceEqual(h.Company) || !finalization.ResultVersion.SequenceEqual(h.Version) : finalization is not null))
             throw new InvalidOperationException("Invalid commitment ownership.");
         var history = fact is null ? null : facts.OrderBy(x => Array.FindIndex(rows, row => row.LineId.SequenceEqual(x.LineId))).Select(x => new CommittedSalesLine(new(Unkey(x.LineId)), x.SourceLine is null ? null : new(Unkey(x.SourceLine)),
             new(Unkey(x.Product)), new(Decimal(x.QuantityBits), new(Unkey(x.Uom))), new(Decimal(x.PriceBits), new(x.Currency)), (CommittedProductKind)x.ProductKind)).ToArray();
         var order = SalesOrderDraft.Restore(new(Unkey(h.Id)), new(Unkey(h.Company)), new(h.Number), h.SourceOrder is null ? null : new(Unkey(h.SourceOrder)), new(Unkey(h.Relationship)), lines,
-            fact is null ? null : new(Unkey(fact.Actor)), fact?.At, fact is null ? null : new((CommittedPartyKind)fact.PartyKind, Unkey(fact.PartyId)), history);
+            fact is null ? null : new(Unkey(fact.Actor)), fact?.At, fact is null ? null : new((CommittedPartyKind)fact.PartyKind, Unkey(fact.PartyId)), history,
+            finalization is null?null:new((SalesFinalState)finalization.State,new(Unkey(finalization.Actor)),finalization.At,finalization.Reason));
         return new(SqlSalesDraftStatus.Success, order, Convert.ToBase64String(h.Version));
     }
     internal static SalesDraftLine Row(byte[] id, DerivedSalesOrderLine line, int position) => new() { OrderId = id, LineId = Key(line.Id.Value), Position = position,

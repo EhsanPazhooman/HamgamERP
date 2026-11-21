@@ -106,7 +106,7 @@ public sealed class G12OrderReads(IG12TrustedIdentityProvider? identities, IG12R
         var commitment=o.Commitment;
         if(commitment is not null && (commitment.Party is null || commitment.Lines.Any(l=>l.ProductKind is null))) return Error(503,"TechnicalFailure");
         return new(200,new ResourceView<SalesFacts>(Ref(o.Company,"SalesOrder",o.Id.Value),result.Version.OpaqueValue,
-            new(o.BusinessNumber.Value,Ref(o.Company,"CustomerRelationship",o.Relationship.Value),o.Commitment is null ? "Draft" : "Committed",o.Source is null ? null : Ref(o.Company,"CustomerOrder",o.Source.Value),
+            new(o.BusinessNumber.Value,Ref(o.Company,"CustomerRelationship",o.Relationship.Value),o.Finalization?.State.ToString() ?? (o.Commitment is null ? "Draft" : "Committed"),o.Source is null ? null : Ref(o.Company,"CustomerOrder",o.Source.Value),
                 o.Lines.Select(l=>new SalesLineView(l.Id.Value,l.SourceLineId?.Value,l.Product.Value,Quantity(l.Quantity),l.Price is null ? null : new(l.Price.Amount.ToString(CultureInfo.InvariantCulture),l.Price.Currency.Value))).ToArray(),
                 commitment is null ? null : new(commitment.Actor.Value,commitment.At,commitment.Party!.Kind.ToString(),commitment.Party.Id,
                     commitment.Lines.Select(l=>new CommittedSalesLineView(l.Id.Value,l.SourceLineId?.Value,l.Product.Value,l.ProductKind!.Value.ToString(),Quantity(l.Quantity),new(l.Price.Amount.ToString(CultureInfo.InvariantCulture),l.Price.Currency.Value))).ToArray()))));
