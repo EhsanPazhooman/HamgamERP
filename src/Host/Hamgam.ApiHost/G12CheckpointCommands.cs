@@ -25,6 +25,7 @@ public sealed record CustomerCreateRequest(string RelationshipId,string Idempote
 public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey);
 public sealed record CustomerRejectionRequest(string ExpectedVersion,string IdempotencyKey,string? Reason);
 public sealed record FulfillmentCancellationRequest(string ExpectedVersion,string IdempotencyKey,string Reason);
+public sealed record RelationshipLifecycleRequest(string ExpectedVersion,string IdempotencyKey,string Target);
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
 public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
@@ -44,6 +45,17 @@ public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    private static object RelationshipView(Hamgam.Party.Contracts.VersionedRelationship item,bool replayed)=>new { id=item.Relationship.Id.Value,companyId=item.Relationship.Company.Value,state=item.Relationship.State.ToString(),version=item.Version.OpaqueValue,replayed,history=item.Relationship.History.Select(x=>new { state=x.State.ToString(),actorId=x.Actor.Value,occurredAt=x.At }).ToArray() };
+    public async Task<IActionResult> RelationshipLifecycle(string id,RelationshipLifecycleRequest? request,bool recovery,CancellationToken ct)
+    {
+        var service=services.GetService<PartyLifecycleService>(); if(service is null)return Result("TechnicalFailure");
+        try {
+            if(request is null) {var read=await service.EligibilityAsync(new(id),ct);return Result(read.Code.ToString(),read.Value is null?null:new { relationship=RelationshipView(read.Value.Current,false),read.Value.CaptureOpenRequest,read.Value.AcceptOrder,read.Value.CreateCommitment,read.Value.ExecuteExistingValidCommitment });}
+            if(!Enum.TryParse<CustomerRelationshipState>(request.Target,false,out var target) || target is not (CustomerRelationshipState.Active or CustomerRelationshipState.Inactive))return Result("InvalidInput");
+            var outcome=recovery?await service.RecoverAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,target,ct):target==CustomerRelationshipState.Active?await service.ReactivateAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct):await service.InactivateAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct);
+            return Result(outcome.Code.ToString(),outcome.Value is null?null:RelationshipView(outcome.Value,outcome.Replayed));
+        } catch(Exception e) when(Invalid(e)) {return Result("InvalidInput");}
+    }
     public async Task<IActionResult> CancelFulfillment(string id,FulfillmentCancellationRequest request,bool recovery,CancellationToken ct)
     {
         try {
@@ -153,7 +165,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         "Success" when body is not null => Ok(body), "Success" => StatusCode(503,new { code="UnknownOutcome" }), "InvalidInput" => BadRequest(new { code }),
         "Unauthorized" => StatusCode(403,new { code }), "NotFound" or "RelationshipNotFound" => NotFound(new { code="NotFound" }),
         "StaleConflict" or "IdempotencyConflict" or "CorrelationConflict" or "DuplicateSource" or "IdentityConflict" or "DuplicateNumber" or "InProgress" => Conflict(new { code }),
-        "BusinessPrecondition" => UnprocessableEntity(new { code }),
+        "BusinessPrecondition" or "BusinessRuleViolation" => UnprocessableEntity(new { code }),
         "UnknownOutcome" or "PersistenceOutcomeUnknown" => StatusCode(503,new { code="UnknownOutcome" }),
         _ => StatusCode(503,new { code="TechnicalFailure" }) };
     private static Quantity Quantity(string amount,string uom) => new(decimal.Parse(amount,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new(uom));

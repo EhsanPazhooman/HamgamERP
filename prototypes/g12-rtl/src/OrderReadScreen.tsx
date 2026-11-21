@@ -6,6 +6,7 @@ import {FulfillmentProgress} from './FulfillmentProgress';
 import {ShipmentWorkspace} from './ShipmentWorkspace';
 import {DirectSalesWorkspace} from './DirectSalesWorkspace';
 import {CustomerRejection} from './CustomerRejection';
+import {RelationshipLifecycle} from './RelationshipLifecycle';
 import {WorkflowContext,type Workflow} from './workflow';
 
 export interface OrderReadService {
@@ -34,6 +35,9 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
   useEffect(()=>{ let active=true;setAuthorizedCommands(undefined);
     if(!reads.commands && reads.commandTransport) void CheckpointHttpCommands.fromAuthorizedHost(reads.commandTransport).then(value=>{if(active)setAuthorizedCommands(value);});
     return ()=>{active=false;}; },[reads.commands,reads.commandTransport]);
+  useEffect(()=>{if(!workflow.salesId)return;let active=true;const abort=new AbortController();
+    void reads.sales(workflow.salesId,abort.signal).then(value=>{if(active && value.kind==='success'){setSales(value.value);setSalesId(value.value.ref.id);}}).catch(()=>{});
+    return ()=>{active=false;abort.abort();};},[reads,workflow.salesId,workflow.salesVersion]);
   async function readCustomer(e:FormEvent) {
     e.preventDefault(); request.current?.abort(); const current=new AbortController(); request.current=current;
     setCustomer(null);setSales(null);setError(null);setLoading(true);
@@ -61,7 +65,12 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
       if(result.kind==='failure')setError(result.code);else setDocument(result.value);
     } catch { if(!current.signal.aborted)setError('TechnicalFailure'); } finally { if(!current.signal.aborted)setLoading(false); }
   }
-  return <WorkflowContext.Provider value={{current:workflow,update:patch=>setWorkflow(current=>({...current,...patch})),uncertain:uncertainOwner,setUncertain:setUncertainOwner}}><div className="shell" dir="rtl"><aside className="sidebar" aria-label="ناوبری اصلی"><div className="brand"><span className="brand-mark">ه</span><div><strong>همگام</strong><small>سفارش‌ها</small></div></div></aside>
+  return <WorkflowContext.Provider value={{current:workflow,update:patch=>setWorkflow(current=>{
+    let base=current;
+    if(patch.salesId && patch.salesId!==current.salesId) base={salesId:patch.salesId};
+    else if(patch.fulfillmentId && patch.fulfillmentId!==current.fulfillmentId) base={salesId:current.salesId,salesVersion:current.salesVersion};
+    return {...base,...patch};
+  }),uncertain:uncertainOwner,setUncertain:setUncertainOwner}}><div className="shell" dir="rtl"><aside className="sidebar" aria-label="ناوبری اصلی"><div className="brand"><span className="brand-mark">ه</span><div><strong>همگام</strong><small>سفارش‌ها</small></div></div></aside>
     <div className="workspace"><header className="topbar">فضای عملیات / سفارش‌ها</header><main id="main">
       <div className="heading"><div><p className="eyebrow">سفارش‌ها و اجرای تعهد</p><h1>سفارش مشتری و فروش</h1></div></div>
       <section className="card primary" aria-label="خواندن سفارش‌ها">
@@ -71,6 +80,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
         {reads.commandTransport && <ShipmentWorkspace send={reads.commandTransport} />}
         {reads.commandTransport && <DirectSalesWorkspace send={reads.commandTransport} onDraft={(id,version)=>setDirectDraft({id,version})} />}
         {reads.commandTransport && <CustomerRejection send={reads.commandTransport} />}
+        {reads.commandTransport && <RelationshipLifecycle send={reads.commandTransport} />}
         <form onSubmit={readCustomer}><label htmlFor="read-customer-id">شناسهٔ سفارش مشتری</label><div className="form-row"><input id="read-customer-id" dir="ltr" value={customerId} onChange={e=>setCustomerId(e.target.value)} /><button className="button" disabled={loading}>خواندن سفارش مشتری</button></div></form>
         {loading && <p role="status">در حال خواندن اطلاعات…</p>}{error && <p role="alert">{messages[error]}</p>}
         {!customer && !sales && !loading && !error && <p>شناسه‌ای برای نمایش انتخاب نشده است.</p>}

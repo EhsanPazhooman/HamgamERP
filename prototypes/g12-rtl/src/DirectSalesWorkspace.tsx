@@ -5,6 +5,7 @@ export function DirectSalesWorkspace({send,onDraft}:{send:(path:string,init:Requ
   const workflow=useWorkflow();
   const [grants,setGrants]=useState<Set<string>>(new Set());const [relationship,setRelationship]=useState('');const [key,setKey]=useState('');const [id,setId]=useState('');const [version,setVersion]=useState('');const [line,setLine]=useState('');const [product,setProduct]=useState('');const [amount,setAmount]=useState('');const [uom,setUom]=useState('');const [price,setPrice]=useState('');const [currency,setCurrency]=useState('');
   const [draft,setDraft]=useState<Draft|null>(null);const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [uncertain,setUncertain]=useState(false);const request=useRef<{body:string;id:string;create:boolean}|null>(null);const lock=useRef(false);
+  useEffect(()=>{if(workflow?.current.salesId===id && workflow.current.salesVersion && !busy && !uncertain) setVersion(workflow.current.salesVersion);},[workflow?.current.salesId,workflow?.current.salesVersion]);
   useEffect(()=>{let active=true;void (async()=>{try {const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const v=await r.json();if(active && r.ok && Array.isArray(v.actions))setGrants(new Set(v.actions));} catch {if(active)setGrants(new Set());}})();return ()=>{active=false;};},[send]);
   async function run(action:'create'|'recover'|'put'|'remove'|'relationship') {
     if(lock.current || ((uncertain || workflow?.uncertain) && action!=='recover')) return;

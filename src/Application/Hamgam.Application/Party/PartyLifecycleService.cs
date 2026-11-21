@@ -24,6 +24,14 @@ public sealed class PartyLifecycleService(IEffectiveContextAccessor? contexts, I
     }
     public ValueTask<LifecycleResult<VersionedRelationship>> InactivateAsync(CustomerRelationshipId? id, RelationshipVersion? version, string? key, CancellationToken ct = default) => Change(id, version, key, CustomerRelationshipState.Inactive, PartyOperation.InactivateRelationship, ct);
     public ValueTask<LifecycleResult<VersionedRelationship>> ReactivateAsync(CustomerRelationshipId? id, RelationshipVersion? version, string? key, CancellationToken ct = default) => Change(id, version, key, CustomerRelationshipState.Active, PartyOperation.ReactivateRelationship, ct);
+    public async ValueTask<LifecycleResult<VersionedRelationship>> RecoverAsync(CustomerRelationshipId? id,RelationshipVersion? version,string? key,CustomerRelationshipState target,CancellationToken ct=default)
+    {
+        if(target is not (CustomerRelationshipState.Active or CustomerRelationshipState.Inactive)) return new(LifecycleResultCode.InvalidInput);
+        var (context,error)=await Access(target==CustomerRelationshipState.Active?PartyOperation.ReactivateRelationship:PartyOperation.InactivateRelationship,ct);if(context is null) return new(error);
+        if(id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key)) return new(LifecycleResultCode.InvalidInput);
+        try {var result=await transactions.RecoverAsync(context.Company,context.Actor,key,new(id,target,version),ct);return new(Enum.Parse<LifecycleResultCode>(result.Code.ToString()),result.Result,result.Replayed);}
+        catch(OperationCanceledException) when(ct.IsCancellationRequested) {throw;} catch(Exception) {return new(LifecycleResultCode.UnknownOutcome);}
+    }
     private async ValueTask<LifecycleResult<VersionedRelationship>> Change(CustomerRelationshipId? id, RelationshipVersion? version, string? key, CustomerRelationshipState target, PartyOperation operation, CancellationToken ct)
     {
         var (context, error) = await Access(operation, ct);

@@ -19,5 +19,6 @@ public sealed record LifecycleOutcome(LifecycleOutcomeCode Code, VersionedRelati
 public interface IPartyLifecycleTransaction
 {
     ValueTask<LifecycleOutcome> ExecuteAsync(CompanyId company, ActorId actor, string key, LifecycleRequest request, TimeProvider clock, CancellationToken cancellationToken);
+    ValueTask<LifecycleOutcome> RecoverAsync(CompanyId company, ActorId actor, string key, LifecycleRequest request, CancellationToken cancellationToken);
     ValueTask<VersionedRelationship?> ReadAsync(CompanyId company, CustomerRelationshipId id, CancellationToken cancellationToken);
 }

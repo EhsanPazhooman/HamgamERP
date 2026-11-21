@@ -40,7 +40,8 @@ public sealed class DevelopmentCustomerOrderSecurity : IExternalActorDirectory,I
             ("AllowDestination",CustomerOrderCommand.ChangeDestination),("AllowDeparture",CustomerOrderCommand.DepartStock),("AllowDepartureRead",CustomerOrderCommand.ReadStockDeparture),("AllowDelivery",CustomerOrderCommand.DeliverFulfillment),("AllowDeliveryRead",CustomerOrderCommand.ReadDeliveryHistory),
             ("AllowReservationCreate",CustomerOrderCommand.CreateReservation),("AllowReservationRelease",CustomerOrderCommand.ReleaseReservation),("AllowReservationRead",CustomerOrderCommand.ReadReservation),("AllowReservationPolicy",CustomerOrderCommand.ManageReservationPolicy),
             ("AllowShipmentRecord",CustomerOrderCommand.RecordShipment),("AllowShipmentRead",CustomerOrderCommand.ReadShipment),
-            ("AllowDirectSalesCreate",CustomerOrderCommand.CreateDirectSales),("AllowDirectSalesMaintain",CustomerOrderCommand.MaintainDirectSales),("AllowCustomerReject",CustomerOrderCommand.RejectCustomerOrder),("AllowFulfillmentCancel",CustomerOrderCommand.CancelFulfillment) };
+            ("AllowDirectSalesCreate",CustomerOrderCommand.CreateDirectSales),("AllowDirectSalesMaintain",CustomerOrderCommand.MaintainDirectSales),("AllowCustomerReject",CustomerOrderCommand.RejectCustomerOrder),("AllowFulfillmentCancel",CustomerOrderCommand.CancelFulfillment),
+            ("AllowRelationshipInactivate",CustomerOrderCommand.InactivateRelationship),("AllowRelationshipReactivate",CustomerOrderCommand.ReactivateRelationship),("AllowRelationshipRead",CustomerOrderCommand.ReadRelationshipEligibility) };
         var grants=new HashSet<CustomerOrderCommand>();
         foreach(var (name,action) in fields)
         {

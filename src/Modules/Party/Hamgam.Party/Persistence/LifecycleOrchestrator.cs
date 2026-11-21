@@ -20,6 +20,13 @@ public interface ILifecycleUnit : IAsyncDisposable
 }
 public sealed class LifecycleOrchestrator(ILifecycleUnitFactory units, ILifecycleBucketHash hashes)
 {
+    public async ValueTask<LifecycleOutcome> RecoverAsync(CompanyId company,ActorId actor,string key,LifecycleRequest request,CancellationToken ct)
+    {
+        var scope=LifecycleIdentityCodec.Scope(company,actor,key,request);var canonical=LifecycleIdentityCodec.Request(request);var bucket=hashes.Hash(scope);
+        try { await using var unit=await units.BeginAsync(ct);if(await unit.AcquireAsync(bucket,ct)!=LifecycleLockResult.Acquired) return new(LifecycleOutcomeCode.UnknownOutcome);
+            var prior=await unit.FindAsync(scope,ct);return prior is null?new(LifecycleOutcomeCode.UnknownOutcome):Match(prior,scope,canonical); }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested) { throw; } catch(Exception) { return new(LifecycleOutcomeCode.UnknownOutcome); }
+    }
     public async ValueTask<LifecycleOutcome> ExecuteAsync(CompanyId company, ActorId actor, string key, LifecycleRequest request, TimeProvider clock, CancellationToken ct)
     {
         var scope = LifecycleIdentityCodec.Scope(company, actor, key, request);

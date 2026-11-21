@@ -18,12 +18,14 @@ public sealed class EfPartyLifecycleTransaction(IDbContextFactory<PartyDbContext
     public async ValueTask<VersionedRelationship?> ReadAsync(CompanyId company, CustomerRelationshipId id, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
+        await using var transaction=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,cancellationToken);
         var store = new EfCustomerRelationshipStore(db);
         var rows = await store.WithHistory(store.ById(company, id)).ToListAsync(cancellationToken); var row = rows.FirstOrDefault();
-        return row is null ? null : new(EfCustomerRelationshipStore.MapRows(rows).Single(), Version(row.Relationship.Version));
+        var result=row is null ? null : new VersionedRelationship(EfCustomerRelationshipStore.MapRows(rows).Single(), Version(row.Relationship.Version)); await transaction.CommitAsync(cancellationToken);return result;
     }
     public ValueTask<LifecycleOutcome> ExecuteAsync(CompanyId company, ActorId actor, string key, LifecycleRequest request, TimeProvider clock, CancellationToken cancellationToken) =>
         new LifecycleOrchestrator(new EfLifecycleUnitFactory(contexts, locks), hashes).ExecuteAsync(company, actor, key, request, clock, cancellationToken);
+    public ValueTask<LifecycleOutcome> RecoverAsync(CompanyId company,ActorId actor,string key,LifecycleRequest request,CancellationToken cancellationToken)=>new LifecycleOrchestrator(new EfLifecycleUnitFactory(contexts,locks),hashes).RecoverAsync(company,actor,key,request,cancellationToken);
 
     private sealed class EfLifecycleUnitFactory(IDbContextFactory<PartyDbContext> contexts, ILifecycleBucketLock locks) : ILifecycleUnitFactory
     {

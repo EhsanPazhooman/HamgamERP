@@ -19,6 +19,11 @@ using Microsoft.EntityFrameworkCore;
 var builder = WebApplication.CreateBuilder(args);
 var connectionString = builder.Configuration.GetConnectionString("HamgamDb");
 builder.Services.AddDbContext<PartyDbContext>(options => options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "party")));
+builder.Services.AddScoped<IDbContextFactory<PartyDbContext>,PartyLifecycleDbFactory>();
+builder.Services.AddSingleton<ILifecycleBucketHash,Sha256LifecycleBucketHash>();
+builder.Services.AddScoped<ILifecycleBucketLock,SqlLifecycleBucketLock>();
+builder.Services.AddScoped<IPartyLifecycleTransaction,EfPartyLifecycleTransaction>();
+builder.Services.AddScoped(s=>new PartyLifecycleService(s.GetService<IEffectiveContextAccessor>(),s.GetService<IPartyOperationAuthorizer>(),s.GetRequiredService<IPartyLifecycleTransaction>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddDbContext<ProductDbContext>(options => options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "product")));
 builder.Services.AddDbContext<InventoryDbContext>(options => options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "inventory")));
 builder.Services.AddDbContext<SalesOrderPersistenceContext>(options => options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "sales")));
@@ -220,6 +225,10 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                 if(createEnabled && await security.CanCreateCustomerOrderAsync(context,ct)) actions.Add("create");
                 if(acceptEnabled && await security.CanAcceptAsync(context,ct)) actions.Add("accept");
                 if(orderReadEnabled && await http.RequestServices.GetRequiredService<ICustomerOrderRejectionAuthorizer>().CanRejectAsync(context,ct)) actions.Add("reject");
+                if(orderReadEnabled) {var party=http.RequestServices.GetRequiredService<IPartyOperationAuthorizer>();
+                    if(await party.IsAllowedAsync(context,PartyOperation.ReadEligibility,ct)) actions.Add("relationship-read");
+                    if(await party.IsAllowedAsync(context,PartyOperation.InactivateRelationship,ct)) actions.Add("relationship-inactivate");
+                    if(await party.IsAllowedAsync(context,PartyOperation.ReactivateRelationship,ct)) actions.Add("relationship-reactivate"); }
                 if(deriveEnabled && await http.RequestServices.GetRequiredService<IDerivedOrderAuthorizer>().CanDeriveAsync(context,ct)) actions.Add("derive");
                 if(priceEnabled && await http.RequestServices.GetRequiredService<ISalesDraftAuthorizer>().CanMaintainAsync(context,ct)) actions.Add("price");
                 if(commitEnabled && await http.RequestServices.GetRequiredService<ICommitSalesOrderAuthorizer>().CanCommitAsync(context,ct)) actions.Add("commit");
@@ -257,6 +266,9 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Accept(id,request,ct)));
         if(orderReadEnabled) {
+            endpoints.MapGet("/candidate/checkpoint/relationships/{id}/lifecycle",async (HttpContext http,string id,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RelationshipLifecycle(id,null,false,ct)));
+            endpoints.MapPost("/candidate/checkpoint/relationships/{id}/lifecycle",async (HttpContext http,string id,RelationshipLifecycleRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RelationshipLifecycle(id,request,false,ct)));
+            endpoints.MapPost("/candidate/checkpoint/relationships/{id}/recover-lifecycle",async (HttpContext http,string id,RelationshipLifecycleRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RelationshipLifecycle(id,request,true,ct)));
             endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/reject",async (HttpContext http,string id,CustomerRejectionRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.Reject(id,request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/recover-rejection",async (HttpContext http,string id,CustomerRejectionRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.Reject(id,request,true,ct)));
         }
