@@ -57,6 +57,8 @@ public sealed class SqlSalesTerminationCoordinator(SalesOrderPersistenceContext 
             var line=snapshot.Commitment.Lines.SingleOrDefault(x=>x.Id==lineId);
             if(line is null || line.ProductKind!=CommittedProductKind.Good || line.Quantity.Uom!=command.Quantity.Uom || !terminated.TryGetValue(lineId.Value,out var priorTerminated))return new("BusinessPrecondition");
             var history=await plans.ReadPlanningHistoryAsync(sql,context.Company,order.Value,null,ct);
+            if(history.Open.SelectMany(x=>x.Lines).Any(x=>!snapshot.Commitment.Lines.Any(c=>c.Id.Value==x.SalesOrderLineId && c.ProductKind==CommittedProductKind.Good && c.Quantity.Uom==x.Quantity.Uom)) ||
+               history.Delivered.SelectMany(x=>x.Lines).Any(x=>!snapshot.Commitment.Lines.Any(c=>c.Id.Value==x.SalesOrderLineId && c.ProductKind==CommittedProductKind.Good && c.Quantity.Uom==x.Quantity.Uom))) throw new InvalidOperationException("Inconsistent fulfillment provenance.");
             var delivered=history.Delivered.SelectMany(x=>x.Lines).Where(x=>x.SalesOrderLineId==lineId.Value).Select(x=>x.Quantity).ToArray();
             var open=history.Open.SelectMany(x=>x.Lines).Where(x=>x.SalesOrderLineId==lineId.Value).Select(x=>x.Quantity).ToArray();
             if(delivered.Concat(open).Any(x=>x.Uom!=line.Quantity.Uom || x.Amount<=0))throw new InvalidOperationException("Invalid source quantities.");
