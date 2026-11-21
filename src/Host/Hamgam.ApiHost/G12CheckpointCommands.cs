@@ -23,6 +23,7 @@ namespace Hamgam.ApiHost.G12;
 public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,string Amount,string Uom);
 public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines);
 public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey);
+public sealed record CustomerRejectionRequest(string ExpectedVersion,string IdempotencyKey,string? Reason);
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
 public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
@@ -42,6 +43,13 @@ public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    public async Task<IActionResult> Reject(string id,CustomerRejectionRequest request,bool recovery,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlCustomerOrderRejection>(); if(coordinator is null) return Result("TechnicalFailure");
+        try { var result=await coordinator.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,request.Reason,recovery,ct);
+            return Result(result.Code,result.Order?.Rejection is null || result.Version is null?null:new { id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue,replayed=result.Replayed,rejection=new { actorId=result.Order.Rejection.Actor.Value,occurredAt=result.Order.Rejection.At,reason=result.Order.Rejection.Reason } }); }
+        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
     public async Task<IActionResult> DepartureReadiness(string id,DepartureRequest request,CancellationToken ct)
     {
         var reader=services.GetService<SqlDepartureProposalReader>(); if(reader is null) return Result("TechnicalFailure");

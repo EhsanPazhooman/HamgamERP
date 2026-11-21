@@ -48,6 +48,7 @@ builder.Services.AddScoped<ISalesCommitPrerequisites>(s=>s.GetRequiredService<Sq
 builder.Services.AddScoped<ICustomerOrderAcceptancePrerequisites>(s=>s.GetRequiredService<SqlCheckpointApprovalPolicy>());
 builder.Services.AddScoped<ICustomerOrderAcceptanceCoordinator,SqlCustomerOrderAcceptanceCoordinator>();
 builder.Services.AddScoped<SqlCustomerOrderMaintenance>();
+builder.Services.AddScoped(s=>new SqlCustomerOrderRejection(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<ICustomerOrderRejectionAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped<ICustomerOrderMaintenanceTransaction>(services => new SqlCustomerOrderMaintenanceAdapter(services.GetRequiredService<SqlCustomerOrderMaintenance>(),services.GetRequiredService<SqlCustomerOrderMaintenanceReferenceValidator>()));
 builder.Services.AddScoped<CustomerOrderActions>(services => {
     var context=services.GetService<IEffectiveContextAccessor>(); var coordinator=services.GetService<ICustomerOrderAcceptanceCoordinator>();
@@ -216,6 +217,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                 var actions=new List<string>();
                 if(createEnabled && await security.CanCreateCustomerOrderAsync(context,ct)) actions.Add("create");
                 if(acceptEnabled && await security.CanAcceptAsync(context,ct)) actions.Add("accept");
+                if(orderReadEnabled && await http.RequestServices.GetRequiredService<ICustomerOrderRejectionAuthorizer>().CanRejectAsync(context,ct)) actions.Add("reject");
                 if(deriveEnabled && await http.RequestServices.GetRequiredService<IDerivedOrderAuthorizer>().CanDeriveAsync(context,ct)) actions.Add("derive");
                 if(priceEnabled && await http.RequestServices.GetRequiredService<ISalesDraftAuthorizer>().CanMaintainAsync(context,ct)) actions.Add("price");
                 if(commitEnabled && await http.RequestServices.GetRequiredService<ICommitSalesOrderAuthorizer>().CanCommitAsync(context,ct)) actions.Add("commit");
@@ -251,6 +253,10 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Accept(id,request,ct)));
+        if(orderReadEnabled) {
+            endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/reject",async (HttpContext http,string id,CustomerRejectionRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.Reject(id,request,false,ct)));
+            endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/recover-rejection",async (HttpContext http,string id,CustomerRejectionRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.Reject(id,request,true,ct)));
+        }
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/recover-acceptance",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverAcceptance(id,request,ct)));
         if(deriveEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/derive-sales-order",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>

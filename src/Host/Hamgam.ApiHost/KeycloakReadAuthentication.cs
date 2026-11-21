@@ -102,7 +102,7 @@ public sealed class KeycloakIdentityMapper(IExternalActorResolver? actors, IInst
 
 // The Security owner supplies an explicit decision for each operation and the
 // already established Actor/Company. JWT roles and request fields are not grants.
-public enum CustomerOrderCommand { Create, Accept, DeriveSalesOrder, PriceSalesOrder, ReadCustomerOrder, ReadSalesOrderDraft, CommitSalesOrder, PlanFulfillment, ChangeDestination, DepartStock, ReadStockDeparture, DeliverFulfillment, ReadDeliveryHistory, CreateReservation, ReleaseReservation, ReadReservation, ManageReservationPolicy, RecordShipment, ReadShipment, CreateDirectSales, MaintainDirectSales }
+public enum CustomerOrderCommand { Create, Accept, DeriveSalesOrder, PriceSalesOrder, ReadCustomerOrder, ReadSalesOrderDraft, CommitSalesOrder, PlanFulfillment, ChangeDestination, DepartStock, ReadStockDeparture, DeliverFulfillment, ReadDeliveryHistory, CreateReservation, ReleaseReservation, ReadReservation, ManageReservationPolicy, RecordShipment, ReadShipment, CreateDirectSales, MaintainDirectSales, RejectCustomerOrder }
 public interface ICustomerOrderCommandPolicy
 {
     ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity identity,CustomerOrderCommand operation,CancellationToken ct);
@@ -111,7 +111,7 @@ public interface ICustomerOrderCommandPolicy
 // One scoped bridge serves both application context and its per-action checks.
 // Identity is resolved again for authorization and must match the supplied context.
 public sealed class KeycloakCustomerOrderSecurity(IG12TrustedIdentityProvider? identities,ICustomerOrderCommandPolicy? policy)
-    : IEffectiveContextAccessor,ISalesCreateAuthorizer,ISalesOrderActionAuthorizer,IDerivedOrderAuthorizer,ISalesDraftAuthorizer,ICommitSalesOrderAuthorizer,IPlanFulfillmentAuthorizer,IDestinationChangeAuthorizer,IDepartureAuthorizer,IStockDepartureHistoryAuthorizer,IDeliveryAuthorizer,IDeliveryHistoryAuthorizer,IG12ReadAuthorizer,IReservationAuthorizer,IShipmentAuthorizer,IDirectSalesDraftAuthorizer,IDirectSalesDraftMaintenanceAuthorizer
+    : IEffectiveContextAccessor,ISalesCreateAuthorizer,ISalesOrderActionAuthorizer,IDerivedOrderAuthorizer,ISalesDraftAuthorizer,ICommitSalesOrderAuthorizer,IPlanFulfillmentAuthorizer,IDestinationChangeAuthorizer,IDepartureAuthorizer,IStockDepartureHistoryAuthorizer,IDeliveryAuthorizer,IDeliveryHistoryAuthorizer,IG12ReadAuthorizer,IReservationAuthorizer,IShipmentAuthorizer,IDirectSalesDraftAuthorizer,IDirectSalesDraftMaintenanceAuthorizer,ICustomerOrderRejectionAuthorizer
 {
     public async ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct)
     {
@@ -138,6 +138,7 @@ public sealed class KeycloakCustomerOrderSecurity(IG12TrustedIdentityProvider? i
     ValueTask<bool> IShipmentAuthorizer.CanReadAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.ReadShipment,ct);
     ValueTask<bool> IDirectSalesDraftAuthorizer.CanCreateAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.CreateDirectSales,ct);
     public ValueTask<bool> CanMaintainDirectAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.MaintainDirectSales,ct);
+    public ValueTask<bool> CanRejectAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.RejectCustomerOrder,ct);
     ValueTask<bool> IStockDepartureHistoryAuthorizer.CanReadAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.ReadStockDeparture,ct);
     public ValueTask<bool> CanDeliverAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.DeliverFulfillment,ct);
     ValueTask<bool> IDeliveryHistoryAuthorizer.CanReadAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.ReadDeliveryHistory,ct);
@@ -164,7 +165,7 @@ public static class KeycloakCustomerOrderComposition
         ArgumentNullException.ThrowIfNull(services);
         var required=new[] { typeof(IExternalActorDirectory),typeof(IInstanceCompanyResolver),typeof(IActorCompanyResolver),typeof(ICustomerOrderCommandPolicy) };
         if(required.Any(type=>!services.Any(x=>x.ServiceType==type))) throw new InvalidOperationException("Approved Actor, Company, membership and command policy owners are required.");
-        var exclusive=new[] { typeof(IEffectiveContextAccessor),typeof(ISalesCreateAuthorizer),typeof(ISalesOrderActionAuthorizer),typeof(IDerivedOrderAuthorizer),typeof(IDirectSalesDraftAuthorizer),typeof(IDirectSalesDraftMaintenanceAuthorizer),typeof(ISalesDraftAuthorizer),typeof(ICommitSalesOrderAuthorizer),typeof(IPlanFulfillmentAuthorizer),typeof(IDestinationChangeAuthorizer),typeof(IDepartureAuthorizer),typeof(IReservationAuthorizer),typeof(IShipmentAuthorizer),typeof(IStockDepartureHistoryAuthorizer),typeof(IDeliveryAuthorizer),typeof(IDeliveryHistoryAuthorizer),typeof(IG12ReadAuthorizer),typeof(IG12ValidatedPrincipalSource),typeof(IG12IdentityMapper),typeof(IG12TrustedIdentityProvider),typeof(IExternalActorResolver) };
+        var exclusive=new[] { typeof(IEffectiveContextAccessor),typeof(ISalesCreateAuthorizer),typeof(ISalesOrderActionAuthorizer),typeof(ICustomerOrderRejectionAuthorizer),typeof(IDerivedOrderAuthorizer),typeof(IDirectSalesDraftAuthorizer),typeof(IDirectSalesDraftMaintenanceAuthorizer),typeof(ISalesDraftAuthorizer),typeof(ICommitSalesOrderAuthorizer),typeof(IPlanFulfillmentAuthorizer),typeof(IDestinationChangeAuthorizer),typeof(IDepartureAuthorizer),typeof(IReservationAuthorizer),typeof(IShipmentAuthorizer),typeof(IStockDepartureHistoryAuthorizer),typeof(IDeliveryAuthorizer),typeof(IDeliveryHistoryAuthorizer),typeof(IG12ReadAuthorizer),typeof(IG12ValidatedPrincipalSource),typeof(IG12IdentityMapper),typeof(IG12TrustedIdentityProvider),typeof(IExternalActorResolver) };
         if(exclusive.Any(type=>services.Any(x=>x.ServiceType==type))) throw new InvalidOperationException("Conflicting identity or command security bindings are not permitted.");
         services.AddG12KeycloakRead(settings); services.AddHttpContextAccessor();
         services.AddScoped<IExternalActorResolver,AuthoritativeActorResolver>();
@@ -185,6 +186,7 @@ public static class KeycloakCustomerOrderComposition
         services.AddScoped<IShipmentAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         services.AddScoped<IDirectSalesDraftAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         services.AddScoped<IDirectSalesDraftMaintenanceAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
+        services.AddScoped<ICustomerOrderRejectionAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         services.AddScoped<IStockDepartureHistoryAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         services.AddScoped<IDeliveryAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         services.AddScoped<IDeliveryHistoryAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());

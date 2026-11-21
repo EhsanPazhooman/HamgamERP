@@ -5,6 +5,7 @@ import {ReservationWorkspace} from './ReservationWorkspace';
 import {FulfillmentProgress} from './FulfillmentProgress';
 import {ShipmentWorkspace} from './ShipmentWorkspace';
 import {DirectSalesWorkspace} from './DirectSalesWorkspace';
+import {CustomerRejection} from './CustomerRejection';
 
 export interface OrderReadService {
   customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
@@ -67,6 +68,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
         {reads.commandTransport && <FulfillmentProgress send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
         {reads.commandTransport && <ShipmentWorkspace send={reads.commandTransport} />}
         {reads.commandTransport && <DirectSalesWorkspace send={reads.commandTransport} onDraft={(id,version)=>setDirectDraft({id,version})} />}
+        {reads.commandTransport && <CustomerRejection send={reads.commandTransport} />}
         <form onSubmit={readCustomer}><label htmlFor="read-customer-id">شناسهٔ سفارش مشتری</label><div className="form-row"><input id="read-customer-id" dir="ltr" value={customerId} onChange={e=>setCustomerId(e.target.value)} /><button className="button" disabled={loading}>خواندن سفارش مشتری</button></div></form>
         {loading && <p role="status">در حال خواندن اطلاعات…</p>}{error && <p role="alert">{messages[error]}</p>}
         {!customer && !sales && !loading && !error && <p>شناسه‌ای برای نمایش انتخاب نشده است.</p>}

@@ -21,7 +21,7 @@ public static class G12SalesReadMapper
         var lines = Ordered(row.Lines,l=>l.Position).Select(l=>new CustomerOrderLine(new(l.Id),new(l.Product),new(l.Amount,new(l.Uom)))).ToArray();
         CustomerOrderAcceptance? acceptance = null; CustomerOrderRejection? rejection = null;
         if (row.State == CustomerOrderState.Accepted && row.DecisionActor is not null && row.DecisionAt is not null && row.RejectionReason is null) acceptance = new(new(row.DecisionActor),row.DecisionAt.Value);
-        else if (row.State == CustomerOrderState.Rejected && row.DecisionActor is not null && row.DecisionAt is not null && row.RejectionReason is not null) rejection = new(new(row.DecisionActor),row.DecisionAt.Value,row.RejectionReason);
+        else if (row.State == CustomerOrderState.Rejected && row.DecisionActor is not null && row.DecisionAt is not null) rejection = new(new(row.DecisionActor),row.DecisionAt.Value,row.RejectionReason);
         else if (row.State != CustomerOrderState.Open || row.DecisionActor is not null || row.DecisionAt is not null || row.RejectionReason is not null) throw new ArgumentException("Invalid customer decision material.");
         var material = new CustomerOrderReadMaterial(new(row.Id),new(row.Company),new(row.Relationship),new(row.Number),Array.AsReadOnly(lines),row.State,acceptance,rejection,new(row.Version));
         CustomerOrderReadMaterialMapper.Restore(material); return material;
