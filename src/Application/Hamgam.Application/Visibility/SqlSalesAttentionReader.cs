@@ -15,7 +15,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Hamgam.Application.Visibility;
 
-public interface IVisibilityAuthorizer { ValueTask<bool> CanReadSalesAttentionAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadCustomerOrdersAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadWarehouseAttentionAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadManagementAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadDeliveryAttentionAsync(IEffectiveContext context,CancellationToken ct); }
+public interface IVisibilityAuthorizer { ValueTask<bool> CanReadSalesAttentionAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadCustomerOrdersAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadWarehouseAttentionAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadManagementAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadDeliveryAttentionAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadOperationsAttentionAsync(IEffectiveContext context,CancellationToken ct); }
 public sealed record VisibilityResult(string Code,object? View=null);
 public sealed record SalesAttentionItem(string Situation,string ObjectType,string ObjectId,string BusinessNumber,string Stage,string Version,string? SalesOrderId,string[] SourceReferences);
 

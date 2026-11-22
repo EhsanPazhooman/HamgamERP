@@ -16,6 +16,7 @@ import {SalesAttention} from './SalesAttention';
 import {WarehouseAttention} from './WarehouseAttention';
 import {ManagementStages} from './ManagementStages';
 import {DeliveryAttention} from './DeliveryAttention';
+import {OperationsAttention} from './OperationsAttention';
 
 export interface OrderReadService {
   customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
@@ -90,6 +91,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
       {reads.commandTransport && <WarehouseAttention send={reads.commandTransport} />}
       {reads.commandTransport && <ManagementStages send={reads.commandTransport} />}
       {reads.commandTransport && <DeliveryAttention send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
+      {reads.commandTransport && <OperationsAttention send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
       <section className="card primary" aria-label="خواندن سفارش‌ها">
         <CheckpointCommands send={reads.commandTransport} commands={reads.commands ?? authorizedCommands} directDraft={directDraft} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />
         {reads.commandTransport && <WorkflowPolicy send={reads.commandTransport} />}
