@@ -40,7 +40,7 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
     resolvePending(stored,stored.recordId);clearResolved(stored,stored.recordId);const next=listPending(stored).find(x=>x.operation==='ShipmentRecord');pending.current=next ?? null;setUncertain(!!next);workflow?.setUncertain(listPending(stored).length?'shipment':null);
   }
   async function run(kind:'read'|'record'|'recover') {
-    if(lock.current || ((uncertain || workflow?.uncertain) && kind!=='recover'))return;
+    if(lock.current || ((uncertain || workflow?.uncertain) && kind==='record'))return;
     let saved:StoredWorkflowPending|null=pending.current;let requestBody='';let target=id;
     if(kind==='record') {
       const time=instant(occurredAt);
@@ -83,7 +83,10 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
         const refresh=await send(`/candidate/checkpoint/fulfillments/${encodeURIComponent(target)}/shipment`,{method:'GET',cache:'no-store'});const latest=await refresh.json();
         if(refresh.ok && latest?.shipment?.id===fact.id && latest.shipment.fulfillmentId===target && typeof latest.shipment.version==='string')currentVersion=latest.shipment.version;
       }catch{/* The original outcome is established; do not use a stale version. */}
-      setShipment(fact);setVersion(currentVersion ?? '');workflow?.update({fulfillmentId:fact.fulfillmentId,fulfillmentVersion:currentVersion,shipmentId:fact.id});
+      setShipment(fact);
+      // A read may help investigate an uncertain operation, but it does not
+      // establish its original outcome or unlock a dependent version chain.
+      if(kind!=='read' || (!uncertain && !workflow?.uncertain)){setVersion(currentVersion ?? '');workflow?.update({fulfillmentId:fact.fulfillmentId,fulfillmentVersion:currentVersion,shipmentId:fact.id});}
       if(kind!=='read'){clearPending();setKey('');}
       setNotice(kind==='recover'?'نتیجه اصلی بازیابی شد.':kind==='record'?'ارسال ثبت شد.':'اطلاعات ارسال دریافت شد.');
       if(kind!=='read' && !currentVersion)setNotice('نتیجه اصلی تأیید شد؛ برای فرمان بعدی نسخه جاری اجرا را دوباره بخوانید.');
@@ -91,9 +94,12 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
     finally {lock.current=false;setBusy(false);}
   }
   if(!grants.has('shipment-record') && !grants.has('shipment-read'))return null;
-  return <section dir="rtl" aria-label="ارسال اختیاری"><h2>ارسال اختیاری</h2><p>ارسال، تحویل موفق یا خروج کالا نیست و برای تحویل الزامی نیست.</p><fieldset disabled={busy || uncertain || !!workflow?.uncertain || !scope}><legend>اطلاعات ارسال</legend>
-    {([['شناسه اجرا',id,setId],['نسخه اجرا',version,setVersion],['کلید درخواست',key,setKey],['شرح حرکت واقعی',movement,setMovement],['حامل (اختیاری)',carrier,setCarrier],['رهگیری (اختیاری)',tracking,setTracking],['مسیر (اختیاری)',route,setRoute],['زمان وقوع ISO 8601 با منطقه زمانی',occurredAt,setOccurredAt]] as const).map(([label,value,setter])=><label key={label}>{label}<input dir="ltr" value={value} onChange={e=>setter(e.target.value)} /></label>)}
-    {grants.has('shipment-record') && <button type="button" onClick={()=>void run('record')}>ثبت ارسال</button>}{grants.has('shipment-read') && <button type="button" onClick={()=>void run('read')}>مشاهده ارسال</button>}</fieldset>
+  return <section dir="rtl" aria-label="ارسال اختیاری"><h2>ارسال اختیاری</h2><p>ارسال، تحویل موفق یا خروج کالا نیست و برای تحویل الزامی نیست.</p>
+    {grants.has('shipment-read') && <fieldset disabled={busy || !scope}><legend>خواندن ارسال</legend><label>شناسه اجرای مورد بررسی<input dir="ltr" value={id} onChange={e=>setId(e.target.value)} /></label><button type="button" disabled={!id} onClick={()=>void run('read')}>مشاهده ارسال</button>{(uncertain || workflow?.uncertain) && <p>خواندن وضعیت، نتیجه نامشخص فرمان را به‌تنهایی تأیید نمی‌کند.</p>}</fieldset>}
+    {grants.has('shipment-record') && <fieldset disabled={busy || uncertain || !!workflow?.uncertain || !scope}><legend>ثبت ارسال</legend>
+    {([['شناسه اجرا',id,setId],['نسخه اجرا',version,setVersion],['کلید درخواست',key,setKey],['شرح حرکت واقعی',movement,setMovement],['حامل (اختیاری)',carrier,setCarrier],['رهگیری (اختیاری)',tracking,setTracking],['مسیر (اختیاری)',route,setRoute],['زمان وقوع ISO 8601 با منطقه زمانی',occurredAt,setOccurredAt]] as const).map(([label,value,setter],index)=><label key={label}>{label}<input dir={index===3 || index===4 || index===6?'auto':'ltr'} value={value} onChange={e=>setter(e.target.value)} /></label>)}
+    <p>زمان را با منطقه زمانی و حداکثر سه رقم اعشار وارد کنید؛ برای نمونه <bdi dir="ltr">2026-11-23T10:30:00+03:30</bdi>.</p>
+    <button type="button" onClick={()=>void run('record')}>ثبت ارسال</button></fieldset>}
     {uncertain && <p role="alert">نتیجه نامشخص است. <button id="shipment-recovery" type="button" disabled={busy} onClick={()=>void run('recover')}>بازیابی نتیجه</button></p>}{notice && <p role="status">{notice}</p>}
     {shipment && <dl className="facts"><div><dt>شناسه ارسال</dt><dd><bdi>{shipment.id}</bdi></dd></div><div><dt>اجرا</dt><dd><bdi>{shipment.fulfillmentId}</bdi></dd></div><div><dt>انبار</dt><dd><bdi>{shipment.warehouseId}</bdi></dd></div><div><dt>حرکت</dt><dd>{shipment.movement}</dd></div><div><dt>حامل</dt><dd>{shipment.carrier ?? 'ثبت نشده'}</dd></div><div><dt>رهگیری</dt><dd>{shipment.tracking ?? 'ثبت نشده'}</dd></div><div><dt>مسیر</dt><dd>{shipment.route ?? 'ثبت نشده'}</dd></div><div><dt>عامل</dt><dd><bdi>{shipment.actorId}</bdi></dd></div><div><dt>زمان وقوع</dt><dd><BusinessTime value={shipment.occurredAt}/></dd></div></dl>}
   </section>;

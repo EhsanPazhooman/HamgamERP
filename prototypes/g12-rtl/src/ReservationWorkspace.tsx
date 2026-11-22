@@ -2,6 +2,8 @@ import {useEffect,useRef,useState} from 'react';
 import {hasWorkflowPending,recoveryDecimal,recoveryFingerprint,useWorkflow,type StoredWorkflowPending} from './workflow';
 import {listPending,registerPending,resolvePending,clearResolved} from './PendingOperationRegistryV2';
 import {usePendingSelection} from './usePendingSelection';
+import {BusinessQuantity} from './BusinessQuantity';
+import {BusinessTime} from './BusinessTime';
 
 type Transport=(path:string,init:RequestInit)=>Promise<Response>;
 type Pending={path:string;recovery:string;body:string;kind:'reservation'|'policy'};
@@ -14,14 +16,14 @@ async function reservationFingerprint(x:ReservationEvidence):Promise<string>{con
 type Stock={onHand:Amount;activeReserved:Amount;reservable:Amount;reservations:Reservation[]};
 type Policy={revision:number;policy:string;history:{revision:number;policy:string;actorId:string;occurredAt:string}[]};
 const messages:Record<string,string>={Unauthorized:'مجوز این عملیات را ندارید.',NotFound:'رکورد یافت نشد یا مجوز مشاهده ندارید.',BusinessPrecondition:'شرایط رزرو یا مقدار درخواستی معتبر نیست.',StaleConflict:'نسخه تغییر کرده است؛ اطلاعات را دوباره بخوانید.',IdempotencyConflict:'کلید درخواست برای عملیات دیگری استفاده شده است.',UnknownOutcome:'نتیجه نامشخص است؛ نتیجه را بازیابی کنید.',TechnicalFailure:'سرویس در دسترس نیست.',InvalidInput:'اطلاعات وارد شده معتبر نیست.'};
-const quantity=(a:Amount)=>`${a.amount} ${a.uom}`;
+const quantity=(a:Amount)=><><BusinessQuantity value={a.amount}/> <bdi>{a.uom}</bdi></>;
 const policyName=(s:string)=>s==='Required'?'الزامی':s==='Optional'?'اختیاری':s;
 
 function ReservationDetails({value}:{value:Reservation}) {
   return <article><h3>رزرو <bdi>{value.id}</bdi></h3><p>اجرا: <bdi>{value.fulfillmentId}</bdi> · خط: <bdi>{value.lineId}</bdi> · کالا: <bdi>{value.goodId}</bdi> · انبار: <bdi>{value.warehouseId}</bdi></p>
-    <dl className="facts"><div><dt>رزرو اولیه</dt><dd><bdi>{quantity(value.original)}</bdi></dd></div><div><dt>مصرف‌شده</dt><dd><bdi>{quantity(value.consumed)}</bdi></dd></div><div><dt>آزادشده</dt><dd><bdi>{quantity(value.released)}</bdi></dd></div><div><dt>باقیمانده فعال</dt><dd><bdi>{quantity(value.remaining)}</bdi></dd></div></dl>
-    <p>ثبت‌کننده: <bdi>{value.createdBy}</bdi> · زمان: <bdi>{value.createdAt}</bdi> · نسخه: <bdi>{value.version}</bdi></p>
-    <h4>تاریخچه تغییر مقدار</h4>{value.history.length===0?<p>هنوز مصرف یا آزادسازی ثبت نشده است.</p>:<ol>{value.history.map((event,index)=><li key={index}>{event.kind==='Consumed'?'مصرف':'آزادسازی'}: <bdi>{quantity(event.quantity)}</bdi> · عامل: <bdi>{event.actorId}</bdi> · زمان: <bdi>{event.at}</bdi>{event.departureId && <> · خروج: <bdi>{event.departureId}</bdi></>}</li>)}</ol>}
+    <dl className="facts"><div><dt>رزرو اولیه</dt><dd>{quantity(value.original)}</dd></div><div><dt>مصرف‌شده</dt><dd>{quantity(value.consumed)}</dd></div><div><dt>آزادشده</dt><dd>{quantity(value.released)}</dd></div><div><dt>باقیمانده فعال</dt><dd>{quantity(value.remaining)}</dd></div></dl>
+    <p>ثبت‌کننده: <bdi>{value.createdBy}</bdi> · زمان: <BusinessTime value={value.createdAt}/> · نسخه: <bdi>{value.version}</bdi></p>
+    <h4>تاریخچه تغییر مقدار</h4>{value.history.length===0?<p>هنوز مصرف یا آزادسازی ثبت نشده است.</p>:<ol>{value.history.map((event,index)=><li key={index}>{event.kind==='Consumed'?'مصرف':event.kind==='Released'?'آزادسازی':event.kind}: {quantity(event.quantity)} · عامل: <bdi>{event.actorId}</bdi> · زمان: <BusinessTime value={event.at}/>{event.departureId && <> · خروج: <bdi>{event.departureId}</bdi></>}</li>)}</ol>}
   </article>;
 }
 
@@ -100,7 +102,7 @@ export function ReservationWorkspace({send}:{send:Transport}) {
     {uncertain && <div role="alert">نتیجه درخواست نامشخص است. <button id="reservation-recovery" type="button" disabled={busy || (!pending.current && !durable.current)} onClick={()=>durable.current?void executeReservation('recover'):pending.current && void execute(pending.current,true)}>بازیابی نتیجه</button></div>}
     {message && <p role="status">{message}</p>}
     {reservation && <ReservationDetails value={reservation} />}
-    {stock && <section><h3>موجودی انبار</h3><dl className="facts"><div><dt>موجودی فیزیکی</dt><dd><bdi>{quantity(stock.onHand)}</bdi></dd></div><div><dt>رزرو فعال</dt><dd><bdi>{quantity(stock.activeReserved)}</bdi></dd></div><div><dt>قابل رزرو</dt><dd><bdi>{quantity(stock.reservable)}</bdi></dd></div></dl>{stock.reservations.map(x=><ReservationDetails key={x.id} value={x} />)}</section>}
-    {policyView && <section><h3>سیاست کنونی: {policyName(policyView.policy)}</h3><p>نسخه: <bdi>{policyView.revision}</bdi></p><h4>تاریخچه سیاست</h4>{policyView.history.length===0?<p>سیاست پیش‌فرض اختیاری است.</p>:<ol>{policyView.history.map(event=><li key={event.revision}>نسخه {event.revision}: {policyName(event.policy)} · عامل: <bdi>{event.actorId}</bdi> · زمان: <bdi>{event.occurredAt}</bdi></li>)}</ol>}</section>}
+    {stock && <section><h3>موجودی انبار</h3><dl className="facts"><div><dt>موجودی فیزیکی</dt><dd>{quantity(stock.onHand)}</dd></div><div><dt>رزرو فعال</dt><dd>{quantity(stock.activeReserved)}</dd></div><div><dt>قابل رزرو</dt><dd>{quantity(stock.reservable)}</dd></div></dl>{stock.reservations.map(x=><ReservationDetails key={x.id} value={x} />)}</section>}
+    {policyView && <section><h3>سیاست کنونی: {policyName(policyView.policy)}</h3><p>نسخه: <bdi>{policyView.revision}</bdi></p><h4>تاریخچه سیاست</h4>{policyView.history.length===0?<p>سیاست پیش‌فرض اختیاری است.</p>:<ol>{policyView.history.map(event=><li key={event.revision}>نسخه {event.revision}: {policyName(event.policy)} · عامل: <bdi>{event.actorId}</bdi> · زمان: <BusinessTime value={event.occurredAt}/></li>)}</ol>}</section>}
   </section>;
 }
