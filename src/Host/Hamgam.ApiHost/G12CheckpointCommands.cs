@@ -32,6 +32,7 @@ public sealed record SalesTerminationRequest(string LineId,string ExpectedVersio
 public sealed record SalesFinalizationRequest(string ExpectedVersion,string IdempotencyKey,string Action,string? Reason);
 public sealed record SalesOutcomeRecoveryRequest(string IdempotencyKey,string? Action);
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
+public sealed record CorrelatedSalesPriceRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string? Amount,string? Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
 public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
 public sealed record CorrelatedDestinationRequest(string ExpectedVersion,string IdempotencyKey,string Context,string Locality,string FullAddress);
@@ -378,6 +379,16 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<RecoverSalesCommitment>(); if(service is null) return Result("TechnicalFailure");
         try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order?.Commitment?.Party is null || r.Version is null?null:CommittedResult(r.Order,r.Version,r.Replayed)); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    private IActionResult PriceReplayResponse(SqlSalesPriceRecovery.Result r)=>Result(r.Code,r.Code!="Success" || r.Order is null || r.Version is null || r.OriginalRequest is null?null:new {id=r.Order.Id.Value,actorId=r.ActorId,version=r.Version,replayed=r.Replayed,originalRequest=r.OriginalRequest});
+    [HttpPost("sales-orders/{id}/line-price-correlated")]
+    public async Task<IActionResult> CorrelatedPrice(string id,CorrelatedSalesPriceRequest request,CancellationToken ct) {
+        if(!await HasContext(ct))return Result("ContextUnavailable");var service=services.GetService<SqlSalesPriceRecovery>();if(service is null)return Result("TechnicalFailure");
+        try {if((request.Amount is null)!=(request.Currency is null))return Result("InvalidInput");var price=request.Amount is null?null:new MonetaryAmount(decimal.Parse(request.Amount,NumberStyles.AllowLeadingSign|NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new CurrencyId(request.Currency!));return PriceReplayResponse(await service.ExecuteAsync(new(id),new(request.ExpectedVersion),new(request.LineId),price,request.IdempotencyKey,ct));}catch(Exception e) when(Invalid(e)){return Result("InvalidInput");}
+    }
+    [HttpPost("sales-orders/{id}/recover-line-price-key")]
+    public async Task<IActionResult> RecoverPriceKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct) {
+        if(!await HasContext(ct))return Result("ContextUnavailable");var service=services.GetService<SqlSalesPriceRecovery>();if(service is null)return Result("TechnicalFailure");try{return PriceReplayResponse(await service.RecoverAsync(new(id),request.IdempotencyKey,ct));}catch(Exception e) when(Invalid(e)){return Result("InvalidInput");}
     }
     [HttpPost("sales-orders/{id}/line-price")]
     public async Task<IActionResult> SetPrice(string id,SalesPriceRequest request,CancellationToken ct)

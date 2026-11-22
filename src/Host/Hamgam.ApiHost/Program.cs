@@ -72,6 +72,7 @@ builder.Services.AddScoped<SqlSalesDraftReferenceValidator>();
 builder.Services.AddScoped<ISalesDraftReferenceValidator>(services => services.GetRequiredService<SqlSalesDraftReferenceValidator>());
 builder.Services.AddScoped<ISalesMaterialTransactionGuard>(services => services.GetRequiredService<SqlSalesDraftReferenceValidator>());
 builder.Services.AddScoped<SqlSalesDraftStore>();
+builder.Services.AddScoped(s=>new SqlSalesPriceRecovery(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<ISalesDraftAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped(s=>new SqlSalesOrderAttentionReader(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<ISalesDraftAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped<SqlSalesDraftBinding>();
 if(builder.Environment.IsDevelopment())
@@ -354,6 +355,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.Derive(id,request,ct)));
         if(deriveEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/recover-derivation",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDerivation(id,request,ct)));
+        if(priceEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/line-price-correlated",async (HttpContext http,string id,CorrelatedSalesPriceRequest request,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";return await AuthenticatedCommand(http,ct,c=>c.CorrelatedPrice(id,request,ct));});
+        if(priceEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-line-price-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";return await AuthenticatedCommand(http,ct,c=>c.RecoverPriceKey(id,request,ct));});
         if(priceEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/line-price",async (HttpContext http,string id,SalesPriceRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.SetPrice(id,request,ct)));
         if(priceEnabled) {
