@@ -9,7 +9,7 @@ import {CustomerRejection} from './CustomerRejection';
 import {RelationshipLifecycle} from './RelationshipLifecycle';
 import {SalesTermination} from './SalesTermination';
 import {SalesFinalization} from './SalesFinalization';
-import {WorkflowContext,type Workflow} from './workflow';
+import {WorkflowContext,hasWorkflowPending,type Workflow} from './workflow';
 import {WorkflowPolicy} from './WorkflowPolicy';
 import {WorkflowDecisions} from './WorkflowDecisions';
 
@@ -33,7 +33,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
   const [loading,setLoading]=useState(false); const [error,setError]=useState<ErrorCode|null>(null);
   const [authorizedCommands,setAuthorizedCommands]=useState<CheckpointCommandService|undefined>(undefined);
   const [directDraft,setDirectDraft]=useState<{id:string;version:string}|null>(null);
-  const [workflow,setWorkflow]=useState<Workflow>({}); const [uncertainOwner,setUncertainOwner]=useState<string|null>(null);
+  const [workflow,setWorkflow]=useState<Workflow>({}); const [uncertainOwner,setUncertainOwner]=useState<string|null>(()=>hasWorkflowPending()?'workflow-decision':null);
   const request=useRef<AbortController|null>(null);
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{ let active=true;setAuthorizedCommands(undefined);

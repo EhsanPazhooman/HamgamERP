@@ -272,7 +272,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                     if(await shipment.CanReadAsync(context,ct)) actions.Add("shipment-read");
                 }
                 if(deliveryEnabled && await http.RequestServices.GetRequiredService<IDeliveryAuthorizer>().CanDeliverAsync(context,ct)) actions.Add("deliver");
-                return Results.Ok(new { companyId=context.Company!.Value,actions });
+                return Results.Ok(new { companyId=context.Company!.Value,actorId=context.Actor!.Value,actions });
             } catch(OperationCanceledException) { throw; } catch(Exception) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
         });
         if(orderReadEnabled) {
