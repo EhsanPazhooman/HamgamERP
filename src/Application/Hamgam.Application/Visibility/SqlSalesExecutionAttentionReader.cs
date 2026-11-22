@@ -33,9 +33,11 @@ public sealed class SqlSalesExecutionAttentionReader(SqlFulfillmentProgressReade
             if(lines.Any(x=>Number(x,"remaining")>0))Add("UnresolvedRemaining","SalesOrder",id,[id]);
             if(lines.Length>0 && lines.All(x=>Number(x,"delivered")==Number(x,"committed")))Add("FullyFulfilled","SalesOrder",id,[id]);
             else if(lines.Any(x=>Number(x,"delivered")>0))Add("PartiallyFulfilled","SalesOrder",id,[id]);
-            var final=data.GetProperty("finalization");if(final.ValueKind==JsonValueKind.Object){var state=final.GetProperty("state").GetString();if(state=="Cancelled")Add("Cancelled","SalesOrder",id,[id]);if(state=="Closed" && lines.Any(x=>Number(x,"terminated")>0))Add("ClosedWithExplicitTermination","SalesOrder",id,[id]);}
+            var final=data.GetProperty("finalization");if(final.ValueKind==JsonValueKind.Object){var state=final.GetProperty("state").GetString();if(state=="Cancelled")Add("Cancelled","SalesOrder",id,[id]);if(state=="Closed"){Add("Closed","SalesOrder",id,[id]);if(lines.Any(x=>Number(x,"terminated")>0))Add("ClosedWithExplicitTermination","SalesOrder",id,[id]);}}
             foreach(var fulfillment in fulfillments) {
                 var fulfillmentId=fulfillment.GetProperty("id").GetString()!;var state=fulfillment.GetProperty("state").GetString();var executionLines=fulfillment.GetProperty("lines").EnumerateArray().ToArray();var open=state is "Planned" or "InProgress";
+                var shipment=fulfillment.GetProperty("shipment");if(fulfillment.GetProperty("shipmentVisible").GetBoolean() && shipment.ValueKind==JsonValueKind.Object)Add("Shipped","Fulfillment",fulfillmentId,[id,fulfillmentId,shipment.GetProperty("id").GetString()!]);
+                var delivery=fulfillment.GetProperty("delivery");if(delivery.ValueKind==JsonValueKind.Object)Add("SuccessfullyDelivered","Fulfillment",fulfillmentId,[id,fulfillmentId,delivery.GetProperty("id").GetString()!,delivery.GetProperty("documentId").GetString()!]);
                 if(open)Add("OpenFulfillment","Fulfillment",fulfillmentId,[id,fulfillmentId]);
                 if(open && executionLines.Any(x=>Number(x,"departed")>0) && executionLines.Any(x=>Number(x,"undeparted")>0))Add("PartialDeparture","Fulfillment",fulfillmentId,[id,fulfillmentId]);
                 if(open && executionLines.Length>0 && executionLines.All(x=>x.GetProperty("physicalComplete").GetBoolean()) && fulfillment.GetProperty("delivery").ValueKind==JsonValueKind.Null)Add("DepartedButUndelivered","Fulfillment",fulfillmentId,[id,fulfillmentId]);
