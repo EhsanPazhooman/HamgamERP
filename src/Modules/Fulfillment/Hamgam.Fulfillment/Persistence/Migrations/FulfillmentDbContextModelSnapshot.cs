@@ -276,6 +276,61 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
                     b.ToTable("DestinationHistory", "fulfillment");
                 });
 
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDestinationRequestRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<byte[]>("Actor")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("CurrentAddress")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("CurrentContext")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("FulfillmentId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<int?>("HistoryPosition")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("PreviousAddress")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("PreviousContext")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("RequestBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("ResultVersion")
+                        .IsRequired()
+                        .HasColumnType("binary(8)");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.HasIndex("FulfillmentId");
+
+                    b.ToTable("DestinationRequests", "fulfillment");
+                });
+
             modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentNumberCounterRow", b =>
                 {
                     b.Property<byte[]>("Company")
@@ -551,6 +606,15 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDestinationHistoryRow", b =>
+                {
+                    b.HasOne("Hamgam.Fulfillment.Persistence.FulfillmentPlanRow", null)
+                        .WithMany()
+                        .HasForeignKey("FulfillmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.FulfillmentDestinationRequestRow", b =>
                 {
                     b.HasOne("Hamgam.Fulfillment.Persistence.FulfillmentPlanRow", null)
                         .WithMany()

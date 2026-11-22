@@ -77,6 +77,27 @@ public sealed class ChangeFulfillmentDestination(IEffectiveContextAccessor? cont
         catch(OperationCanceledException) { throw; }
         catch(Exception) { return new(PlanFulfillmentCode.UnknownOutcome); }
     }
+    public async Task<DestinationReplayResult> ExecuteCorrelatedAsync(FulfillmentId? id,FulfillmentVersion? version,FulfillmentDestination? destination,string? key,CancellationToken ct=default)
+    {
+        try { var context=contexts is null?null:await contexts.GetAsync(ct);
+            if(context?.Actor is null || context.Company is null)return new(SqlPlanStatus.ContextUnavailable);
+            if(authorizer is null || !await authorizer.CanChangeDestinationAsync(context,ct))return new(SqlPlanStatus.Unauthorized);
+            if(id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || destination is null || string.IsNullOrWhiteSpace(key) || key.Length>200)return new(SqlPlanStatus.InvalidInput);
+            if(store is null || completeness is null)return new(SqlPlanStatus.TechnicalFailure);
+            if(await completeness.IsCompleteAsync(destination,ct)!=true)return new(SqlPlanStatus.InvalidInput);
+            return await store.ChangeDestinationCorrelatedAsync(context.Company,id,version.OpaqueValue,destination,context.Actor,key,clock.GetUtcNow(),ct);
+        } catch(OperationCanceledException){throw;} catch(Exception){return new(SqlPlanStatus.UnknownOutcome);}
+    }
+    public async Task<DestinationReplayResult> RecoverCorrelatedAsync(FulfillmentId? id,string? key,CancellationToken ct=default)
+    {
+        try {var context=contexts is null?null:await contexts.GetAsync(ct);
+            if(context?.Actor is null || context.Company is null)return new(SqlPlanStatus.ContextUnavailable);
+            if(authorizer is null || !await authorizer.CanChangeDestinationAsync(context,ct))return new(SqlPlanStatus.Unauthorized);
+            if(id is null || string.IsNullOrWhiteSpace(key) || key.Length>200)return new(SqlPlanStatus.InvalidInput);
+            if(store is null)return new(SqlPlanStatus.TechnicalFailure);
+            return await store.RecoverDestinationAsync(context.Company,context.Actor,id,key,ct);
+        } catch(OperationCanceledException){throw;} catch(Exception){return new(SqlPlanStatus.UnknownOutcome);}
+    }
     public async ValueTask<PlanFulfillmentResult> RecoverAsync(FulfillmentId? id,FulfillmentDestination? expected,CancellationToken ct=default)
     {
         if(contexts is null) return new(PlanFulfillmentCode.ContextUnavailable);

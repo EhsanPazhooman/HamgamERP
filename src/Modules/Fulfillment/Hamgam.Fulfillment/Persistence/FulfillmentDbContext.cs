@@ -15,6 +15,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
     internal DbSet<FulfillmentNumberCounterRow> NumberCounters => Set<FulfillmentNumberCounterRow>();
     internal DbSet<DeliveryDocumentNumberCounterRow> DocumentNumberCounters => Set<DeliveryDocumentNumberCounterRow>();
     internal DbSet<FulfillmentWarehouseHistoryRow> WarehouseHistory => Set<FulfillmentWarehouseHistoryRow>();
+    internal DbSet<FulfillmentDestinationRequestRow> DestinationRequests => Set<FulfillmentDestinationRequestRow>();
     internal DbSet<FulfillmentDestinationHistoryRow> DestinationHistory => Set<FulfillmentDestinationHistoryRow>();
     internal DbSet<FulfillmentCancellationRow> Cancellations => Set<FulfillmentCancellationRow>();
     internal DbSet<FulfillmentDeliveryRow> Deliveries => Set<FulfillmentDeliveryRow>();
@@ -63,6 +64,12 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         destination.HasKey(x=>new { x.FulfillmentId,x.Position }); destination.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)");
         destination.Property(x=>x.CurrentContext).IsRequired(); destination.Property(x=>x.CurrentAddress).IsRequired(); destination.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired();
         destination.HasOne<FulfillmentPlanRow>().WithMany().HasForeignKey(x=>x.FulfillmentId).OnDelete(DeleteBehavior.Restrict);
+        var destinationRequest=modelBuilder.Entity<FulfillmentDestinationRequestRow>(); destinationRequest.ToTable("DestinationRequests");
+        destinationRequest.HasKey(x=>new { x.Company,x.KeyHash }); destinationRequest.Property(x=>x.Company).HasColumnType("varbinary(258)"); destinationRequest.Property(x=>x.KeyHash).HasColumnType("binary(32)");
+        destinationRequest.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired(); destinationRequest.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)").IsRequired();
+        destinationRequest.Property(x=>x.KeyBytes).IsRequired(); destinationRequest.Property(x=>x.RequestBytes).IsRequired(); destinationRequest.Property(x=>x.ResultVersion).HasColumnType("binary(8)").IsRequired();
+        destinationRequest.Property(x=>x.CurrentContext).IsRequired(); destinationRequest.Property(x=>x.CurrentAddress).IsRequired();
+        destinationRequest.HasOne<FulfillmentPlanRow>().WithMany().HasForeignKey(x=>x.FulfillmentId).OnDelete(DeleteBehavior.Restrict);
         var cancellation=modelBuilder.Entity<FulfillmentCancellationRow>(); cancellation.ToTable("CancellationFacts"); cancellation.HasKey(x=>x.FulfillmentId);
         cancellation.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)"); cancellation.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired(); cancellation.Property(x=>x.Reason).IsRequired();
         cancellation.HasOne<FulfillmentPlanRow>().WithOne().HasForeignKey<FulfillmentCancellationRow>(x=>x.FulfillmentId).OnDelete(DeleteBehavior.Restrict);
@@ -112,6 +119,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         if(ChangeTracker.Entries<DeliveryDocumentNumberCounterRow>().Any(e=>e.State==EntityState.Deleted || (e.State==EntityState.Modified && e.Property(x=>x.LastNumber).CurrentValue<=e.Property(x=>x.LastNumber).OriginalValue)))
             throw new InvalidOperationException("Delivery Document number counters cannot decrease or be deleted.");
         if(ChangeTracker.Entries<FulfillmentWarehouseHistoryRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Warehouse history is immutable.");
+        if(ChangeTracker.Entries<FulfillmentDestinationRequestRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Destination request outcomes are immutable.");
         if(ChangeTracker.Entries<FulfillmentDestinationHistoryRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Destination history is immutable.");
         if(ChangeTracker.Entries<FulfillmentCancellationRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Cancellation facts are immutable.");
         if(ChangeTracker.Entries<FulfillmentDeliveryRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted) || ChangeTracker.Entries<FulfillmentDeliveryLineRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Delivery facts are immutable.");
@@ -137,3 +145,5 @@ internal sealed class FulfillmentDeliveryLineRow { public byte[] DeliveryId {get
 internal sealed class FulfillmentShipmentRow { public byte[] Id {get;set;}=[]; public byte[] Company {get;set;}=[]; public byte[] FulfillmentId {get;set;}=[]; public byte[] Warehouse {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset OccurredAt {get;set;} public string Movement {get;set;}=""; public string? Carrier {get;set;} public string? Tracking {get;set;} public string? Route {get;set;} }
 internal sealed class FulfillmentShipmentRequestRow { public byte[] Company {get;set;}=[]; public byte[] KeyHash {get;set;}=[]; public byte[] KeyBytes {get;set;}=[]; public byte[] RequestBytes {get;set;}=[]; public byte[] ShipmentId {get;set;}=[]; public byte[] ResultVersion {get;set;}=[]; }
 internal sealed class FulfillmentCancellationRequestRow { public byte[] Company {get;set;}=[]; public byte[] KeyHash {get;set;}=[]; public byte[] KeyBytes {get;set;}=[]; public byte[] RequestBytes {get;set;}=[]; public byte[] FulfillmentId {get;set;}=[]; public byte[] ResultVersion {get;set;}=[]; }
+
+internal sealed class FulfillmentDestinationRequestRow { public byte[] Company {get;set;}=[]; public byte[] KeyHash {get;set;}=[]; public byte[] KeyBytes {get;set;}=[]; public byte[] Actor {get;set;}=[]; public byte[] FulfillmentId {get;set;}=[]; public byte[] RequestBytes {get;set;}=[]; public byte[] ResultVersion {get;set;}=[]; public byte[]? PreviousContext {get;set;} public byte[]? PreviousAddress {get;set;} public byte[] CurrentContext {get;set;}=[]; public byte[] CurrentAddress {get;set;}=[]; public int? HistoryPosition {get;set;} public DateTimeOffset RecordedAt {get;set;} }

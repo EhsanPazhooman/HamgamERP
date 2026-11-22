@@ -17,9 +17,10 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Hamgam.Fulfillment.Persistence;
 
-public enum SqlPlanStatus { Success, NotFound, Stale, Rejected, TechnicalFailure, UnknownOutcome, CorrelationConflict }
+public enum SqlPlanStatus { Success, NotFound, Stale, Rejected, TechnicalFailure, UnknownOutcome, CorrelationConflict, Unauthorized, InvalidInput, ContextUnavailable }
 public enum FulfillmentStoredState { Planned, InProgress, Completed, Cancelled }
 public sealed record SqlPlanResult(SqlPlanStatus Status, PlannedFulfillment? Plan=null, string? Version=null, FulfillmentStoredState? State=null, bool Replayed=false);
+public sealed record DestinationReplayResult(SqlPlanStatus Status,string? FulfillmentId=null,string? ActorId=null,string? ExpectedVersion=null,string? ResultVersion=null,byte[]? Context=null,byte[]? Address=null,byte[]? PreviousContext=null,byte[]? PreviousAddress=null,int? HistoryPosition=null,DateTimeOffset? RecordedAt=null,bool Replayed=false);
 public sealed record FulfillmentCreateCorrelation(byte[] KeyBytes,byte[] RequestBytes);
 public sealed record FulfillmentPlanCreation(PlannedFulfillment Plan, byte[] NumberKeyHash);
 public sealed record FulfillmentNumberAllocation(FulfillmentBusinessNumber Number,byte[] NumberKeyHash);
@@ -363,6 +364,59 @@ public sealed partial class SqlFulfillmentPlanStore(FulfillmentDbContext db)
         catch(OperationCanceledException) when(!committing) { throw; }
         catch(Exception) { return new(committing?SqlPlanStatus.UnknownOutcome:SqlPlanStatus.TechnicalFailure); }
         finally { db.ChangeTracker.Clear(); }
+    }
+    // Key bytes include the trusted Actor. The canonical request is a fixed-order
+    // array of versioned strings, not serialization of an arbitrary JSON object.
+    private static byte[] DestinationKey(ActorId actor,string key)=>JsonSerializer.SerializeToUtf8Bytes(new[] { "destination-key-v1",actor.Value,key });
+    private static byte[] DestinationRequest(FulfillmentId id,string version,FulfillmentDestination destination)=>JsonSerializer.SerializeToUtf8Bytes(new[] { "destination-request-v1",id.Value,version,Convert.ToBase64String(destination.Context.ToArray()),Convert.ToBase64String(destination.Address.ToArray()) });
+    private static DestinationReplayResult DestinationOutcome(FulfillmentDestinationRequestRow row,bool replayed)
+    {
+        var request=JsonSerializer.Deserialize<string[]>(row.RequestBytes);
+        if(request is not { Length:5 } || request[0]!="destination-request-v1" || row.ResultVersion.Length!=8 || request[1]!=Unkey(row.FulfillmentId) || request[3]!=Convert.ToBase64String(row.CurrentContext) || request[4]!=Convert.ToBase64String(row.CurrentAddress)) throw new InvalidOperationException("Invalid destination outcome.");
+        return new(SqlPlanStatus.Success,request[1],Unkey(row.Actor),request[2],Convert.ToBase64String(row.ResultVersion),row.CurrentContext,row.CurrentAddress,row.PreviousContext,row.PreviousAddress,row.HistoryPosition,row.RecordedAt,replayed);
+    }
+    public async Task<DestinationReplayResult> RecoverDestinationAsync(CompanyId company,ActorId actor,FulfillmentId id,string requestKey,CancellationToken ct=default)
+    {
+        try { var keyBytes=DestinationKey(actor,requestKey);var owner=Key(company.Value);var hash=SHA256.HashData(keyBytes);
+            var row=await db.DestinationRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
+            if(row is null) return new(SqlPlanStatus.UnknownOutcome);
+            if(!row.KeyBytes.SequenceEqual(keyBytes) || !row.Actor.SequenceEqual(Key(actor.Value)) || !row.FulfillmentId.SequenceEqual(Key(id.Value))) return new(SqlPlanStatus.UnknownOutcome);
+            return DestinationOutcome(row,true);
+        } catch(OperationCanceledException) { throw; } catch(Exception) { return new(SqlPlanStatus.UnknownOutcome); }
+    }
+    public async Task<DestinationReplayResult> ChangeDestinationCorrelatedAsync(CompanyId company,FulfillmentId id,string version,FulfillmentDestination destination,ActorId actor,string requestKey,DateTimeOffset at,CancellationToken ct=default)
+    {
+        EnsureClean();var committing=false;
+        try {
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            var keyBytes=DestinationKey(actor,requestKey);var request=DestinationRequest(id,version,destination);var hash=SHA256.HashData(keyBytes);var owner=Key(company.Value);var key=Key(id.Value);
+            // Serializable range lock makes the absence of this key stable until commit.
+            var existing=await db.DestinationRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
+            if(existing is not null) {
+                if(!existing.KeyBytes.SequenceEqual(keyBytes) || !existing.RequestBytes.SequenceEqual(request) || !existing.Actor.SequenceEqual(Key(actor.Value)) || !existing.FulfillmentId.SequenceEqual(key)) return new(SqlPlanStatus.CorrelationConflict);
+                return DestinationOutcome(existing,true);
+            }
+            var header=await LoadForUpdateAsync(owner,key,ct);if(header is null)return new(SqlPlanStatus.NotFound);
+            await LockSourceAsync(company,Unkey(header.SalesOrderId),ct);
+            if(header.Version is not {Length:8})throw new InvalidOperationException("Invalid fulfillment version.");
+            if(!StringComparer.Ordinal.Equals(Convert.ToBase64String(header.Version),version))return new(SqlPlanStatus.Stale);
+            if(header.State!=0)return new(SqlPlanStatus.Rejected);
+            await using(var command=tx.GetDbTransaction().Connection!.CreateCommand()) {
+                command.Transaction=tx.GetDbTransaction();command.CommandText="SELECT TOP (1) 1 FROM [inventory].[StockDepartures] WITH (HOLDLOCK) WHERE [Company]=@company AND [Fulfillment]=@fulfillment";
+                var cp=command.CreateParameter();cp.ParameterName="@company";cp.Value=owner;command.Parameters.Add(cp);var fp=command.CreateParameter();fp.ParameterName="@fulfillment";fp.Value=key;command.Parameters.Add(fp);
+                if(await command.ExecuteScalarAsync(ct) is not null)return new(SqlPlanStatus.Rejected);
+            }
+            var lines=await db.PlanLines.AsNoTracking().Where(x=>x.FulfillmentId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
+            var warehouses=await db.WarehouseHistory.AsNoTracking().Where(x=>x.FulfillmentId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
+            var history=await db.DestinationHistory.AsNoTracking().Where(x=>x.FulfillmentId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
+            var cancellation=await db.Cancellations.AsNoTracking().SingleOrDefaultAsync(x=>x.FulfillmentId==key,ct);
+            var before=Restore(header,lines,warehouses,history,cancellation).Plan!;var after=before.ChangeDestination(destination,actor,at);int? position=null;
+            if(after.DestinationHistory.Count>history.Length) {position=history.Length;db.DestinationHistory.Add(DestinationRow(key,after.DestinationHistory[^1],history.Length));header.DestinationContext=destination.Context.ToArray();header.Destination=destination.Address.ToArray();}
+            else db.Entry(header).Property(x=>x.Destination).IsModified=true;
+            await db.SaveChangesAsync(ct);var saved=await ReadInsideAsync(company,id,ct);if(!Same(after,saved.Plan) || saved.Version is null)throw new InvalidOperationException("Inconsistent destination readback.");
+            var row=new FulfillmentDestinationRequestRow {Company=owner,KeyHash=hash,KeyBytes=keyBytes,Actor=Key(actor.Value),FulfillmentId=key,RequestBytes=request,ResultVersion=Convert.FromBase64String(saved.Version),PreviousContext=before.Destination?.Context.ToArray(),PreviousAddress=before.Destination?.Address.ToArray(),CurrentContext=destination.Context.ToArray(),CurrentAddress=destination.Address.ToArray(),HistoryPosition=position,RecordedAt=at};
+            db.DestinationRequests.Add(row);await db.SaveChangesAsync(ct);var outcome=DestinationOutcome(row,false);committing=true;await tx.CommitAsync(ct);return outcome;
+        } catch(DbUpdateConcurrencyException) when(!committing) {return new(SqlPlanStatus.Stale);} catch(OperationCanceledException) when(!committing) {throw;} catch(Exception) {return new(committing?SqlPlanStatus.UnknownOutcome:SqlPlanStatus.TechnicalFailure);} finally {db.ChangeTracker.Clear();}
     }
     public async Task<SqlPlanResult> ChangeDestinationAsync(CompanyId company,FulfillmentId id,string version,FulfillmentDestination destination,ActorId actor,DateTimeOffset at,CancellationToken ct=default)
     {

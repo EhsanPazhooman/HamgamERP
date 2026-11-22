@@ -8,6 +8,7 @@ using Hamgam.Application.Sales;
 using Hamgam.Application.Security;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Domain;
+using Hamgam.Fulfillment.Persistence;
 using Hamgam.Inventory.Domain;
 using Hamgam.Inventory.Persistence;
 using Hamgam.Party.Domain;
@@ -33,6 +34,7 @@ public sealed record SalesOutcomeRecoveryRequest(string IdempotencyKey,string? A
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
 public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
+public sealed record CorrelatedDestinationRequest(string ExpectedVersion,string IdempotencyKey,string Context,string Locality,string FullAddress);
 public sealed record DepartureReservationRequest(string ReservationId,string Amount,string Uom);
 public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt,DepartureReservationRequest[]? Reservations=null);
 public sealed record DeliveryRequest(string ExpectedVersion,string IdempotencyKey,string Receiver,DateTimeOffset OccurredAt);
@@ -414,6 +416,27 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null || saved is null?null:new { id=r.Fulfillment.Id.Value,version=r.Version.OpaqueValue,
                 destination=new { contextBase64=Convert.ToBase64String(saved.Context.ToArray()),addressBase64=Convert.ToBase64String(saved.Address.ToArray()) } }); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    private IActionResult DestinationReplayResponse(DestinationReplayResult r) {
+        var code=r.Status switch {SqlPlanStatus.Success=>"Success",SqlPlanStatus.Stale=>"StaleConflict",SqlPlanStatus.Rejected=>"BusinessPrecondition",SqlPlanStatus.CorrelationConflict=>"IdempotencyConflict",_=>r.Status.ToString()};
+        return Result(code,r.Status!=SqlPlanStatus.Success || r.Context is null || r.Address is null?null:new {id=r.FulfillmentId,actorId=r.ActorId,expectedVersion=r.ExpectedVersion,version=r.ResultVersion,replayed=r.Replayed,recordedAt=r.RecordedAt,historyPosition=r.HistoryPosition,destination=new {contextBase64=Convert.ToBase64String(r.Context),addressBase64=Convert.ToBase64String(r.Address)},previous=r.PreviousContext is null || r.PreviousAddress is null?null:new {contextBase64=Convert.ToBase64String(r.PreviousContext),addressBase64=Convert.ToBase64String(r.PreviousAddress)}});
+    }
+    [HttpPost("fulfillments/{id}/destination-correlated")]
+    public async Task<IActionResult> CorrelatedDestination(string id,CorrelatedDestinationRequest request,CancellationToken ct) {
+        if(!await HasContext(ct))return Result("ContextUnavailable");var service=services.GetService<ChangeFulfillmentDestination>();if(service is null)return Result("TechnicalFailure");
+        try {return DestinationReplayResponse(await service.ExecuteCorrelatedAsync(new(id),new(request.ExpectedVersion),CheckpointDestinationSnapshot.Create(request.Context,request.Locality,request.FullAddress),request.IdempotencyKey,ct));}catch(Exception e) when(Invalid(e)){return Result("InvalidInput");}
+    }
+    [HttpGet("fulfillments/{id}/destination-history")]
+    public async Task<IActionResult> DestinationHistory(string id,CancellationToken ct) {
+        if(!await HasContext(ct))return Result("ContextUnavailable");var service=services.GetService<ReadFulfillmentPlan>();if(service is null)return Result("TechnicalFailure");
+        try {var r=await service.ExecuteAsync(new(id),ct);if(r.Fulfillment is null || r.Version is null)return Result(r.Code.ToString());
+            return Result("Success",new {id=r.Fulfillment.Id.Value,salesOrderId=r.Fulfillment.SalesOrderId,version=r.Version.OpaqueValue,state=r.State?.ToString(),history=r.Fulfillment.DestinationHistory.Select((x,i)=>new {position=i,actorId=x.Actor.Value,at=x.At,contextBase64=Convert.ToBase64String(x.Current.Context.ToArray()),addressBase64=Convert.ToBase64String(x.Current.Address.ToArray())}).ToArray()});
+        }catch(Exception e) when(Invalid(e)){return Result("InvalidInput");}
+    }
+    [HttpPost("fulfillments/{id}/recover-destination-key")]
+    public async Task<IActionResult> RecoverDestinationKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct) {
+        if(!await HasContext(ct))return Result("ContextUnavailable");var service=services.GetService<ChangeFulfillmentDestination>();if(service is null)return Result("TechnicalFailure");
+        try{return DestinationReplayResponse(await service.RecoverCorrelatedAsync(new(id),request.IdempotencyKey,ct));}catch(Exception e) when(Invalid(e)){return Result("InvalidInput");}
     }
     [HttpPost("fulfillments/{id}/recover-destination")]
     public async Task<IActionResult> RecoverDestination(string id,DestinationRequest request,CancellationToken ct)
