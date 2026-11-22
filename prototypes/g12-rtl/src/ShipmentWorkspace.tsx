@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {BusinessTime} from './BusinessTime';
-import {hasWorkflowPending,readWorkflowPending,recoveryFingerprint,useWorkflow,workflowPendingStorage,type WorkflowPending} from './workflow';
+import {hasWorkflowPending,recoveryFingerprint,useWorkflow,type WorkflowPending,type StoredWorkflowPending} from './workflow';
+import {listPending,registerPending,resolvePending,clearResolved} from './PendingOperationRegistryV2';
 
 type Shipment={id:string;fulfillmentId:string;warehouseId:string;actorId:string;occurredAt:string;movement:string;carrier:string|null;tracking:string|null;route:string|null;version:string};
 type Original={FulfillmentId:string;ExpectedVersion:string;Movement:string;Carrier:string|null;Tracking:string|null;Route:string|null;occurredAt:string};
@@ -19,39 +20,37 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
   const workflow=useWorkflow();
   const [grants,setGrants]=useState<Set<string>>(new Set());const [scope,setScope]=useState<Scope|null>(null);
   const [id,setId]=useState('');const [version,setVersion]=useState('');const [key,setKey]=useState('');const [movement,setMovement]=useState('');const [carrier,setCarrier]=useState('');const [tracking,setTracking]=useState('');const [route,setRoute]=useState('');const [occurredAt,setOccurredAt]=useState('');
-  const [shipment,setShipment]=useState<Shipment|null>(null);const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [uncertain,setUncertain]=useState(false);const pending=useRef<WorkflowPending|null>(null);const lock=useRef(false);
+  const [shipment,setShipment]=useState<Shipment|null>(null);const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [uncertain,setUncertain]=useState(false);const pending=useRef<StoredWorkflowPending|null>(null);const lock=useRef(false);
   useEffect(()=>{if(workflow?.current.fulfillmentId && !busy && !uncertain){setId(workflow.current.fulfillmentId);setVersion(workflow.current.fulfillmentVersion ?? '');}},[workflow?.current.fulfillmentId,workflow?.current.fulfillmentVersion]);
   useEffect(()=>{let active=true;void (async()=>{try {
     const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const body=await r.json();
     if(!active || !r.ok || !Array.isArray(body.actions) || typeof body.companyId!=='string' || !body.companyId || typeof body.actorId!=='string' || !body.actorId)return;
     setGrants(new Set(body.actions));setScope({companyId:body.companyId,actorId:body.actorId});
-    const saved=readWorkflowPending();
+    const saved=listPending({companyId:body.companyId,actorId:body.actorId}).find(x=>x.operation==='ShipmentRecord');
     if(saved?.operation==='ShipmentRecord') {
-      if(saved.companyId!==body.companyId || saved.actorId!==body.actorId){localStorage.removeItem(workflowPendingStorage);workflow?.setUncertain(null);return;}
       pending.current=saved;setUncertain(true);workflow?.setUncertain('shipment');setNotice('نتیجه ارسال پیشین را بازیابی کنید.');
     }
   }catch{if(active){if(hasWorkflowPending())workflow?.setUncertain('shipment');setNotice('هویت یا اطلاعات بازیابی قابل تأیید نیست.');}}})();return ()=>{active=false;};},[send]);
 
   function clearPending(){
-    const stored=readWorkflowPending();const expected=pending.current;
+    const expected=pending.current;const stored=expected?listPending(expected).find(x=>x.recordId===expected.recordId):null;
     if(!stored || !expected || stored.operation!=='ShipmentRecord' || stored.companyId!==expected.companyId || stored.actorId!==expected.actorId || stored.target!==expected.target || stored.key!==expected.key || stored.contextIdentity!==expected.contextIdentity)throw Error('Pending operation changed');
-    localStorage.removeItem(workflowPendingStorage);pending.current=null;setUncertain(false);workflow?.setUncertain(null);
+    resolvePending(stored,stored.recordId);clearResolved(stored,stored.recordId);const next=listPending(stored).find(x=>x.operation==='ShipmentRecord');pending.current=next ?? null;setUncertain(!!next);workflow?.setUncertain(listPending(stored).length?'shipment':null);
   }
   async function run(kind:'read'|'record'|'recover') {
     if(lock.current || ((uncertain || workflow?.uncertain) && kind!=='recover'))return;
-    let saved=pending.current;let requestBody='';let target=id;
+    let saved:StoredWorkflowPending|null=pending.current;let requestBody='';let target=id;
     if(kind==='record') {
       const time=instant(occurredAt);
       if(!scope || !id || !version || !key || key.length>200 || !movement.trim() || !time){setNotice('شناسه، نسخه، کلید، حرکت و زمان معتبر با منطقه زمانی و حداکثر سه رقم اعشار لازم است.');return;}
       if(!window.confirm('ثبت ارسال واقعی تأیید شود؟'))return;
       lock.current=true;
       try {
-        if(hasWorkflowPending())throw Error();
+        if(listPending(scope).length)throw Error();
         workflow?.setUncertain('shipment');
-        saved={...scope,operation:'ShipmentRecord',target:id,key,expectedVersion:version,submittedAt:new Date().toISOString(),contextIdentity:await fingerprint(id,version,movement,carrier||null,tracking||null,route||null,time)};
-        if(localStorage.getItem(workflowPendingStorage)!==null)throw Error();
-        localStorage.setItem(workflowPendingStorage,JSON.stringify(saved));pending.current=saved;workflow?.setUncertain('shipment');
-      }catch{lock.current=false;if(!hasWorkflowPending())workflow?.setUncertain(null);setNotice('ثبت اطلاعات بازیابی ممکن نیست؛ درخواست ارسال نشد.');return;}
+        const input:WorkflowPending={...scope,operation:'ShipmentRecord',target:id,key,expectedVersion:version,submittedAt:new Date().toISOString(),contextIdentity:await fingerprint(id,version,movement,carrier||null,tracking||null,route||null,time)};
+        saved=registerPending(input);pending.current=saved;workflow?.setUncertain('shipment');
+      }catch{lock.current=false;try{if(listPending(scope).length===0)workflow?.setUncertain(null);}catch{/* Ambiguous state stays blocked. */}setNotice('ثبت اطلاعات بازیابی ممکن نیست؛ درخواست ارسال نشد.');return;}
       requestBody=JSON.stringify({expectedVersion:version,idempotencyKey:key,movement,carrier:carrier||null,tracking:tracking||null,route:route||null,occurredAt});
     } else if(kind==='recover') {
       if(!saved || !scope || saved.companyId!==scope.companyId || saved.actorId!==scope.actorId)return;

@@ -1,0 +1,18 @@
+import {useEffect,useState} from 'react';
+import {BusinessTime} from './BusinessTime';
+import {listPending,type PendingRecord} from './PendingOperationRegistryV2';
+
+// Recovery is performed only by the owning workspace, after server validation.
+export function PendingOperationsPanel({send}:{send:(path:string,init:RequestInit)=>Promise<Response>}) {
+  const [records,setRecords]=useState<PendingRecord[]>([]);const [unavailable,setUnavailable]=useState(false);
+  useEffect(()=>{let active=true;let scope:{companyId:string;actorId:string}|null=null;
+    function refresh(){if(!active || !scope)return;try{setRecords(listPending(scope));setUnavailable(false);}catch{setUnavailable(true);}}
+    window.addEventListener('hamgam-pending-changed',refresh);window.addEventListener('storage',refresh);
+    void send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'}).then(r=>r.ok?r.json():null).then(v=>{if(!active || typeof v?.companyId!=='string' || !v.companyId || typeof v?.actorId!=='string' || !v.actorId)return;scope={companyId:v.companyId,actorId:v.actorId};refresh();}).catch(()=>{if(active)setUnavailable(true);});
+    return ()=>{active=false;window.removeEventListener('hamgam-pending-changed',refresh);window.removeEventListener('storage',refresh);};
+  },[send]);
+  if(!unavailable && records.length===0)return null;
+  return <section className="card" dir="rtl" aria-label="درخواست‌های نیازمند بازیابی"><h2>درخواست‌های نیازمند بازیابی</h2>
+    {unavailable?<p role="alert">هویت یا اطلاعات بازیابی قابل تأیید نیست؛ فرمان جدید ارسال نکنید.</p>:<><p>نتیجه اصلی هر درخواست را در بخش مربوط بازیابی کنید. در صورت وجود چند درخواست، پس از بازیابی هر مورد صفحه را دوباره بخوانید.</p><ul>{records.map(x=><li key={x.recordId}><bdi>{x.operation}</bdi> · مرجع <bdi>{x.target}</bdi> · <BusinessTime value={x.submittedAt}/></li>)}</ul><button type="button" onClick={()=>window.location.reload()}>خواندن دوباره بخش‌های بازیابی</button></>}
+  </section>;
+}

@@ -10,6 +10,8 @@ import {RelationshipLifecycle} from './RelationshipLifecycle';
 import {SalesTermination} from './SalesTermination';
 import {SalesFinalization} from './SalesFinalization';
 import {WorkflowContext,hasWorkflowPending,type Workflow} from './workflow';
+import {listPending,type PendingScope} from './PendingOperationRegistryV2';
+import {PendingOperationsPanel} from './PendingOperationsPanel';
 import {WorkflowPolicy} from './WorkflowPolicy';
 import {WorkflowDecisions} from './WorkflowDecisions';
 import {SalesAttention} from './SalesAttention';
@@ -39,12 +41,13 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
   const [authorizedCommands,setAuthorizedCommands]=useState<CheckpointCommandService|undefined>(undefined);
   const [directDraft,setDirectDraft]=useState<{id:string;version:string}|null>(null);
   const [workflow,setWorkflow]=useState<Workflow>({}); const [uncertainOwner,setUncertainOwner]=useState<string|null>(()=>hasWorkflowPending()?'workflow-decision':null);
+  const recoveryScope=useRef<PendingScope|null>(null);
   const request=useRef<AbortController|null>(null);
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{ let active=true;setAuthorizedCommands(undefined);
     if(!reads.commands && reads.commandTransport) void CheckpointHttpCommands.fromAuthorizedHost(reads.commandTransport).then(value=>{if(active)setAuthorizedCommands(value);});
     return ()=>{active=false;}; },[reads.commands,reads.commandTransport]);
-  useEffect(()=>{if(!reads.commandTransport)return;let active=true;void (async()=>{try {const r=await reads.commandTransport!('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const value=await r.json();if(active && r.ok && typeof value.companyId==='string' && value.companyId) setWorkflow(current=>current.companyId===value.companyId?current:{companyId:value.companyId});}catch{/* No company is inferred without a trusted session. */}})();return ()=>{active=false;};},[reads.commandTransport]);
+  useEffect(()=>{if(!reads.commandTransport)return;let active=true;void (async()=>{try {const r=await reads.commandTransport!('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const value=await r.json();if(active && r.ok && typeof value.companyId==='string' && value.companyId && typeof value.actorId==='string' && value.actorId){const scope={companyId:value.companyId,actorId:value.actorId};recoveryScope.current=scope;setWorkflow(current=>current.companyId===value.companyId?current:{companyId:value.companyId});setUncertainOwner(current=>listPending(scope).length?current ?? 'registry':current==='workflow-decision'?null:current);}}catch{/* No company is inferred without a trusted session. */}})();return ()=>{active=false;};},[reads.commandTransport]);
   useEffect(()=>{if(!workflow.customerId){setCustomer(null);return;}let active=true;const abort=new AbortController();
     void reads.customer(workflow.customerId,abort.signal).then(value=>{if(active && value.kind==='success'){setCustomer(value.value);setCustomerId(value.value.ref.id);}}).catch(()=>{});
     return ()=>{active=false;abort.abort();};},[reads,workflow.customerId,workflow.customerVersion]);
@@ -84,9 +87,10 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
     else if(patch.salesId && patch.salesId!==current.salesId) base={companyId:current.companyId,customerId:current.customerId,customerVersion:current.customerVersion,salesId:patch.salesId};
     else if(patch.fulfillmentId && patch.fulfillmentId!==current.fulfillmentId) base={companyId:current.companyId,customerId:current.customerId,customerVersion:current.customerVersion,salesId:current.salesId,salesVersion:current.salesVersion};
     return {...base,...patch};
-  }),uncertain:uncertainOwner,setUncertain:setUncertainOwner}}><div className="shell" dir="rtl"><aside className="sidebar" aria-label="ناوبری اصلی"><div className="brand"><span className="brand-mark">ه</span><div><strong>همگام</strong><small>سفارش‌ها</small></div></div></aside>
+  }),uncertain:uncertainOwner,setUncertain:owner=>{if(owner!==null){setUncertainOwner(owner);return;}try{setUncertainOwner(recoveryScope.current && listPending(recoveryScope.current).length?'registry':null);}catch{setUncertainOwner('registry');}}}}><div className="shell" dir="rtl"><aside className="sidebar" aria-label="ناوبری اصلی"><div className="brand"><span className="brand-mark">ه</span><div><strong>همگام</strong><small>سفارش‌ها</small></div></div></aside>
     <div className="workspace"><header className="topbar">فضای عملیات / سفارش‌ها</header><main id="main">
       <div className="heading"><div><p className="eyebrow">سفارش‌ها و اجرای تعهد</p><h1>سفارش مشتری و فروش</h1></div></div>
+      {reads.commandTransport && <PendingOperationsPanel send={reads.commandTransport} />}
       {reads.commandTransport && <SalesAttention send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
       {reads.commandTransport && <WarehouseAttention send={reads.commandTransport} />}
       {reads.commandTransport && <ManagementStages send={reads.commandTransport} />}

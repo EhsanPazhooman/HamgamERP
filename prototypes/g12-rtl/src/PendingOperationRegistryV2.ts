@@ -1,0 +1,58 @@
+// Each entry has its own localStorage key: independent operations never rewrite
+// a shared JSON array. Recovery evidence remains in the owning server module.
+export type PendingOperation='CO-create'|'CO-accept'|'DerivedSalesCreate'|'DirectSalesCreate'|'DirectSalesMaintain'|'SalesCommit'|'FulfillmentPlan'|'ReservationCreate'|'ReservationRelease'|'StockDeparture'|'ShipmentRecord'|'SuccessfulDelivery'|'SAL-13'|'SAL-14'|'SAL-15'|'WF-01'|'WF-02'|'CFG-04';
+export type PendingScope={companyId:string;actorId:string};
+export type PendingInput=PendingScope & {operation:PendingOperation;key:string;target:string;submittedAt:string;contextIdentity?:string;expectedVersion?:string;expectedRevision?:number;action?:string;decision?:string;prerequisite?:string};
+export type PendingRecord=PendingInput & {recordId:string;schema:2;endpoint:string;state:'Pending'|'RecoveryNeeded'|'Resolved'};
+const prefix='hamgam.workflow.pending.v2.';
+const legacyKey='hamgam.workflow.pending.v1';
+const operations:PendingOperation[]=['CO-create','CO-accept','DerivedSalesCreate','DirectSalesCreate','DirectSalesMaintain','SalesCommit','FulfillmentPlan','ReservationCreate','ReservationRelease','StockDeparture','ShipmentRecord','SuccessfulDelivery','SAL-13','SAL-14','SAL-15','WF-01','WF-02','CFG-04'];
+const endpoints:Record<PendingOperation,string>={'CO-create':'customer-create-key','CO-accept':'customer-accept','DerivedSalesCreate':'derived-sales','DirectSalesCreate':'direct-sales-create','DirectSalesMaintain':'direct-sales-maintain','SalesCommit':'sales-commit','FulfillmentPlan':'fulfillment-plan','ReservationCreate':'reservation-create','ReservationRelease':'reservation-release','StockDeparture':'stock-departure','ShipmentRecord':'shipment-key','SuccessfulDelivery':'delivery','SAL-13':'sales-termination-key','SAL-14':'sales-finalization-key','SAL-15':'sales-finalization-key','WF-01':'workflow-decision-key','WF-02':'workflow-revoke-key','CFG-04':'workflow-policy-key'};
+const fields=['companyId','actorId','operation','key','target','submittedAt','contextIdentity','expectedVersion','expectedRevision','action','decision','prerequisite'];
+function changed(){window.dispatchEvent(new Event('hamgam-pending-changed'));}
+function parseInput(value:unknown):PendingInput {
+  if(!value || typeof value!=='object' || Array.isArray(value))throw Error('Invalid pending record');
+  const v=value as Record<string,unknown>;
+  if(!operations.includes(v.operation as PendingOperation) || typeof v.companyId!=='string' || !v.companyId || typeof v.actorId!=='string' || !v.actorId || typeof v.target!=='string' || !v.target || typeof v.key!=='string' || !v.key || v.key.length>200 || typeof v.submittedAt!=='string' || !Number.isFinite(Date.parse(v.submittedAt)))throw Error('Invalid pending scope');
+  for(const field of ['contextIdentity','expectedVersion','action','decision','prerequisite'])if(v[field]!==undefined && (typeof v[field]!=='string' || !v[field]))throw Error('Invalid pending correlation');
+  if(v.expectedRevision!==undefined && (typeof v.expectedRevision!=='number' || !Number.isSafeInteger(v.expectedRevision) || v.expectedRevision<0))throw Error('Invalid pending revision');
+  if((v.operation==='ShipmentRecord' || String(v.operation).startsWith('SAL-')) && (!v.expectedVersion || !v.contextIdentity))throw Error('Missing pending correlation');
+  if(v.operation==='CO-create' && !v.contextIdentity || v.operation==='CO-accept' && !v.expectedVersion || v.operation==='CFG-04' && (v.expectedRevision===undefined || !v.contextIdentity) || v.operation==='WF-01' && (!v.action || !v.contextIdentity || (v.decision!=='Approved' && v.decision!=='Rejected')))throw Error('Missing pending correlation');
+  return Object.fromEntries(fields.filter(k=>v[k]!==undefined).map(k=>[k,v[k]])) as PendingInput;
+}
+function parseRecord(raw:string,key:string):PendingRecord {
+  const v=JSON.parse(raw) as Record<string,unknown>;const input=parseInput(v);
+  if(v.schema!==2 || typeof v.recordId!=='string' || key!==prefix+v.recordId || v.endpoint!==endpoints[input.operation] || !['Pending','RecoveryNeeded','Resolved'].includes(String(v.state)))throw Error('Invalid registry record');
+  return {...input,recordId:v.recordId,schema:2,endpoint:v.endpoint as string,state:v.state as PendingRecord['state']};
+}
+function all():PendingRecord[] {
+  const result:PendingRecord[]=[];
+  for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key?.startsWith(prefix)){const raw=localStorage.getItem(key);if(raw===null)throw Error('Registry changed');result.push(parseRecord(raw,key));}}
+  return result.sort((a,b)=>a.submittedAt.localeCompare(b.submittedAt)||a.recordId.localeCompare(b.recordId));
+}
+function scoped(record:PendingRecord,scope:PendingScope){return record.companyId===scope.companyId && record.actorId===scope.actorId;}
+export function migrateLegacyPending(scope:PendingScope):void {
+  const raw=localStorage.getItem(legacyKey);if(raw===null)return;
+  const input=parseInput(JSON.parse(raw));
+  // Never assign an untrusted or different identity to the active session.
+  if(input.companyId!==scope.companyId || input.actorId!==scope.actorId)throw Error('Legacy identity mismatch');
+  const key=prefix+'legacy';const existing=localStorage.getItem(key);
+  if(existing!==null){const found=parseRecord(existing,key);if(JSON.stringify(parseInput(found))!==JSON.stringify(input))throw Error('Legacy migration conflict');}
+  else localStorage.setItem(key,JSON.stringify({...input,recordId:'legacy',schema:2,endpoint:endpoints[input.operation],state:'RecoveryNeeded'}));
+  localStorage.removeItem(legacyKey);
+  changed();
+}
+export function listPending(scope:PendingScope):PendingRecord[]{migrateLegacyPending(scope);return all().filter(x=>scoped(x,scope) && x.state!=='Resolved');}
+export function getPending(scope:PendingScope,id:string):PendingRecord|null {return listPending(scope).find(x=>x.recordId===id) ?? null;}
+export function registerPending(input:PendingInput):PendingRecord {
+  const valid=parseInput(input);migrateLegacyPending(valid);
+  if(listPending(valid).some(x=>x.operation===valid.operation && x.key===valid.key))throw Error('Pending identity already exists');
+  const record:PendingRecord={...valid,recordId:crypto.randomUUID(),schema:2,endpoint:endpoints[valid.operation],state:'Pending'};
+  localStorage.setItem(prefix+record.recordId,JSON.stringify(record));changed();return record;
+}
+function transition(scope:PendingScope,id:string,state:PendingRecord['state']):void {const key=prefix+id;const raw=localStorage.getItem(key);if(raw===null)throw Error('Pending missing');const item=parseRecord(raw,key);if(!scoped(item,scope) || item.state==='Resolved')throw Error('Pending scope mismatch');localStorage.setItem(key,JSON.stringify({...item,state}));changed();}
+export function markRecoveryNeeded(scope:PendingScope,id:string):void {transition(scope,id,'RecoveryNeeded');}
+export function resolvePending(scope:PendingScope,id:string):void {transition(scope,id,'Resolved');}
+export function clearResolved(scope:PendingScope,id:string):void {const key=prefix+id;const raw=localStorage.getItem(key);if(raw===null)throw Error('Pending missing');const item=parseRecord(raw,key);if(!scoped(item,scope) || item.state!=='Resolved')throw Error('Unresolved operation');localStorage.removeItem(key);changed();}
+export function isOperationBlocked(scope:PendingScope,operation:PendingOperation,target:string):boolean {return listPending(scope).some(x=>x.operation===operation && x.target===target);}
+export function hasAnyPending():boolean {try{if(localStorage.getItem(legacyKey)!==null)return true;return all().some(x=>x.state!=='Resolved');}catch{return true;}}
