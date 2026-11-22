@@ -104,7 +104,7 @@ public sealed class KeycloakIdentityMapper(IExternalActorResolver? actors, IInst
 
 // The Security owner supplies an explicit decision for each operation and the
 // already established Actor/Company. JWT roles and request fields are not grants.
-public enum CustomerOrderCommand { Create, Accept, DeriveSalesOrder, PriceSalesOrder, ReadCustomerOrder, ReadSalesOrderDraft, CommitSalesOrder, PlanFulfillment, ChangeDestination, DepartStock, ReadStockDeparture, DeliverFulfillment, ReadDeliveryHistory, CreateReservation, ReleaseReservation, ReadReservation, ManageReservationPolicy, RecordShipment, ReadShipment, CreateDirectSales, MaintainDirectSales, RejectCustomerOrder, CancelFulfillment, InactivateRelationship, ReactivateRelationship, ReadRelationshipEligibility, TerminateSales, CancelSales, CloseSales, ReadApprovalPolicy, ManageApprovalPolicy, RecordApproval, RevokeApproval, ReadApprovalApplicability, ReadApprovalHistory, ReadSalesAttention, ReadWarehouseAttention, ReadManagementVisibility }
+public enum CustomerOrderCommand { Create, Accept, DeriveSalesOrder, PriceSalesOrder, ReadCustomerOrder, ReadSalesOrderDraft, CommitSalesOrder, PlanFulfillment, ChangeDestination, DepartStock, ReadStockDeparture, DeliverFulfillment, ReadDeliveryHistory, CreateReservation, ReleaseReservation, ReadReservation, ManageReservationPolicy, RecordShipment, ReadShipment, CreateDirectSales, MaintainDirectSales, RejectCustomerOrder, CancelFulfillment, InactivateRelationship, ReactivateRelationship, ReadRelationshipEligibility, TerminateSales, CancelSales, CloseSales, ReadApprovalPolicy, ManageApprovalPolicy, RecordApproval, RevokeApproval, ReadApprovalApplicability, ReadApprovalHistory, ReadSalesAttention, ReadWarehouseAttention, ReadManagementVisibility, ReadDeliveryAttention }
 public interface ICustomerOrderCommandPolicy
 {
     ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity identity,CustomerOrderCommand operation,CancellationToken ct);
@@ -153,6 +153,7 @@ public sealed class KeycloakCustomerOrderSecurity(IG12TrustedIdentityProvider? i
         G12ReadResource.CustomerOrder=>AllowedAsync(context,CustomerOrderCommand.ReadCustomerOrder,ct),
         G12ReadResource.SalesOrder=>AllowedAsync(context,CustomerOrderCommand.ReadSalesOrderDraft,ct),
         G12ReadResource.DeliveryDocument=>AllowedAsync(context,CustomerOrderCommand.ReadDeliveryHistory,ct),_=>ValueTask.FromResult(false) };
+    public ValueTask<bool> CanReadDeliveryAttentionAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.ReadDeliveryAttention,ct);
     public ValueTask<bool> CanReadManagementAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.ReadManagementVisibility,ct);
     public ValueTask<bool> CanReadWarehouseAttentionAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.ReadWarehouseAttention,ct);
     public ValueTask<bool> CanReadSalesAttentionAsync(IEffectiveContext context,CancellationToken ct)=>AllowedAsync(context,CustomerOrderCommand.ReadSalesAttention,ct);
