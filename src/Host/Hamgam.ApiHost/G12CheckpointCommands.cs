@@ -31,10 +31,10 @@ public sealed record RelationshipLifecycleRequest(string ExpectedVersion,string 
 public sealed record SalesTerminationRequest(string LineId,string ExpectedVersion,string IdempotencyKey,string Amount,string Uom,string Reason);
 public sealed record SalesFinalizationRequest(string ExpectedVersion,string IdempotencyKey,string Action,string? Reason);
 public sealed record SalesOutcomeRecoveryRequest(string IdempotencyKey,string? Action);
-public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
+public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency,string? IdempotencyKey=null);
 public sealed record CorrelatedSalesPriceRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string? Amount,string? Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
-public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
+public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress,string? IdempotencyKey=null);
 public sealed record CorrelatedDestinationRequest(string ExpectedVersion,string IdempotencyKey,string Context,string Locality,string FullAddress);
 public sealed record DepartureReservationRequest(string ReservationId,string Amount,string Uom);
 public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt,DepartureReservationRequest[]? Reservations=null);
@@ -393,12 +393,10 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     [HttpPost("sales-orders/{id}/line-price")]
     public async Task<IActionResult> SetPrice(string id,SalesPriceRequest request,CancellationToken ct)
     {
-        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<SalesDraftAccess>(); if(service is null) return Result("TechnicalFailure");
-        try {
-            var price=new MonetaryAmount(decimal.Parse(request.Amount,NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new CurrencyId(request.Currency));
-            var r=await service.SetPriceAsync(new(id),new(request.ExpectedVersion),new(request.LineId),price,ct);
-            return Result(r.Code.ToString(),r.Order is null || r.Version is null?null:new { id=r.Order.Id.Value,version=r.Version.OpaqueValue });
-        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+        // The legacy URL remains supported, but no longer performs an untracked
+        // write. Clients must supply their own durable idempotency key.
+        if(string.IsNullOrWhiteSpace(request.IdempotencyKey))return Result("InvalidInput");
+        return await CorrelatedPrice(id,new(request.ExpectedVersion,request.IdempotencyKey,request.LineId,request.Amount,request.Currency),ct);
     }
     [HttpPost("fulfillments")]
     public async Task<IActionResult> Plan(PlanRequest request,CancellationToken ct)
@@ -421,12 +419,10 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     [HttpPost("fulfillments/{id}/destination")]
     public async Task<IActionResult> Destination(string id,DestinationRequest request,CancellationToken ct)
     {
-        if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<ChangeFulfillmentDestination>(); if(service is null) return Result("TechnicalFailure");
-        try { var r=await service.ExecuteAsync(new(id),new(request.ExpectedVersion),CheckpointDestinationSnapshot.Create(request.Context,request.Locality,request.FullAddress),ct);
-            var saved=r.Fulfillment?.Destination;
-            return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null || saved is null?null:new { id=r.Fulfillment.Id.Value,version=r.Version.OpaqueValue,
-                destination=new { contextBase64=Convert.ToBase64String(saved.Context.ToArray()),addressBase64=Convert.ToBase64String(saved.Address.ToArray()) } }); }
-        catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+        // Do not leave an uncorrelated material write available through the
+        // earlier URL. Existing clients can migrate by supplying their key.
+        if(string.IsNullOrWhiteSpace(request.IdempotencyKey))return Result("InvalidInput");
+        return await CorrelatedDestination(id,new(request.ExpectedVersion,request.IdempotencyKey,request.Context,request.Locality,request.FullAddress),ct);
     }
     private IActionResult DestinationReplayResponse(DestinationReplayResult r) {
         var code=r.Status switch {SqlPlanStatus.Success=>"Success",SqlPlanStatus.Stale=>"StaleConflict",SqlPlanStatus.Rejected=>"BusinessPrecondition",SqlPlanStatus.CorrelationConflict=>"IdempotencyConflict",_=>r.Status.ToString()};

@@ -56,5 +56,14 @@ function transition(scope:PendingScope,id:string,state:PendingRecord['state']):v
 export function markRecoveryNeeded(scope:PendingScope,id:string):void {transition(scope,id,'RecoveryNeeded');}
 export function resolvePending(scope:PendingScope,id:string):void {transition(scope,id,'Resolved');}
 export function clearResolved(scope:PendingScope,id:string):void {const key=prefix+id;const raw=localStorage.getItem(key);if(raw===null)throw Error('Pending missing');const item=parseRecord(raw,key);if(!scoped(item,scope) || item.state!=='Resolved')throw Error('Unresolved operation');localStorage.removeItem(key);changed();}
-export function isOperationBlocked(scope:PendingScope,operation:PendingOperation,target:string):boolean {return listPending(scope).some(x=>x.operation===operation && x.target===target);}
+// Only establish independence where the unresolved write has no effects outside
+// its identified material object. Unknown operation relationships fail closed.
+export function isOperationBlocked(scope:PendingScope,operation:PendingOperation,target:string):boolean {
+  if(!target)return true;
+  try {return listPending(scope).some(item=>{
+    if(item.operation==='SalesPrice' && ['SalesPrice','SalesCommit','FulfillmentPlan'].includes(operation))return item.target===target;
+    if(item.operation==='FulfillmentDestination' && ['FulfillmentDestination','StockDeparture','SuccessfulDelivery'].includes(operation))return item.target===target;
+    return true;
+  });}catch{return true;}
+}
 export function hasAnyPending():boolean {try{if(localStorage.getItem(legacyKey)!==null)return true;return all().some(x=>x.state!=='Resolved');}catch{return true;}}

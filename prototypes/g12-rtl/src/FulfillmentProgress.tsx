@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {hasWorkflowPending,recoveryDecimal,recoveryFingerprint,useWorkflow,type StoredWorkflowPending} from './workflow';
-import {listPending,registerPending,resolvePending,clearResolved} from './PendingOperationRegistryV2';
+import {listPending,registerPending,resolvePending,clearResolved,isOperationBlocked} from './PendingOperationRegistryV2';
 import {usePendingSelection} from './usePendingSelection';
 import {planFingerprint,type PlanEvidence} from './planRecoveryEvidence';
 
@@ -36,12 +36,12 @@ export function FulfillmentProgress({send,onDocument}:{send:(path:string,init:Re
   useEffect(()=>{let active=true;void (async()=>{try {const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const v=await r.json();if(active && r.ok && Array.isArray(v.actions) && typeof v.companyId==='string' && v.companyId && typeof v.actorId==='string' && v.actorId) {setCanPlan(v.actions.includes('plan'));setCanCancel(v.actions.includes('fulfillment-cancel'));const identity={companyId:v.companyId,actorId:v.actorId};setScope(identity);const saved=listPending(identity).find(x=>x.operation==='FulfillmentPlan');if(saved){durablePlan.current=saved;setPending(true);workflow?.setUncertain('plan');setResult('نتیجه برنامه‌ریزی پیشین را بازیابی کنید.');}}} catch {if(active) {setCanPlan(false);setCanCancel(false);if(hasWorkflowPending())workflow?.setUncertain('plan');}}})();return ()=>{active=false;};},[send]);
   async function cancel(recover:boolean) {
     if(lock.current || !scope || (!recover && (cancelPending || workflow?.uncertain)))return;
-    if(!recover && (!cancelId.trim() || !cancelVersion || !cancelKey || !cancelReason.trim() || !window.confirm('??? ???? ? ???????? ??????? ???? ????? ????')))return;
+    if(!recover && (!cancelId.trim() || !cancelVersion || !cancelKey || !cancelReason.trim() || !window.confirm('لغو اجرا و آزادسازی رزروهای فعال تأیید شود؟')))return;
     lock.current=true;setBusy(true);
     try {
       let saved=cancellation.current;
       if(!recover){const target=cancelId.trim();const contextIdentity=await recoveryFingerprint([target,cancelVersion,cancelReason]);saved=registerPending({...scope,operation:'FulfillmentCancel',target,key:cancelKey,expectedVersion:cancelVersion,contextIdentity,submittedAt:new Date().toISOString()});cancellation.current=saved;workflow?.setUncertain('cancel');}
-      if(!saved || saved.companyId!==scope.companyId || saved.actorId!==scope.actorId || !saved.expectedVersion || await recoveryFingerprint([saved.target,saved.expectedVersion,cancelReason])!==saved.contextIdentity){setResult('??? ???? ??? ?? ???? ??????? ???? ????.');return;}
+      if(!saved || saved.companyId!==scope.companyId || saved.actorId!==scope.actorId || !saved.expectedVersion || await recoveryFingerprint([saved.target,saved.expectedVersion,cancelReason])!==saved.contextIdentity){setResult('علت اصلی لغو را برای بازیابی وارد کنید.');return;}
       const body=JSON.stringify({expectedVersion:saved.expectedVersion,idempotencyKey:saved.key,reason:cancelReason});
       const r=await send(`/candidate/checkpoint/fulfillments/${encodeURIComponent(saved.target)}/${recover?'recover-cancel':'cancel'}`,{method:'POST',headers:{'Content-Type':'application/json'},body});const value=await r.json().catch(()=>null);
       if(r.ok && value?.id===saved.target && typeof value.version==='string' && value.version && value.cancellation?.actorId===saved.actorId && value.cancellation.reason===cancelReason && (!recover || value.replayed===true)) {
@@ -49,12 +49,21 @@ export function FulfillmentProgress({send,onDocument}:{send:(path:string,init:Re
         // source is known; a failed read must not erase the established outcome.
         let currentVersion:string|undefined=recover?undefined:value.version;
         if(recover && workflow?.current.salesId){try {const source=workflow.current.salesId;const read=await send(`/candidate/checkpoint/sales-orders/${encodeURIComponent(source)}/fulfillment-progress`,{method:'GET',cache:'no-store'});const facts=await read.json();if(read.ok && facts?.salesOrderId===source && Array.isArray(facts.fulfillments)){const current=facts.fulfillments.find((f:Fulfillment)=>f.id===saved!.target);if(current?.state==='Cancelled' && typeof current.version==='string' && current.version){currentVersion=current.version;setProgress(facts as Progress);}}}catch{/* The original outcome remains established; current state is unavailable. */}}
-        resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);setCancelPending(false);workflow?.setUncertain(null);workflow?.update({fulfillmentId:saved.target,fulfillmentVersion:currentVersion});cancellation.current=null;setResult(recover?(currentVersion?'????? ???? ??? ??????? ? ????? ???? ?????? ??.':'????? ???? ??? ??????? ??? ???? ???? ???? ?? ?????? ???????.'):'???? ??? ??.');setCancelKey('');
-      } else {const code=typeof value?.code==='string'?value.code:'UnknownOutcome';if(!recover && ['InvalidInput','BusinessPrecondition','Unauthorized','StaleConflict','NotFound','IdempotencyConflict'].includes(code)){resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);cancellation.current=null;workflow?.setUncertain(null);setResult(`??????? ????? ???: ${code}`);}else {setCancelPending(true);workflow?.setUncertain('cancel');setResult(`????? ??? ???? ????? ????: ${code}`);}}
-    } catch {setCancelPending(true);workflow?.setUncertain('cancel');setResult('????? ??? ?????? ???.');} finally {lock.current=false;setBusy(false);}
+        resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);setCancelPending(false);workflow?.setUncertain(null);workflow?.update({fulfillmentId:saved.target,fulfillmentVersion:currentVersion});cancellation.current=null;setResult(recover?(currentVersion?'نتیجه اصلی لغو بازیابی و وضعیت جاری خوانده شد.':'نتیجه اصلی لغو بازیابی شد؛ نسخه جاری اجرا را دوباره بخوانید.'):'اجرا لغو شد.');setCancelKey('');
+      } else {const code=typeof value?.code==='string'?value.code:'UnknownOutcome';if(!recover && ['InvalidInput','BusinessPrecondition','Unauthorized','StaleConflict','NotFound','IdempotencyConflict'].includes(code)){resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);cancellation.current=null;workflow?.setUncertain(null);setResult(`درخواست انجام نشد: ${code}`);}else {setCancelPending(true);workflow?.setUncertain('cancel');setResult(`نتیجه لغو قابل تأیید نیست: ${code}`);}}
+    } catch {setCancelPending(true);workflow?.setUncertain('cancel');setResult('نتیجه لغو نامشخص است.');} finally {lock.current=false;setBusy(false);}
+  }
+  function planBlocked():boolean {
+    if(!scope || !workflow || workflow.current.companyId!==scope.companyId)return true;
+    if(workflow.uncertain && workflow.uncertain!=='registry')return true;
+    try {const entries=listPending(scope);if(entries.length===0)return !!workflow.uncertain;
+      if(workflow.uncertain!=='registry')return true;
+      if(!id || workflow.current.salesId!==id || !version || workflow.current.salesVersion!==version)return true;
+      return isOperationBlocked(scope,'FulfillmentPlan',id);
+    }catch{return true;}
   }
   async function plan(recover:boolean) {
-    if(lock.current || (!recover && (pending || workflow?.uncertain))) return;
+    if(lock.current || (!recover && (pending || planBlocked()))) return;
     if(!scope)return;lock.current=true;setBusy(true);
     try {
       let saved=durablePlan.current;
@@ -96,11 +105,11 @@ export function FulfillmentProgress({send,onDocument}:{send:(path:string,init:Re
         {f.shipmentVisible && (f.shipment?<p>ارسال: <bdi>{f.shipment.id}</bdi> · {f.shipment.movement} · عامل <bdi>{f.shipment.actorId}</bdi> · زمان <bdi>{f.shipment.occurredAt}</bdi></p>:<p>ارسالی برای این اجرا ثبت نشده است.</p>)}
         {f.delivery && <p>تحویل موفق: <bdi>{f.delivery.id}</bdi> · سند <bdi>{f.delivery.number}</bdi> <button type="button" onClick={()=>onDocument(f.delivery!.documentId)}>خواندن سند تحویل</button></p>}</article>)}
       </>}
-    {canPlan && <fieldset disabled={busy || pending || !!workflow?.uncertain}><legend>برنامه‌ریزی اجرای چندخطی</legend>
+    {canPlan && <fieldset disabled={busy || pending}><legend>برنامه‌ریزی اجرای چندخطی</legend>
       {[['نسخه سفارش فروش',version,setVersion],['انبار',warehouse,setWarehouse],['کلید درخواست',key,setKey],['شناسه خط اجرا',lineId,setLineId],['شناسه خط فروش',sourceId,setSourceId],['مقدار',amount,setAmount],['واحد',uom,setUom]].map(([label,value,setter])=><label key={label as string}>{label as string}<input dir="ltr" value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}
       <button type="button" disabled={!lineId || !sourceId || !amount || !uom || lines.some(x=>x.lineId===lineId || x.productOrSalesLineId===sourceId)} onClick={()=>{setLines([...lines,{lineId,productOrSalesLineId:sourceId,amount,uom}]);setLineId('');setSourceId('');setAmount('');}}>افزودن خط</button>
       <ul>{lines.map((line,index)=><li key={line.lineId}><bdi>{line.lineId} · {line.productOrSalesLineId} · {line.amount} {line.uom}</bdi> <button type="button" onClick={()=>setLines(lines.filter((_,i)=>i!==index))}>حذف</button></li>)}</ul>
-      <button type="button" disabled={!id || !version || !warehouse || !key || lines.length===0} onClick={()=>void plan(false)}>ثبت برنامه اجرا</button>
+      <button type="button" disabled={!id || !version || !warehouse || !key || lines.length===0 || planBlocked()} onClick={()=>void plan(false)}>ثبت برنامه اجرا</button>
     </fieldset>}
     {pending && <p role="alert">نتیجه برنامه‌ریزی نامشخص است. <button id="fulfillment-plan-recovery" type="button" disabled={busy} onClick={()=>void plan(true)}>بازیابی نتیجه</button></p>}{result && <p role="status">{result}</p>}
     {canCancel && <fieldset disabled={busy || cancelPending || !!workflow?.uncertain}><legend>لغو اجرای برنامه‌ریزی‌شده</legend>{[['شناسه اجرا',cancelId,setCancelId],['نسخه اجرا',cancelVersion,setCancelVersion],['کلید درخواست',cancelKey,setCancelKey],['علت',cancelReason,setCancelReason]].map(([label,value,setter])=><label key={label as string}>{label as string}<input value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}<button type="button" onClick={()=>void cancel(false)}>لغو اجرا</button></fieldset>}
