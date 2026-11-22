@@ -69,7 +69,7 @@ public sealed class SqlSalesMaterialReplayStore(SalesOrderPersistenceContext db)
         ValidateTransaction(tx); ct.ThrowIfCancellationRequested();
         if(order.Company!=company || string.IsNullOrWhiteSpace(resultVersion.OpaqueValue) ||
            (action==SalesMaterialAction.Derive && (order.Source?.Value!=target || order.Commitment is not null)) ||
-           (action==SalesMaterialAction.Commit && (order.Id.Value!=target || order.Commitment is null))) throw new InvalidOperationException("Invalid Sales replay outcome.");
+           (action==SalesMaterialAction.Commit && (order.Id.Value!=target || order.Commitment is null || order.Commitment.Actor!=actor))) throw new InvalidOperationException("Invalid Sales replay outcome.");
         var keyBytes=Encode(key);
         db.MaterialRequests.Add(new SalesMaterialRequest { Company=InternalIdentityKeyV1.Encode(company.Value),Action=(int)action,KeyHash=SHA256.HashData(keyBytes),KeyBytes=keyBytes,
             RequestBytes=Encode(target,version),Outcome=CaptureSnapshot(order),ResultVersion=resultVersion.OpaqueValue,CommittedAt=DateTimeOffset.UtcNow });
