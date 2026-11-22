@@ -38,6 +38,9 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
     if(!reads.commands && reads.commandTransport) void CheckpointHttpCommands.fromAuthorizedHost(reads.commandTransport).then(value=>{if(active)setAuthorizedCommands(value);});
     return ()=>{active=false;}; },[reads.commands,reads.commandTransport]);
   useEffect(()=>{if(!reads.commandTransport)return;let active=true;void (async()=>{try {const r=await reads.commandTransport!('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const value=await r.json();if(active && r.ok && typeof value.companyId==='string' && value.companyId) setWorkflow(current=>current.companyId===value.companyId?current:{companyId:value.companyId});}catch{/* No company is inferred without a trusted session. */}})();return ()=>{active=false;};},[reads.commandTransport]);
+  useEffect(()=>{if(!workflow.customerId){setCustomer(null);return;}let active=true;const abort=new AbortController();
+    void reads.customer(workflow.customerId,abort.signal).then(value=>{if(active && value.kind==='success'){setCustomer(value.value);setCustomerId(value.value.ref.id);}}).catch(()=>{});
+    return ()=>{active=false;abort.abort();};},[reads,workflow.customerId,workflow.customerVersion]);
   useEffect(()=>{if(!workflow.salesId)return;let active=true;const abort=new AbortController();
     void reads.sales(workflow.salesId,abort.signal).then(value=>{if(active && value.kind==='success'){setSales(value.value);setSalesId(value.value.ref.id);}}).catch(()=>{});
     return ()=>{active=false;abort.abort();};},[reads,workflow.salesId,workflow.salesVersion]);
@@ -45,7 +48,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
     e.preventDefault(); request.current?.abort(); const current=new AbortController(); request.current=current;
     setCustomer(null);setSales(null);setError(null);setLoading(true);
     try { const result=await reads.customer(customerId.trim(),current.signal); if(current.signal.aborted)return;
-      if(result.kind==='failure')setError(result.code);else setCustomer(result.value);
+      if(result.kind==='failure')setError(result.code);else {setCustomer(result.value);setWorkflow(current=>current.customerId===result.value.ref.id?{...current,customerVersion:result.value.version}:{companyId:current.companyId,customerId:result.value.ref.id,customerVersion:result.value.version});}
     } catch { if(!current.signal.aborted)setError('TechnicalFailure'); } finally { if(!current.signal.aborted)setLoading(false); }
   }
   async function readSales(e:FormEvent) {
@@ -70,8 +73,9 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
   }
   return <WorkflowContext.Provider value={{current:workflow,update:patch=>setWorkflow(current=>{
     let base=current;
-    if(patch.salesId && patch.salesId!==current.salesId) base={companyId:current.companyId,salesId:patch.salesId};
-    else if(patch.fulfillmentId && patch.fulfillmentId!==current.fulfillmentId) base={companyId:current.companyId,salesId:current.salesId,salesVersion:current.salesVersion};
+    if(patch.customerId && patch.customerId!==current.customerId) base={companyId:current.companyId,customerId:patch.customerId};
+    else if(patch.salesId && patch.salesId!==current.salesId) base={companyId:current.companyId,customerId:current.customerId,customerVersion:current.customerVersion,salesId:patch.salesId};
+    else if(patch.fulfillmentId && patch.fulfillmentId!==current.fulfillmentId) base={companyId:current.companyId,customerId:current.customerId,customerVersion:current.customerVersion,salesId:current.salesId,salesVersion:current.salesVersion};
     return {...base,...patch};
   }),uncertain:uncertainOwner,setUncertain:setUncertainOwner}}><div className="shell" dir="rtl"><aside className="sidebar" aria-label="ناوبری اصلی"><div className="brand"><span className="brand-mark">ه</span><div><strong>همگام</strong><small>سفارش‌ها</small></div></div></aside>
     <div className="workspace"><header className="topbar">فضای عملیات / سفارش‌ها</header><main id="main">
