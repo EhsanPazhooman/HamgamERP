@@ -1,6 +1,6 @@
 # Local Hamgam Development/Demo
 
-This package starts the real ASP.NET Core Host and the existing React application on loopback. The demo gateway serves the compiled UI and forwards `/candidate/` and `/health/` to the local Host, so the browser uses one origin. It does not create or modify a database, grant permissions, initialize master data or generate credentials.
+This package starts the real ASP.NET Core Host and the existing React application on loopback. The demo gateway serves the compiled UI and forwards `/candidate/` and `/health/` to the local Host, so the browser uses one origin. Starting without `-InitializeData` does not modify the database. `-InitializeData` invokes the explicit Development-only fixture initializer before starting services. Credentials are created separately and remain outside tracked files.
 
 ## Prerequisites
 
@@ -13,18 +13,22 @@ A local issuer, when implemented and enabled by the Host, is a separate Developm
 
 ## Start and stop
 
-From the repository root, after completing the prerequisites and database update:
+From the repository root, after completing the prerequisites and verifying the local Development target:
 
 ```powershell
-# Explicitly opt in to isolated, Development-only local login once:
+# Create and verify a backup and apply pending Development migrations:
+.\deploy\demo\Update-Database.ps1 -Server DESKTOP-6BCK795 -Database HamgamERP -ConfirmDevelopmentTarget
+# Create the isolated local credential once:
 .\deploy\demo\Initialize-DemoIdentity.ps1 -EnableLocalDemo
-# Show the generated login locally when needed; do not copy it into the repository:
+# Initialize the demo fixture and start both services:
+.\deploy\demo\Start-Demo.ps1 -LocalDemo -InitializeData
+# Display credentials locally; never copy them into the repository:
 .\deploy\demo\Show-DemoCredentials.ps1
-.\deploy\demo\Start-Demo.ps1 -LocalDemo
+# To stop the recorded local processes:
 .\deploy\demo\Stop-Demo.ps1
 ```
 
-The local-demo switch creates only an in-process Development security mapping for Company `HAMGAM-DEMO`, Actor `DEMO-ACTOR`, subject `demo-user`, Product/UoM binding `DEMO-PRODUCT` / `EA`, and explicit demo action grants. It does not create any corresponding business reference or inventory records. The generated random password is encrypted with Windows user-scoped DPAPI under ignored `.runtime`; only that Windows user can decrypt it. The Host receives the password as a process environment value; the Node gateway does not. For an existing Keycloak setup, configure the environment described above and omit `-LocalDemo`.
+The local-demo switch creates only an in-process Development security mapping for Company `HAMGAM-DEMO`, Actor `DEMO-ACTOR`, subject `demo-user`, Product/UoM binding `DEMO-PRODUCT` / `EA`, and explicit demo action grants. The security mapping alone does not create business reference or inventory records; the explicit fixture initializer creates or verifies them separately. The generated random password is encrypted with Windows user-scoped DPAPI under ignored `.runtime`; only that Windows user can decrypt it. The Host receives the password as a process environment value; the Node gateway does not. For an existing Keycloak setup, configure the environment described above and omit `-LocalDemo`.
 
 The default application URL is `http://127.0.0.1:4173/`; Host liveness is `http://127.0.0.1:5088/health/live` and readiness is `http://127.0.0.1:5088/health/ready`. `-ApiPort` and `-WebPort` choose different loopback ports; any Keycloak redirect URI must match the chosen browser origin. The scripts build before startup, run both processes hidden, and store local process identity and logs under the ignored `.runtime` directory. Stop only terminates processes whose recorded PID, executable name and start time match. If startup reports a failed process, inspect the local logs and run Stop before retrying.
 
@@ -40,10 +44,15 @@ After independently identifying the correct local Development/Demo target, the e
 
 This helper is deliberately restricted to the independently verified local `DESKTOP-6BCK795 / HamgamERP` target. It requires Windows authentication, rejects a SQL Server on another machine, verifies the named target, creates and verifies a new SQL backup, generates schema-specific idempotent migration scripts, stops for potentially destructive statements, displays existing migration histories, and applies Party, Product, Inventory, Sales and Fulfillment in order. It never resets a database. If a later module fails, earlier scripts may already be committed: inspect histories and repair or restore from the verified backup. Scripts are retained in the temporary directory for review. This helper is separate from startup and was not exercised by the package's syntax check. Existing historical Actor evidence must never be fabricated.
 
-The release package can also **generate** SQL for review using `deploy/release/Prepare-Package.ps1`; generation is not migration execution. This startup script deliberately does not execute a migration or create demo business data.
+The release package can also **generate** SQL for review using `deploy/release/Prepare-Package.ps1`; generation is not migration execution. Startup never applies migrations. With `-InitializeData`, it invokes `Initialize-DemoData.ps1` before the API starts; without the switch, initialize separately with `.\deploy\demo\Initialize-DemoData.ps1`. The fixture is Development-only and must refuse a target that does not match the verified local database.
 
-After verified reference data and authorized grants exist, sign in and use the Persian interface to create and accept a Customer Order, derive and price the Sales Draft, commit it, plan Fulfillment, set Destination, reserve where required, record Departure, record Successful Delivery and open its Document. Direct Sales is a separate supported path; Shipment is optional. These steps require actual owner records, stock and policies; the package supplies none of them.
+After verified reference data and authorized grants exist, sign in and use the Persian interface to create and accept a Customer Order, derive and price the Sales Draft, commit it, plan Fulfillment, set Destination, reserve where required, record Departure, record Successful Delivery and open its Document. Direct Sales is a separate supported path; Shipment is optional. These steps require the initialized owner records, opening balance, and policies. An opening balance is a clearly identified demo bootstrap, not a receipt or a delivery event.
+
+A focused API journey can be run with `powershell -NoProfile -ExecutionPolicy Bypass -File deploy/demo/Verify-DemoJourney.ps1 -Run`. It creates real demo orders and consumes one EA, records command evidence in the ignored runtime directory, and does not automatically retry uncertain requests. It is optional and does not replace interactive UI verification. Re-running the fixture initializer never replenishes consumed stock.
+
+The demo fixture uses Company `HAMGAM-DEMO`, Customer relationship `DEMO-CUSTOMER`, Good `DEMO-PRODUCT`, UoM `EA`, and Warehouse `DEMO-WAREHOUSE`. Enter a positive quantity within the verified opening balance and a price/currency supported by the form. Use a new request key for each action, and take identifiers and versions from the latest owner read. For Direct Sales, use the same relationship and product without a Customer Order. Read current readiness and policy before executing; stock may have changed after another demo run.
+
 
 ## Scope and limitations
 
-The current Host is composed for its explicitly configured Development security path. Production remains default-deny and requires an approved production identity and UoM integration. A successful local build or HTTP response is not proof that authentication or the full demo scenario works. Do not deploy this loopback gateway to Production. No schema update, data seeding, SQL backup, runtime verification or formal acceptance is implied by this README.
+The current Host is composed for its explicitly configured Development security path. Production remains default-deny and requires an approved production identity and UoM integration. A successful local build or HTTP response is not proof that authentication or the full demo scenario works. Do not deploy this loopback gateway to Production. No runtime verification or formal acceptance is implied by this README; consult the actual output of the update and initialization commands.

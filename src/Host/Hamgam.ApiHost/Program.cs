@@ -220,6 +220,9 @@ if(configured && demoSecurity is not null)
     if(!createEnabled && !acceptEnabled && !deriveEnabled && !priceEnabled && !commitEnabled && !planEnabled && !destinationEnabled && !deliveryEnabled)
         demoDiagnostic="Development command routes disabled: required owner bindings are unavailable.";
 }
+if(args.Contains("--initialize-demo-data",StringComparer.Ordinal)) {
+    Environment.ExitCode=await DevelopmentDemoDataBootstrap.RunAsync(builder.Configuration,builder.Environment);return;
+}
 var app = builder.Build();
 if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentUom:Enabled"],out var uomRequested) && uomRequested && !uomConfigured)
     app.Logger.LogWarning("{Diagnostic}",uomDiagnostic);

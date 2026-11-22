@@ -1,6 +1,7 @@
 [CmdletBinding()]
-param([int]$ApiPort=5088,[int]$WebPort=4173,[switch]$LocalDemo)
+param([int]$ApiPort=5088,[int]$WebPort=4173,[switch]$LocalDemo,[switch]$InitializeData)
 $ErrorActionPreference='Stop'
+if ($InitializeData -and !$LocalDemo) { throw 'Demo data initialization requires -LocalDemo.' }
 if ($ApiPort -lt 1 -or $ApiPort -gt 65535 -or $WebPort -lt 1 -or $WebPort -gt 65535 -or $ApiPort -eq $WebPort) { throw 'Choose two distinct valid ports.' }
 $repo=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $runtime=Join-Path $PSScriptRoot '.runtime'
@@ -20,6 +21,12 @@ try {
     try { & npm run build; if($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' } }
     finally { Pop-Location }
 } finally { Pop-Location }
+if ($InitializeData) {
+    $initialize=Join-Path $PSScriptRoot 'Initialize-DemoData.ps1'
+    if (!(Test-Path -LiteralPath $initialize -PathType Leaf)) { throw 'Demo data initializer is unavailable; no services were started.' }
+    & $initialize
+    if (!$?) { throw 'Demo data initialization failed; no services were started.' }
+}
 New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 $overrides=@{ASPNETCORE_ENVIRONMENT='Development';ASPNETCORE_URLS="http://127.0.0.1:$ApiPort";HAMGAM_DEMO_WEB_PORT="$WebPort";HAMGAM_DEMO_API_PORT="$ApiPort"}
 if($LocalDemo) {
