@@ -21,7 +21,7 @@ public interface ICustomerOrderNumberIssuer
     ValueTask<CustomerOrderBusinessNumber?> IssueAsync(CompanyId company, CancellationToken cancellationToken);
 }
 
-public enum AtomicOrderCreateStatus { Created, Replayed, Conflict, NumberExhausted, ReferenceUnavailable, PendingCommit, RecoveryUnavailable }
+public enum AtomicOrderCreateStatus { Created, Replayed, Conflict, NumberExhausted, ReferenceUnavailable, PendingCommit, RecoveryUnavailable, LegacyRecoveryUnavailable }
 public sealed record AtomicOrderCreateResult(AtomicOrderCreateStatus Status, CustomerOrder? Order = null, CustomerOrderVersion? Version = null);
 // Candidate seam: implementations must preserve the owner validation through commit.
 public interface IAtomicCustomerOrderCreator

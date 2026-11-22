@@ -35,7 +35,7 @@ builder.Services.AddScoped<IWarehouseStore,EfWarehouseStore>();
 // Concrete services are available for controlled composition only; no writer contract or route is bound.
 builder.Services.AddScoped<SqlCustomerOrderCreator>();
 builder.Services.AddScoped(services => new CoordinatedCustomerOrderCreator(services.GetRequiredService<SqlCustomerOrderCreator>(),services.GetRequiredService<SalesOrderPersistenceContext>(),
-    services.GetService<ICustomerOrderUnitReferenceValidator>(),checkpointGoodOnly:builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var requested) && requested));
+    services.GetService<ICustomerOrderUnitReferenceValidator>(),checkpointGoodOnly:builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var requested) && requested,contexts:services.GetService<IEffectiveContextAccessor>()));
 builder.Services.AddSingleton<ICustomerOrderIdGenerator,CustomerOrderIdGenerator>();
 builder.Services.AddScoped(services => new CreateEmptyCustomerOrder(services.GetService<IEffectiveContextAccessor>(),services.GetService<ISalesCreateAuthorizer>(),
     services.GetRequiredService<ICustomerRelationshipStore>(),services.GetService<ICustomerOrderNumberIssuer>(),services.GetRequiredService<ICustomerOrderIdGenerator>(),services.GetService<ICustomerOrderStore>(),services.GetRequiredService<IProductStore>()));
@@ -319,6 +319,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(orderReadEnabled && reservationEnabled && departureReadEnabled && deliveryReadEnabled) endpoints.MapGet("/candidate/checkpoint/sales-orders/{id}/fulfillment-progress",async (HttpContext http,string id,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.FulfillmentProgress(id,ct)));
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));
+        if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create-key",async (HttpContext http,CustomerCreateKeyRecoveryRequest request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreateByKey(request,ct)));
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Accept(id,request,ct)));
         if(orderReadEnabled) {

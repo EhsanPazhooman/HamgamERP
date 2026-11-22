@@ -19,7 +19,7 @@ public interface ISalesCreateAuthorizer
 {
     ValueTask<bool> CanCreateCustomerOrderAsync(IEffectiveContext context, CancellationToken cancellationToken);
 }
-public enum CreateCustomerOrderCode { Success, ContextUnavailable, Unauthorized, InvalidInput, RelationshipNotFound, NumberIssuanceFailed, DuplicateNumber, IdentityConflict, TechnicalFailure, PersistenceFailed, PersistenceOutcomeUnknown, IdempotencyConflict }
+public enum CreateCustomerOrderCode { Success, ContextUnavailable, Unauthorized, InvalidInput, RelationshipNotFound, NumberIssuanceFailed, DuplicateNumber, IdentityConflict, TechnicalFailure, PersistenceFailed, PersistenceOutcomeUnknown, IdempotencyConflict, LegacyRecoveryUnavailable }
 public sealed record CreateCustomerOrderResult(CreateCustomerOrderCode Code, CustomerOrder? Order = null, CustomerOrderVersion? Version = null);
 
 // SAL-01 candidate. No production authorization, issuer or storage binding is supplied.
@@ -73,6 +73,7 @@ public sealed class CreateEmptyCustomerOrder(IEffectiveContextAccessor? contexts
                 AtomicOrderCreateStatus.NumberExhausted => new(CreateCustomerOrderCode.NumberIssuanceFailed),
                 AtomicOrderCreateStatus.PendingCommit => new(CreateCustomerOrderCode.PersistenceOutcomeUnknown),
                 AtomicOrderCreateStatus.ReferenceUnavailable => new(CreateCustomerOrderCode.RelationshipNotFound),
+                AtomicOrderCreateStatus.LegacyRecoveryUnavailable => new(CreateCustomerOrderCode.LegacyRecoveryUnavailable),
                 _ => new(CreateCustomerOrderCode.PersistenceOutcomeUnknown)
             };
         }

@@ -22,6 +22,7 @@ namespace Hamgam.ApiHost.G12;
 
 public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,string Amount,string Uom);
 public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines);
+public sealed record CustomerCreateKeyRecoveryRequest(string IdempotencyKey);
 public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey);
 public sealed record CustomerRejectionRequest(string ExpectedVersion,string IdempotencyKey,string? Reason);
 public sealed record FulfillmentCancellationRequest(string ExpectedVersion,string IdempotencyKey,string Reason);
@@ -193,6 +194,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         "Unauthorized" => StatusCode(403,new { code }), "NotFound" or "RelationshipNotFound" => NotFound(new { code="NotFound" }),
         "StaleConflict" or "IdempotencyConflict" or "CorrelationConflict" or "DuplicateSource" or "IdentityConflict" or "DuplicateNumber" or "InProgress" => Conflict(new { code }),
         "BusinessPrecondition" or "BusinessRuleViolation" => UnprocessableEntity(new { code }),
+        "LegacyRecoveryUnavailable" => StatusCode(503,new {code}),
         "UnknownOutcome" or "PersistenceOutcomeUnknown" => StatusCode(503,new { code="UnknownOutcome" }),
         _ => StatusCode(503,new { code="TechnicalFailure" }) };
     private static Quantity Quantity(string amount,string uom) => new(decimal.Parse(amount,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new(uom));
@@ -245,13 +247,28 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             if(!await authorizer.CanCreateCustomerOrderAsync(context,ct)) return Result("Unauthorized");
             if(request.Lines is null || string.IsNullOrWhiteSpace(request.IdempotencyKey)) return Result("InvalidInput");
             var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
-            var result=await writer.RecoverAsync(context.Company,new(request.RelationshipId),lines,request.IdempotencyKey,ct);
+            var result=await writer.RecoverMatchingAsync(context.Company,context.Actor,new(request.RelationshipId),lines,request.IdempotencyKey,ct);
             if(result.Status==AtomicOrderCreateStatus.Conflict) return Result("IdempotencyConflict");
+            if(result.Status==AtomicOrderCreateStatus.LegacyRecoveryUnavailable) return Result("LegacyRecoveryUnavailable");
             if(result.Status!=AtomicOrderCreateStatus.Replayed || result.Order is null || result.Version is null || result.Order.Company!=context.Company || string.IsNullOrWhiteSpace(result.Version.OpaqueValue)) return Result("UnknownOutcome");
             return Result("Success",new { id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue,replayed=true });
         } catch(OperationCanceledException) { throw; }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
         catch(Exception) { return Result("UnknownOutcome"); }
+    }
+    public async Task<IActionResult> RecoverCreateByKey(CustomerCreateKeyRecoveryRequest request,CancellationToken ct)
+    {
+        var contexts=services.GetService<IEffectiveContextAccessor>();var authorizer=services.GetService<ISalesCreateAuthorizer>();var writer=services.GetService<SqlCustomerOrderCreator>();
+        if(contexts is null || authorizer is null || writer is null)return Result("ContextUnavailable");
+        try {
+            var context=await contexts.GetAsync(ct);if(context?.Actor is null || context.Company is null)return Result("ContextUnavailable");
+            if(!await authorizer.CanCreateCustomerOrderAsync(context,ct))return Result("Unauthorized");
+            if(request is null || string.IsNullOrWhiteSpace(request.IdempotencyKey) || request.IdempotencyKey.Length>200)return Result("InvalidInput");
+            var result=await writer.RecoverByActorAndKeyAsync(context.Company,context.Actor,request.IdempotencyKey,ct);
+            if(result.Status==AtomicOrderCreateStatus.LegacyRecoveryUnavailable)return Result("LegacyRecoveryUnavailable");
+            if(result.Status!=AtomicOrderCreateStatus.Replayed || result.Order is null || result.Version is null)return Result("UnknownOutcome");
+            var order=result.Order;return Result("Success",new {id=order.Id.Value,number=order.BusinessNumber.Value,version=result.Version.OpaqueValue,actorId=context.Actor.Value,relationshipId=order.Relationship.Value,lines=order.Lines.Select(x=>new {lineId=x.Id.Value,productId=x.Product.Value,amount=x.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value}).ToArray(),replayed=true});
+        } catch(OperationCanceledException){throw;} catch(Exception e) when(Invalid(e)){return Result("InvalidInput");} catch(Exception){return Result("UnknownOutcome");}
     }
     [HttpPost("customer-orders/{id}/accept")]
     public async Task<IActionResult> Accept(string id,VersionedCommand request,CancellationToken ct)
