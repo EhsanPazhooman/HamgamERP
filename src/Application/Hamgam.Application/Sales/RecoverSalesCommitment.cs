@@ -29,7 +29,7 @@ public sealed class RecoverSalesCommitment(IEffectiveContextAccessor? contexts,I
             var outcome=await replay.BeginAsync(tx.GetDbTransaction(),SalesMaterialAction.Commit,context.Company,context.Actor,id.Value,version.OpaqueValue,key,ct);
             await tx.CommitAsync(ct);
             return outcome.Status switch {
-                SalesMaterialReplayStatus.Replay when outcome.Order?.Id==id && outcome.Order.Company==context.Company && outcome.Order.Commitment is not null && outcome.Version is not null => new(CommitSalesOrderCode.Success,outcome.Order,true,outcome.Version),
+                SalesMaterialReplayStatus.Replay when outcome.Order?.Id==id && outcome.Order.Company==context.Company && outcome.Order.Commitment?.Actor==context.Actor && outcome.Version is not null => new(CommitSalesOrderCode.Success,outcome.Order,true,outcome.Version),
                 SalesMaterialReplayStatus.Conflict => new(CommitSalesOrderCode.IdempotencyConflict),
                 SalesMaterialReplayStatus.InProgress => new(CommitSalesOrderCode.InProgress),
                 _ => new(CommitSalesOrderCode.UnknownOutcome) };

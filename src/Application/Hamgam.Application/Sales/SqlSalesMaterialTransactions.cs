@@ -52,11 +52,14 @@ public sealed class SqlSalesMaterialReplayStore(SalesOrderPersistenceContext db)
         var row=await db.MaterialRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Action==(int)action && x.KeyHash==hash,ct);
         if(row is null) return new(SalesMaterialReplayStatus.New);
         if(!row.KeyBytes.SequenceEqual(keyBytes) || !row.RequestBytes.SequenceEqual(Encode(target,version))) return new(SalesMaterialReplayStatus.Conflict);
+        // Legacy derivation outcomes do not carry the actor who submitted them.
+        // Do not return their stored snapshot to a caller whose ownership cannot be proven.
+        if(action==SalesMaterialAction.Derive) return new(SalesMaterialReplayStatus.Unknown);
         try {
             if(string.IsNullOrWhiteSpace(row.ResultVersion)) return new(SalesMaterialReplayStatus.Unknown);
             var order=RestoreSnapshot(row.Outcome);
             if(order.Company!=company || (action==SalesMaterialAction.Derive && (order.Source?.Value!=target || order.Commitment is not null)) ||
-               (action==SalesMaterialAction.Commit && (order.Id.Value!=target || order.Commitment is null))) return new(SalesMaterialReplayStatus.Unknown);
+               (action==SalesMaterialAction.Commit && (order.Id.Value!=target || order.Commitment is null || order.Commitment.Actor!=actor))) return new(SalesMaterialReplayStatus.Unknown);
             return new(SalesMaterialReplayStatus.Replay,order,new(row.ResultVersion));
         } catch(Exception e) when(e is JsonException or ArgumentException or InvalidOperationException or NullReferenceException) { return new(SalesMaterialReplayStatus.Unknown); }
     }

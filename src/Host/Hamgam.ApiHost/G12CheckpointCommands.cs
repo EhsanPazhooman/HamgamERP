@@ -332,8 +332,10 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
             var result=await replay.BeginAsync(tx.GetDbTransaction(),SalesMaterialAction.Derive,context.Company,context.Actor,id,request.ExpectedVersion,request.IdempotencyKey,ct);
             if(result.Status==SalesMaterialReplayStatus.Conflict) return Result("IdempotencyConflict");
-            if(result.Status!=SalesMaterialReplayStatus.Replay || result.Order is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order.Company!=context.Company || result.Order.Source?.Value!=id || result.Order.Commitment is not null) return Result("UnknownOutcome");
-            return Result("Success",DerivedResult(result.Order,result.Version,true));
+            // These original snapshots contain no originating actor evidence.
+            // The current caller cannot be used to invent it retroactively.
+            if(result.Status==SalesMaterialReplayStatus.Unknown) return Result("LegacyRecoveryUnavailable");
+            return Result("UnknownOutcome");
         } catch(OperationCanceledException) { throw; }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
         catch(Exception) { return Result("UnknownOutcome"); }
