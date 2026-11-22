@@ -106,7 +106,7 @@ builder.Services.AddScoped(services => {
     return new CommitSalesOrder(services.GetService<IEffectiveContextAccessor>(),services.GetService<ICommitSalesOrderAuthorizer>(),services.GetRequiredService<ICustomerRelationshipStore>(),services.GetRequiredService<IProductStore>(),services.GetService<ISalesCommitPrerequisites>(),tx,services.GetService<TimeProvider>() ?? TimeProvider.System,services.GetRequiredService<ICustomerOrderReader>());
 });
 builder.Services.AddScoped(s=>new RecoverSalesCommitment(s.GetService<IEffectiveContextAccessor>(),s.GetService<ICommitSalesOrderAuthorizer>(),s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetService<ISalesMaterialReplayStore>()));
-builder.Services.AddDbContext<FulfillmentDbContext>(options => options.UseSqlServer(connectionString));
+builder.Services.AddDbContext<FulfillmentDbContext>(options => options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "fulfillment")));
 builder.Services.AddScoped<SqlFulfillmentPlanStore>();
 builder.Services.AddScoped<SqlFulfillmentCancellationReplay>();
 builder.Services.AddScoped<IFulfillmentCancellationReplay>(s=>s.GetRequiredService<SqlFulfillmentCancellationReplay>());
@@ -179,6 +179,8 @@ builder.Services.AddScoped(services => new ChangeFulfillmentDestination(services
     services.GetService<IDestinationChangeAuthorizer>(), services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetService<TimeProvider>() ?? TimeProvider.System,services.GetService<IFulfillmentDestinationCompleteness>()));
 
 var configured=DevelopmentCustomerOrderSecurity.TryLoad(builder.Configuration,builder.Environment.IsDevelopment(),out var demoSecurity,out var demoDiagnostic);
+var demoIssuer=DevelopmentDemoIssuer.Create(builder.Configuration,builder.Environment);
+if(demoIssuer is not null && (!configured || demoSecurity is null))throw new InvalidOperationException("Demo login requires an explicit Development security mapping.");
 var createEnabled=false; var acceptEnabled=false; var deriveEnabled=false; var priceEnabled=false; var commitEnabled=false; var planEnabled=false; var destinationEnabled=false; var departureEnabled=false; var departureReadEnabled=false; var reservationEnabled=false; var deliveryEnabled=false; var deliveryReadEnabled=false; var orderReadEnabled=false;
 if(configured && demoSecurity is not null)
 {
@@ -193,6 +195,7 @@ if(configured && demoSecurity is not null)
     builder.Services.AddSingleton<IActorCompanyResolver>(demoSecurity);
     builder.Services.AddSingleton<ICustomerOrderCommandPolicy>(demoSecurity);
     builder.Services.AddKeycloakCustomerOrderSecurity(new(builder.Configuration["CheckpointA:DevelopmentSecurity:Authority"]!,builder.Configuration["CheckpointA:DevelopmentSecurity:Audience"]!));
+    if(demoIssuer is not null) {builder.Services.AddSingleton(demoIssuer);builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(KeycloakReadAuthentication.Scheme,demoIssuer.Configure);builder.Services.AddScoped<IFulfillmentProgressAuthorizer,DemoFulfillmentReadAuthorizer>();}
     bool Has(Type type)=>builder.Services.Any(x=>x.ServiceType==type);
     // These contracts must be explicitly supplied by their owners. A configured
     // identity or grant is never evidence that a business transaction is safe.
@@ -239,6 +242,11 @@ if (args.Contains("--verify-database", StringComparer.Ordinal))
     Environment.ExitCode = await DatabaseVerification.RunAsync(app.Services);
     return;
 }
+if(demoIssuer is not null) app.Use(async (http,next)=> {
+    if(http.Request.Path=="/demo/session") {await demoIssuer.HandleAsync(http);return;}
+    await next();
+});
+
 // Liveness reports only that the process can answer. Readiness never turns
 // missing security, owner bindings or database connectivity into a ready state.
 app.Use(async (http,next)=> {
