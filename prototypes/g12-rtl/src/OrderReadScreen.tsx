@@ -93,7 +93,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
       {reads.commandTransport && <PendingOperationsPanel send={reads.commandTransport} />}
       {reads.commandTransport && <SalesAttention send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
       {reads.commandTransport && <WarehouseAttention send={reads.commandTransport} />}
-      {reads.commandTransport && <ManagementStages send={reads.commandTransport} />}
+      {reads.commandTransport && <ManagementStages send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
       {reads.commandTransport && <DeliveryAttention send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
       {reads.commandTransport && <OperationsAttention send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
       <section className="card primary" aria-label="خواندن سفارش‌ها">
