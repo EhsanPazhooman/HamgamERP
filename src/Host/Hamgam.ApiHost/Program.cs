@@ -114,6 +114,7 @@ builder.Services.AddScoped(s=>new SqlCustomerManagementAggregateReader(s.GetRequ
 builder.Services.AddScoped(s=>new SqlSalesManagementAggregateReader(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesOrderAttentionReader>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<ISalesDraftAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped(s=>new SqlFulfillmentManagementAggregateReader(s.GetRequiredService<FulfillmentDbContext>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<IFulfillmentProgressAuthorizer>(),s.GetService<IDeliveryHistoryAuthorizer>(),s.GetService<IShipmentAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped<SqlShipmentCoordinator>();
+builder.Services.AddScoped<SqlFulfillmentCreateRecovery>();
 builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDestinationSnapshot>();
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
 builder.Services.AddScoped(s=>new SqlSalesTerminationCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetRequiredService<ISalesTerminationCoverageReader>(),s.GetRequiredService<SqlCheckpointApprovalPolicy>(),s.GetRequiredService<IApprovalMaterialContextReader>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<ISalesTerminationAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
@@ -377,6 +378,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.Plan(request,ct)));
         if(planEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/recover-create",async (HttpContext http,PlanRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverPlan(request,ct)));
+        if(planEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-fulfillment-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverPlanByKey(id,request,ct)));
         if(reservationEnabled) {
             endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/cancel",async (HttpContext http,string id,FulfillmentCancellationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.CancelFulfillment(id,request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-cancel",async (HttpContext http,string id,FulfillmentCancellationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.CancelFulfillment(id,request,true,ct)));
