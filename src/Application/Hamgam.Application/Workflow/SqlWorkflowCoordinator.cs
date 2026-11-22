@@ -63,6 +63,25 @@ public sealed class SqlWorkflowCoordinator(SalesOrderPersistenceContext db,IEffe
             await db.SaveChangesAsync(ct);committing=true;await tx.CommitAsync(ct);return new("Success",view);
         } catch(OperationCanceledException) when(!committing){throw;} catch(Exception){return new(committing?"UnknownOutcome":"TechnicalFailure");} finally {db.ChangeTracker.Clear();}
     }
+    // Until an action-specific material-context adapter is available, a required
+    // approval is unavailable rather than inferred from the target version.
+    public async Task<WorkflowResult> ApplicabilityAsync(string action,string target,CancellationToken ct=default)
+    {
+        var context=await Authorized(WorkflowPermission.ReadApplicability,ct);if(context is null)return new("Unauthorized");
+        if(!Supported(action) || string.IsNullOrWhiteSpace(target))return new("InvalidInput");
+        try {
+            var company=InternalIdentityKeyV1.Encode(context.Company!.Value);var id=InternalIdentityKeyV1.Encode(target);
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            byte[]? version=action=="SAL-04"
+                ? await db.Headers.AsNoTracking().Where(x=>x.Company==company && x.Id==id).Select(x=>x.Version).SingleOrDefaultAsync(ct)
+                : await db.DraftHeaders.AsNoTracking().Where(x=>x.Company==company && x.Id==id).Select(x=>x.Version).SingleOrDefaultAsync(ct);
+            if(version is null)return new("NotFound");
+            if(version.Length!=8)throw new InvalidOperationException("Invalid target version.");
+            var rows=await Policy(company,action,ct);var required=rows.Length>0 && rows[^1].Requirement==1;
+            var view=new {action,target,version=Convert.ToBase64String(version),policyRevision=rows.LongLength,state=required?"Unavailable":"NotRequired",blockers=required?new[]{"MaterialContextAdapterUnavailable"}:Array.Empty<string>()};
+            await tx.CommitAsync(ct);return new("Success",view);
+        } catch(OperationCanceledException){throw;} catch(ArgumentException){return new("InvalidInput");} catch(Exception){return new("TechnicalFailure");}
+    }
     public async Task<WorkflowResult> RevokeAsync(ApprovalRevocation command,bool recovery=false,CancellationToken ct=default)
     {
         var context=await Authorized(WorkflowPermission.RevokeDecision,ct);if(context is null)return new("Unauthorized");

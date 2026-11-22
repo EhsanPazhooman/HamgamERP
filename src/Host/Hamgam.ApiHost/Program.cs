@@ -229,6 +229,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                 var actions=new List<string>();
                 if(await security.IsAllowedAsync(context,WorkflowPermission.ReadPolicy,ct)) actions.Add("workflow-policy-read");
                 if(await security.IsAllowedAsync(context,WorkflowPermission.ManagePolicy,ct)) actions.Add("workflow-policy-manage");
+                if(await security.IsAllowedAsync(context,WorkflowPermission.ReadApplicability,ct)) actions.Add("workflow-applicability");
                 if(await security.IsAllowedAsync(context,WorkflowPermission.ReadHistory,ct)) actions.Add("workflow-history");
                 if(createEnabled && await security.CanCreateCustomerOrderAsync(context,ct)) actions.Add("create");
                 if(acceptEnabled && await security.CanAcceptAsync(context,ct)) actions.Add("accept");
@@ -273,6 +274,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             endpoints.MapPost("/candidate/workflow/policy/recover",async (ApprovalPolicyChange command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.ChangePolicyAsync(command,true,ct)));
             endpoints.MapPost("/candidate/workflow/revocations",async (ApprovalRevocation command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.RevokeAsync(command,false,ct)));
             endpoints.MapPost("/candidate/workflow/revocations/recover",async (ApprovalRevocation command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.RevokeAsync(command,true,ct)));
+            endpoints.MapGet("/candidate/workflow/applicability/{action}/{target}",async (string action,string target,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.ApplicabilityAsync(action,target,ct)));
             endpoints.MapGet("/candidate/workflow/history/{action}/{target}",async (string action,string target,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.HistoryAsync(action,target,ct)));
         }
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
