@@ -1,0 +1,8 @@
+{
+  "description": "Non-executable inventory for an owner-approved production identity integration. The Host does not currently bind these settings.",
+  "authority": "",
+  "audience": "",
+  "companyActorResolver": "",
+  "grantMapping": [],
+  "browserTokenProvider": ""
+}

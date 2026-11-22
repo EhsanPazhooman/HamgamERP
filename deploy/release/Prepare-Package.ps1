@@ -32,5 +32,6 @@ try {
     finally { Pop-Location }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $destination
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'environment.env.example') -Destination $destination
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'keycloak-settings.example.json') -Destination $destination
     Write-Host "Package prepared at $destination. Scripts have not been executed against a database."
 } finally { Pop-Location }
