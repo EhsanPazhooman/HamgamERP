@@ -23,8 +23,23 @@ public interface ISalesFinalizationAuthorizer { ValueTask<bool> CanCancelAsync(I
 public sealed record SalesFinalizationCommand(string OrderId,string ExpectedVersion,string Key,string Action,string? Reason);
 public sealed record SalesFinalizationView(string OrderId,string State,string ActorId,DateTimeOffset OccurredAt,string? Reason,string Version);
 public sealed record SalesFinalizationResult(string Code,SalesFinalizationView? Fact=null,bool Replayed=false);
+public sealed record SalesFinalizationRecovery(string Code,SalesFinalizationView? Fact=null,string? OriginalVersion=null);
 public sealed class SqlSalesFinalizationCoordinator(SalesOrderPersistenceContext db,SqlSalesDraftStore drafts,ISalesTerminationCoverageReader coverage,SqlCheckpointApprovalPolicy prerequisites,IApprovalMaterialContextReader approvalContexts,IEffectiveContextAccessor? contexts,ISalesFinalizationAuthorizer? authorization,TimeProvider clock)
 {
+    public async Task<SalesFinalizationRecovery> RecoverByKeyAsync(string target,string key,string action,CancellationToken ct=default)
+    {
+        if(contexts is null || authorization is null)return new("ContextUnavailable");var context=await contexts.GetAsync(ct);if(context?.Company is null || context.Actor is null)return new("ContextUnavailable");
+        if(action is not ("cancel" or "close") || string.IsNullOrWhiteSpace(target) || string.IsNullOrWhiteSpace(key) || key.Length>200)return new("InvalidInput");
+        if(!(action=="cancel"?await authorization.CanCancelAsync(context,ct):await authorization.CanCloseAsync(context,ct)))return new("Unauthorized");
+        try {
+            _=new SalesOrderId(target);var company=InternalIdentityKeyV1.Encode(context.Company.Value);var bytes=SqlSalesMaterialReplayStore.Encode(context.Actor.Value,key);var hash=SHA256.HashData(bytes);var code=action=="cancel"?6:7;
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);var row=await db.MaterialRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==company && x.Action==code && x.KeyHash==hash,ct);
+            if(row is null)return new("UnknownOutcome");if(!row.KeyBytes.SequenceEqual(bytes))return new("IdempotencyConflict");
+            var fact=JsonSerializer.Deserialize<SalesFinalizationView>(row.Outcome);using var request=JsonDocument.Parse(row.RequestBytes);
+            if(fact is null || fact.ActorId!=context.Actor.Value || fact.OrderId!=target || fact.State!=(action=="cancel"?"Cancelled":"Closed") || fact.Version!=row.ResultVersion || !request.RootElement.TryGetProperty("ExpectedVersion",out var v) || v.ValueKind!=JsonValueKind.String)return new("UnknownOutcome");
+            var version=v.GetString();if(string.IsNullOrWhiteSpace(version))return new("UnknownOutcome");await tx.CommitAsync(ct);return new("Success",fact,version);
+        } catch(OperationCanceledException){throw;} catch(ArgumentException){return new("InvalidInput");} catch(Exception){return new("TechnicalFailure");}
+    }
     public async Task<SalesFinalizationResult> ExecuteAsync(SalesFinalizationCommand command,bool recovery=false,CancellationToken ct=default)
     {
         if(contexts is null || authorization is null)return new("ContextUnavailable");var context=await contexts.GetAsync(ct);if(context?.Company is null || context.Actor is null)return new("ContextUnavailable");

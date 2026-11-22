@@ -23,9 +23,26 @@ public interface ISalesTerminationAuthorizer { ValueTask<bool> CanTerminateAsync
 public sealed record SalesTerminationCommand(string OrderId,string LineId,string ExpectedVersion,string Key,Quantity Quantity,string Reason);
 public sealed record SalesTerminationView(string Id,string OrderId,string LineId,string ProductId,string Amount,string Uom,string Reason,string ActorId,DateTimeOffset OccurredAt,string SourceAction,string Version);
 public sealed record SalesTerminationResult(string Code,SalesTerminationView? Fact=null,bool Replayed=false);
+public sealed record SalesTerminationRecovery(string Code,SalesTerminationView? Fact=null,string? OriginalVersion=null);
 
 public sealed class SqlSalesTerminationCoordinator(SalesOrderPersistenceContext db,SqlSalesDraftStore drafts,ISalesTerminationCoverageReader coverage,SqlCheckpointApprovalPolicy prerequisites,IApprovalMaterialContextReader approvalContexts,IEffectiveContextAccessor? contexts,ISalesTerminationAuthorizer? authorization,TimeProvider clock)
 {
+    public async Task<SalesTerminationRecovery> RecoverByKeyAsync(string target,string key,CancellationToken ct=default)
+    {
+        if(contexts is null || authorization is null)return new("ContextUnavailable");
+        var context=await contexts.GetAsync(ct);if(context?.Company is null || context.Actor is null)return new("ContextUnavailable");
+        if(!await authorization.CanTerminateAsync(context,ct))return new("Unauthorized");
+        if(string.IsNullOrWhiteSpace(target) || string.IsNullOrWhiteSpace(key) || key.Length>200)return new("InvalidInput");
+        try {
+            _=new SalesOrderId(target);var company=InternalIdentityKeyV1.Encode(context.Company.Value);var bytes=SqlSalesMaterialReplayStore.Encode(context.Actor.Value,key);var hash=SHA256.HashData(bytes);
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            var row=await db.MaterialRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==company && x.Action==5 && x.KeyHash==hash,ct);
+            if(row is null)return new("UnknownOutcome");if(!row.KeyBytes.SequenceEqual(bytes))return new("IdempotencyConflict");
+            var fact=JsonSerializer.Deserialize<SalesTerminationView>(row.Outcome);using var request=JsonDocument.Parse(row.RequestBytes);
+            if(fact is null || fact.ActorId!=context.Actor.Value || fact.OrderId!=target || fact.SourceAction!="SAL-13" || fact.Version!=row.ResultVersion || !request.RootElement.TryGetProperty("ExpectedVersion",out var v) || v.ValueKind!=JsonValueKind.String)return new("UnknownOutcome");
+            var version=v.GetString();if(string.IsNullOrWhiteSpace(version))return new("UnknownOutcome");await tx.CommitAsync(ct);return new("Success",fact,version);
+        } catch(OperationCanceledException){throw;} catch(ArgumentException){return new("InvalidInput");} catch(Exception){return new("TechnicalFailure");}
+    }
     public async Task<SalesTerminationResult> ExecuteAsync(SalesTerminationCommand command,bool recovery=false,CancellationToken ct=default)
     {
         if(contexts is null || authorization is null) return new("ContextUnavailable");

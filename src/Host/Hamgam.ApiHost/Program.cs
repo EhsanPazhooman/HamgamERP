@@ -325,6 +325,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(planEnabled) {
             endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/termination",async (HttpContext http,string id,SalesTerminationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesTermination(id,request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-termination",async (HttpContext http,string id,SalesTerminationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesTermination(id,request,true,ct)));
+            endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-termination-key",async (HttpContext http,string id,SalesOutcomeRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverSalesOutcome(id,request,true,ct)));
+            endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-finalization-key",async (HttpContext http,string id,SalesOutcomeRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverSalesOutcome(id,request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/finalize",async (HttpContext http,string id,SalesFinalizationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesFinalization(id,request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-finalization",async (HttpContext http,string id,SalesFinalizationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesFinalization(id,request,true,ct)));
         }

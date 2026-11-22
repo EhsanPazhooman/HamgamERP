@@ -28,6 +28,7 @@ public sealed record FulfillmentCancellationRequest(string ExpectedVersion,strin
 public sealed record RelationshipLifecycleRequest(string ExpectedVersion,string IdempotencyKey,string Target);
 public sealed record SalesTerminationRequest(string LineId,string ExpectedVersion,string IdempotencyKey,string Amount,string Uom,string Reason);
 public sealed record SalesFinalizationRequest(string ExpectedVersion,string IdempotencyKey,string Action,string? Reason);
+public sealed record SalesOutcomeRecoveryRequest(string IdempotencyKey,string? Action);
 public sealed record SalesPriceRequest(string ExpectedVersion,string LineId,string Amount,string Currency);
 public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,string WarehouseId,CheckpointLine[] Lines,string? RequestKey=null);
 public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress);
@@ -47,6 +48,15 @@ public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    public async Task<IActionResult> RecoverSalesOutcome(string id,SalesOutcomeRecoveryRequest request,bool termination,CancellationToken ct)
+    {
+        if(termination) {
+            var service=services.GetService<SqlSalesTerminationCoordinator>();if(service is null)return Result("TechnicalFailure");
+            var result=await service.RecoverByKeyAsync(id,request.IdempotencyKey,ct);return Result(result.Code,result.Fact is null?null:new {fact=result.Fact,originalVersion=result.OriginalVersion,replayed=true});
+        }
+        var final=services.GetService<SqlSalesFinalizationCoordinator>();if(final is null)return Result("TechnicalFailure");
+        var outcome=await final.RecoverByKeyAsync(id,request.IdempotencyKey,request.Action ?? "",ct);return Result(outcome.Code,outcome.Fact is null?null:new {fact=outcome.Fact,originalVersion=outcome.OriginalVersion,replayed=true});
+    }
     public async Task<IActionResult> SalesFinalizationRead(string id,CancellationToken ct)
     {
         var reader=services.GetService<SqlSalesFinalizationRead>();if(reader is null)return Result("TechnicalFailure");var result=await reader.ReadAsync(id,ct);return Result(result.Code,result.View);
