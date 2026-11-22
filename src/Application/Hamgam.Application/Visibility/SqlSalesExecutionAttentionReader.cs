@@ -34,6 +34,10 @@ public sealed class SqlSalesExecutionAttentionReader(SqlFulfillmentProgressReade
             if(lines.Length>0 && lines.All(x=>Number(x,"delivered")==Number(x,"committed")))Add("FullyFulfilled","SalesOrder",id,[id]);
             else if(lines.Any(x=>Number(x,"delivered")>0))Add("PartiallyFulfilled","SalesOrder",id,[id]);
             var final=data.GetProperty("finalization");if(final.ValueKind==JsonValueKind.Object){var state=final.GetProperty("state").GetString();if(state=="Cancelled")Add("Cancelled","SalesOrder",id,[id]);if(state=="Closed"){Add("Closed","SalesOrder",id,[id]);if(lines.Any(x=>Number(x,"terminated")>0))Add("ClosedWithExplicitTermination","SalesOrder",id,[id]);}}
+            var finalization=data.GetProperty("finalizationReadiness");var cancel=finalization.GetProperty("cancel");var close=finalization.GetProperty("close");
+            var cancelBlockers=cancel.GetProperty("blockers").EnumerateArray().Select(x=>x.GetString()!).ToArray();var closeBlockers=close.GetProperty("blockers").EnumerateArray().Select(x=>x.GetString()!).ToArray();
+            if(cancel.GetProperty("canProceed").GetBoolean())Add("CancellationReady","SalesOrder",id,[id]);else if(cancelBlockers.Length>0)Add("CancellationBlocked","SalesOrder",id,[id],cancelBlockers);
+            if(close.GetProperty("canProceed").GetBoolean())Add("ClosureReady","SalesOrder",id,[id]);else if(closeBlockers.Length>0)Add("ClosureBlocked","SalesOrder",id,[id],closeBlockers);
             foreach(var fulfillment in fulfillments) {
                 var fulfillmentId=fulfillment.GetProperty("id").GetString()!;var state=fulfillment.GetProperty("state").GetString();var executionLines=fulfillment.GetProperty("lines").EnumerateArray().ToArray();var open=state is "Planned" or "InProgress";
                 var shipment=fulfillment.GetProperty("shipment");if(fulfillment.GetProperty("shipmentVisible").GetBoolean() && shipment.ValueKind==JsonValueKind.Object)Add("Shipped","Fulfillment",fulfillmentId,[id,fulfillmentId,shipment.GetProperty("id").GetString()!]);
