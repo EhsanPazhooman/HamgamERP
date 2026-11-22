@@ -335,6 +335,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             // These original snapshots contain no originating actor evidence.
             // The current caller cannot be used to invent it retroactively.
             if(result.Status==SalesMaterialReplayStatus.Unknown) return Result("LegacyRecoveryUnavailable");
+            if(result.Status==SalesMaterialReplayStatus.Replay && result.Order is not null && result.Version is not null && !string.IsNullOrWhiteSpace(result.Version.OpaqueValue) && result.Order.Company==context.Company && result.Order.Source?.Value==id && result.Order.Commitment is null) return Result("Success",DerivedResult(result.Order,result.Version,true));
             return Result("UnknownOutcome");
         } catch(OperationCanceledException) { throw; }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }

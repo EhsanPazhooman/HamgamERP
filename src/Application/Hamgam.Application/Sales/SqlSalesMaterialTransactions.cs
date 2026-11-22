@@ -53,8 +53,8 @@ public sealed class SqlSalesMaterialReplayStore(SalesOrderPersistenceContext db)
         if(row is null) return new(SalesMaterialReplayStatus.New);
         if(!row.KeyBytes.SequenceEqual(keyBytes) || !row.RequestBytes.SequenceEqual(Encode(target,version))) return new(SalesMaterialReplayStatus.Conflict);
         // Legacy derivation outcomes do not carry the actor who submitted them.
-        // Do not return their stored snapshot to a caller whose ownership cannot be proven.
-        if(action==SalesMaterialAction.Derive) return new(SalesMaterialReplayStatus.Unknown);
+        // New records bind the trusted actor in the same owner transaction.
+        if(action==SalesMaterialAction.Derive && (row.Actor is null || !row.Actor.SequenceEqual(InternalIdentityKeyV1.Encode(actor.Value)))) return new(SalesMaterialReplayStatus.Unknown);
         try {
             if(string.IsNullOrWhiteSpace(row.ResultVersion)) return new(SalesMaterialReplayStatus.Unknown);
             var order=RestoreSnapshot(row.Outcome);
@@ -72,7 +72,7 @@ public sealed class SqlSalesMaterialReplayStore(SalesOrderPersistenceContext db)
            (action==SalesMaterialAction.Commit && (order.Id.Value!=target || order.Commitment is null || order.Commitment.Actor!=actor))) throw new InvalidOperationException("Invalid Sales replay outcome.");
         var keyBytes=Encode(key);
         db.MaterialRequests.Add(new SalesMaterialRequest { Company=InternalIdentityKeyV1.Encode(company.Value),Action=(int)action,KeyHash=SHA256.HashData(keyBytes),KeyBytes=keyBytes,
-            RequestBytes=Encode(target,version),Outcome=CaptureSnapshot(order),ResultVersion=resultVersion.OpaqueValue,CommittedAt=DateTimeOffset.UtcNow });
+            RequestBytes=Encode(target,version),Outcome=CaptureSnapshot(order),ResultVersion=resultVersion.OpaqueValue,CommittedAt=DateTimeOffset.UtcNow,Actor=InternalIdentityKeyV1.Encode(actor.Value) });
         return Task.CompletedTask;
     }
     private void ValidateTransaction(DbTransaction tx)
