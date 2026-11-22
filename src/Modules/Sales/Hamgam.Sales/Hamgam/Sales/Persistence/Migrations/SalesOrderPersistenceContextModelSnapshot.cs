@@ -23,6 +23,53 @@ namespace Hamgam.Sales.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.ApprovalPolicyItemRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<string>("Action")
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Prerequisite")
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.HasKey("Company", "Action", "Revision", "Prerequisite");
+
+                    b.ToTable("CheckpointApprovalPolicyItems", "configuration", t =>
+                        {
+                            t.HasCheckConstraint("CK_ApprovalPolicyItem_Type", "[Kind] = 1");
+                        });
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.ApprovalPolicyManifestRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<string>("Action")
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("ItemCount")
+                        .HasColumnType("int");
+
+                    b.HasKey("Company", "Action", "Revision");
+
+                    b.ToTable("CheckpointApprovalPolicyManifests", "configuration", t =>
+                        {
+                            t.HasCheckConstraint("CK_ApprovalPolicyManifest_Count", "[ItemCount] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.CheckpointApprovalPolicyRow", b =>
                 {
                     b.Property<byte[]>("Company")
@@ -613,6 +660,9 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.Property<int>("Decision")
                         .HasColumnType("int");
 
+                    b.Property<string>("Prerequisite")
+                        .HasColumnType("varchar(64)");
+
                     b.Property<long>("Sequence")
                         .HasColumnType("bigint");
 
@@ -683,6 +733,24 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.HasIndex("Company", "DecisionId");
 
                     b.ToTable("Revocations", "workflow");
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.ApprovalPolicyItemRow", b =>
+                {
+                    b.HasOne("Hamgam.Sales.Persistence.ApprovalPolicyManifestRow", null)
+                        .WithMany()
+                        .HasForeignKey("Company", "Action", "Revision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.ApprovalPolicyManifestRow", b =>
+                {
+                    b.HasOne("Hamgam.Sales.Persistence.CheckpointApprovalPolicyRow", null)
+                        .WithOne()
+                        .HasForeignKey("Hamgam.Sales.Persistence.ApprovalPolicyManifestRow", "Company", "Action", "Revision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesAcceptanceRequest", b =>

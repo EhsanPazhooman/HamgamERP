@@ -83,7 +83,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
     <div className="workspace"><header className="topbar">فضای عملیات / سفارش‌ها</header><main id="main">
       <div className="heading"><div><p className="eyebrow">سفارش‌ها و اجرای تعهد</p><h1>سفارش مشتری و فروش</h1></div></div>
       <section className="card primary" aria-label="خواندن سفارش‌ها">
-        <CheckpointCommands commands={reads.commands ?? authorizedCommands} directDraft={directDraft} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />
+        <CheckpointCommands send={reads.commandTransport} commands={reads.commands ?? authorizedCommands} directDraft={directDraft} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />
         {reads.commandTransport && <WorkflowPolicy send={reads.commandTransport} />}
         {reads.commandTransport && <WorkflowDecisions send={reads.commandTransport} />}
         {reads.commandTransport && <ReservationWorkspace send={reads.commandTransport} />}

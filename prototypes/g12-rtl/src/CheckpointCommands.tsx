@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {useWorkflow} from './workflow';
+import {WorkflowBlockers} from './WorkflowBlockers';
 
 export type CheckpointAction = 'create'|'accept'|'derive'|'price'|'commit'|'plan'|'destination'|'depart'|'deliver';
 type Fields = {relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;reservationId:string;reservedAmount:string;reservations:ReadonlyArray<{id:string;amount:string}>;price:string;currency:string;version:string;key:string;context:string;locality:string;address:string;receiver:string;occurredAt:string};
@@ -152,7 +153,7 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
   }
 }
 
-export function CheckpointCommands({commands,onDocument,directDraft}:{commands?:CheckpointCommandService;onDocument?:(id:string)=>void;directDraft?:{id:string;version:string}|null}) {
+export function CheckpointCommands({commands,onDocument,directDraft,send}:{commands?:CheckpointCommandService;onDocument?:(id:string)=>void;directDraft?:{id:string;version:string}|null;send?:(path:string,init:RequestInit)=>Promise<Response>}) {
   const workflow=useWorkflow();
   const [values,setValues]=useState<Fields>(initial); const [pending,setPending]=useState(false); const [result,setResult]=useState(''); const [uncertain,setUncertain]=useState(false);
   const pendingRef=useRef(false); const uncertainRef=useRef(false); const recoveryRequest=useRef<Fields|null>(null); const recoveryAction=useRef<'create'|'accept'|'derive'|'commit'|'plan'|'destination'|'depart'|'deliver'|null>(null);
@@ -215,6 +216,8 @@ export function CheckpointCommands({commands,onDocument,directDraft}:{commands?:
     {fields.map(([name,label])=><label key={name}>فرمان · {label}<input dir="ltr" disabled={pending} value={values[name]} onChange={e=>setValues({...values,[name]:e.target.value})} /></label>)}
     <button type="button" disabled={pending || uncertain || !values.reservationId || !values.reservedAmount} onClick={()=>setValues(current=>({...current,reservations:[...current.reservations,{id:current.reservationId,amount:current.reservedAmount}],reservationId:'',reservedAmount:''}))}>افزودن رزرو دیگر</button>
     {values.reservations.length>0 && <ul>{values.reservations.map((entry,index)=><li key={`${entry.id}-${index}`}>{entry.id} · {entry.amount} <button type="button" disabled={pending || uncertain} onClick={()=>setValues(current=>({...current,reservations:current.reservations.filter((_,i)=>i!==index)}))}>حذف</button></li>)}</ul>}
+    {send && commands?.enabled('accept') && <WorkflowBlockers send={send} action="SAL-04" target={values.customer} proposal={null} />}
+    {send && commands?.enabled('commit') && <WorkflowBlockers send={send} action="SAL-10" target={values.sales} proposal={null} />}
     <div>{actions.map(([action,label])=><button type="button" key={action} disabled={!commands?.enabled(action) || pending || uncertain || !!workflow?.uncertain} onClick={()=>void run(action)}>{label}</button>)}</div>
     {uncertain && <p role="alert">نتیجهٔ فرمان نامشخص است؛ ابتدا نتیجهٔ اصلی را بازیابی کنید.</p>}
     {uncertain && recoveryRequest.current && recoveryAction.current==='create' && commands?.recoverCreate && <button type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی نتیجهٔ ایجاد سفارش مشتری</button>}

@@ -31,11 +31,9 @@ public sealed class SqlCheckpointApprovalPolicy : ISalesCommitPrerequisites, ICu
         await using var db=new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options);
         await db.Database.UseTransactionAsync(transaction,ct);
         var key=InternalIdentityKeyV1.Encode(company.Value);
-        var rows=await db.CheckpointApprovalPolicies.AsNoTracking().Where(x=>x.Company==key && x.Action==action).OrderBy(x=>x.Revision).ToArrayAsync(ct);
-        if(rows.Where((x,i)=>x.Revision!=i+1 || x.Actor.Length==0 || x.At==default || x.Requirement is not (0 or 1)).Any()) return false;
-        try { foreach(var row in rows) _=InternalIdentityKeyV1.Decode(row.Actor); }
-        catch(ArgumentException) { return false; }
-        if(rows.Length==0 || rows[^1].Requirement==0)return true;
+        var rows=await ApprovalPolicyHistory.LoadAsync(db,key,action,ct);
+        var required=rows.Length==0?Array.Empty<string>():rows[^1].Prerequisites;
+        if(required.Length==0)return true;
         ApprovalMaterialContext? material=null;byte[]? target=null;
         if(action=="SAL-04" && customer is not null && customer.Company==company) {
             target=InternalIdentityKeyV1.Encode(customer.Id.Value);
@@ -55,7 +53,10 @@ public sealed class SqlCheckpointApprovalPolicy : ISalesCommitPrerequisites, ICu
         }
         if(material is null || target is null)return false;
         var facts=await db.WorkflowDecisions.AsNoTracking().Where(x=>x.Company==key && x.Action==action && x.Target==target).OrderByDescending(x=>x.Sequence).ToArrayAsync(ct);
-        var current=facts.FirstOrDefault(x=>x.Context.SequenceEqual(material.Canonical));
-        return current is not null && current.Decision==1 && !await db.WorkflowRevocations.AsNoTracking().AnyAsync(x=>x.Company==key && x.DecisionId==current.Id,ct);
+        foreach(var prerequisite in required) {
+            var current=facts.FirstOrDefault(x=>ApprovalPolicyHistory.DecisionIdentity(x)==prerequisite && x.Context.SequenceEqual(material.Canonical));
+            if(current is null || current.Decision!=1 || await db.WorkflowRevocations.AsNoTracking().AnyAsync(x=>x.Company==key && x.DecisionId==current.Id,ct))return false;
+        }
+        return true;
     }
 }
