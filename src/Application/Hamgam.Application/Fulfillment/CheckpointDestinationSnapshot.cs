@@ -12,6 +12,7 @@ namespace Hamgam.Application.Fulfillment;
 // has a particular address. Both typed fields are retained as immutable values.
 public sealed class CheckpointDestinationSnapshot : IFulfillmentDestinationCompleteness
 {
+    public sealed record DisplayValue(string Context,string Locality,string FullAddress);
     private sealed record ContextValue(int Schema,string Context);
     private sealed record AddressValue(int Schema,string Locality,string FullAddress);
     public static FulfillmentDestination Create(string context,string locality,string fullAddress)
@@ -27,6 +28,17 @@ public sealed class CheckpointDestinationSnapshot : IFulfillmentDestinationCompl
             var address=JsonSerializer.Deserialize<AddressValue>(destination.Address.ToArray());
             return ValueTask.FromResult<bool?>(context?.Schema==1 && address?.Schema==1 && Valid(context.Context) && Valid(address.Locality) && Valid(address.FullAddress));
         } catch(JsonException) { return ValueTask.FromResult<bool?>(false); }
+    }
+    // Only decode the checkpoint's own versioned representation; unknown historical
+    // formats remain unavailable rather than being presented as an empty address.
+    public static DisplayValue? ReadDisplayValue(FulfillmentDestination destination)
+    {
+        try {
+            var context=JsonSerializer.Deserialize<ContextValue>(destination.Context.ToArray());
+            var address=JsonSerializer.Deserialize<AddressValue>(destination.Address.ToArray());
+            return context?.Schema==1 && address?.Schema==1 && Valid(context.Context) && Valid(address.Locality) && Valid(address.FullAddress)
+                ? new(context.Context,address.Locality,address.FullAddress) : null;
+        } catch(JsonException) { return null; }
     }
     private static bool Valid(string? value)=>!string.IsNullOrWhiteSpace(value) && !value.Any(c=>char.IsControl(c) && c is not '\r' and not '\n' and not '\t');
 }
