@@ -11,16 +11,19 @@ using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Domain;
 using Hamgam.Sales.Contracts;
 using Hamgam.Sales.Persistence;
+using Hamgam.Party.Contracts;
+using Hamgam.Product.Contracts;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore;
 
 namespace Hamgam.Application.Visibility;
 
 public interface IVisibilityAuthorizer { ValueTask<bool> CanReadSalesAttentionAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadCustomerOrdersAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadWarehouseAttentionAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadManagementAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadDeliveryAttentionAsync(IEffectiveContext context,CancellationToken ct); ValueTask<bool> CanReadOperationsAttentionAsync(IEffectiveContext context,CancellationToken ct); }
 public sealed record VisibilityResult(string Code,object? View=null);
-public sealed record SalesAttentionItem(string Situation,string ObjectType,string ObjectId,string BusinessNumber,string Stage,string Version,string? SalesOrderId,string[] SourceReferences);
+public sealed record SalesAttentionItem(string Situation,string ObjectType,string ObjectId,string BusinessNumber,string Stage,string Version,string? SalesOrderId,string[] SourceReferences,object? ActionReadiness=null);
 
 // One serializable Sales-owner read; conditions are derived, never persisted.
-public sealed class SqlSalesAttentionReader(SalesOrderPersistenceContext db,IEffectiveContextAccessor? contexts,IVisibilityAuthorizer? visibility,ISalesDraftAuthorizer? salesRead,ICustomerOrderReader customers,TimeProvider clock)
+public sealed class SqlSalesAttentionReader(SalesOrderPersistenceContext db,IEffectiveContextAccessor? contexts,IVisibilityAuthorizer? visibility,ISalesDraftAuthorizer? salesRead,ICustomerOrderReader customers,TimeProvider clock,ISalesOrderActionAuthorizer? actionAuthorization=null,ICustomerRelationshipStore? relationships=null,IProductStore? products=null,SqlCheckpointApprovalPolicy? approval=null)
 {
     public async Task<VisibilityResult> ReadAsync(string kind,int limit,string? cursor,CancellationToken ct=default)
     {
@@ -41,7 +44,8 @@ public sealed class SqlSalesAttentionReader(SalesOrderPersistenceContext db,IEff
             foreach(var order in scanned) {
                 if(order.State==CustomerOrderState.Open && kind!="accepted") {
                     var material=await reader.FindAsync(context.Company,order.Id,ct);if(material is null || material.State!=CustomerOrderState.Open)throw new InvalidOperationException("Inconsistent source.");
-                    items.Add(new("Undecided","CustomerOrder",order.Id.Value,order.BusinessNumber.Value,"Open",material.Version.OpaqueValue,null,[order.Id.Value]));
+                    var readiness=await SalesActionReadiness.CustomerAsync(context,order,tx.GetDbTransaction(),actionAuthorization,relationships,products,approval,clock,ct);
+                    items.Add(new("Undecided","CustomerOrder",order.Id.Value,order.BusinessNumber.Value,"Open",material.Version.OpaqueValue,null,[order.Id.Value],readiness));
                 } else if(order.State==CustomerOrderState.Accepted && kind!="undecided" && canReadSales) {
                     var id=InternalIdentityKeyV1.Encode(order.Id.Value);
                     var related=await db.DraftHeaders.AsNoTracking().Where(x=>x.Company==company && x.SourceOrder==id).ToArrayAsync(ct);
