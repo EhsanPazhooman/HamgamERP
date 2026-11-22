@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {useWorkflow,type WorkflowPending,type StoredWorkflowPending} from './workflow';
 import {listPending,registerPending,resolvePending,clearResolved} from './PendingOperationRegistryV2';
+import {usePendingSelection} from './usePendingSelection';
 
 type Policy={action:string;revision:number;prerequisites:string[];history:{revision:number;previousPrerequisites:string[];prerequisites:string[];actorId:string;occurredAt:string}[]};
 type Send=(path:string,init:RequestInit)=>Promise<Response>;
@@ -9,6 +10,7 @@ export function WorkflowPolicy({send}:{send:Send}) {
   const workflow=useWorkflow();const [grants,setGrants]=useState<Set<string>>(new Set());const [scope,setScope]=useState<{companyId:string;actorId:string}|null>(null);
   const [action,setAction]=useState('SAL-04');const [policy,setPolicy]=useState<Policy|null>(null);const [ids,setIds]=useState('');const [key,setKey]=useState('');
   const [busy,setBusy]=useState(false);const [uncertain,setUncertain]=useState(false);const [notice,setNotice]=useState('');const pending=useRef<StoredWorkflowPending|null>(null);
+  usePendingSelection(scope,['CFG-04'],saved=>{if(busy)return false;pending.current=saved;setUncertain(true);workflow?.setUncertain('workflow-policy');setNotice('درخواست انتخاب شد؛ نتیجه اصلی را بازیابی کنید.');return true;},'workflow-policy-recovery');
   useEffect(()=>{let active=true;void send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'}).then(r=>r.ok?r.json():null).then(v=>{if(!active || !Array.isArray(v?.actions) || typeof v.companyId!=='string' || !v.companyId || typeof v.actorId!=='string' || !v.actorId)return;setGrants(new Set(v.actions));setScope({companyId:v.companyId,actorId:v.actorId});try{const saved=listPending({companyId:v.companyId,actorId:v.actorId}).find(x=>x.operation==='CFG-04');if(saved && saved.companyId===v.companyId && saved.actorId===v.actorId && saved.operation==='CFG-04'){pending.current=saved;setUncertain(true);workflow?.setUncertain('workflow-policy');setNotice('نتیجه تغییر پیشین را بازیابی کنید.');}}catch{workflow?.setUncertain('workflow-policy');setNotice('اطلاعات بازیابی قابل خواندن نیست.');}}).catch(()=>{});return ()=>{active=false;};},[send]);
   async function read(){setBusy(true);try{const r=await send(`/candidate/workflow/policy/${encodeURIComponent(action)}`,{method:'GET',cache:'no-store'});const v=await r.json();if(!r.ok || v?.value?.action!==action || !Array.isArray(v.value.history) || !Array.isArray(v.value.prerequisites))throw Error();setPolicy(v.value);setIds(v.value.prerequisites.join('\n'));setNotice('');}catch{setNotice('خواندن سیاست ممکن نیست.');}finally{setBusy(false);}}
   async function change(recover:boolean){if(busy || (!recover && (uncertain || workflow?.uncertain)))return;let body:string;
@@ -24,6 +26,6 @@ export function WorkflowPolicy({send}:{send:Send}) {
     {grants.has('workflow-policy-read') && <button type="button" disabled={busy || uncertain} onClick={()=>void read()}>خواندن سیاست و تاریخچه</button>}
     {policy && <><p>نسخه {policy.revision} · پیش‌نیازها: {policy.prerequisites.length?policy.prerequisites.join('، '):'ندارد'}</p><ol>{policy.history.map(h=><li key={h.revision}>نسخه {h.revision}: {(h.previousPrerequisites ?? []).join('، ') || 'ندارد'} ← {(h.prerequisites ?? []).join('، ') || 'ندارد'} · عامل <bdi>{h.actorId}</bdi> · زمان <bdi>{h.occurredAt}</bdi></li>)}</ol></>}
     {policy && grants.has('workflow-policy-manage') && <fieldset disabled={busy || uncertain || !!workflow?.uncertain}><label>شناسه پیش‌نیاز تأیید، هر شناسه در یک خط<textarea dir="ltr" value={ids} onChange={e=>setIds(e.target.value)}/></label><label>کلید درخواست<input dir="ltr" value={key} onChange={e=>setKey(e.target.value)}/></label><button type="button" onClick={()=>void change(false)}>ثبت تغییر</button></fieldset>}
-    {uncertain && <button type="button" disabled={busy} onClick={()=>void change(true)}>بازیابی نتیجه تغییر</button>}{notice && <p role="status">{notice}</p>}
+    {uncertain && <button id="workflow-policy-recovery" type="button" disabled={busy} onClick={()=>void change(true)}>بازیابی نتیجه تغییر</button>}{notice && <p role="status">{notice}</p>}
   </section>;
 }

@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {BusinessTime} from './BusinessTime';
+import {usePendingSelection} from './usePendingSelection';
 import {hasWorkflowPending,recoveryFingerprint,useWorkflow,type WorkflowPending,type StoredWorkflowPending} from './workflow';
 import {listPending,registerPending,resolvePending,clearResolved} from './PendingOperationRegistryV2';
 
@@ -21,6 +22,7 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
   const [grants,setGrants]=useState<Set<string>>(new Set());const [scope,setScope]=useState<Scope|null>(null);
   const [id,setId]=useState('');const [version,setVersion]=useState('');const [key,setKey]=useState('');const [movement,setMovement]=useState('');const [carrier,setCarrier]=useState('');const [tracking,setTracking]=useState('');const [route,setRoute]=useState('');const [occurredAt,setOccurredAt]=useState('');
   const [shipment,setShipment]=useState<Shipment|null>(null);const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [uncertain,setUncertain]=useState(false);const pending=useRef<StoredWorkflowPending|null>(null);const lock=useRef(false);
+  usePendingSelection(scope,['ShipmentRecord'],saved=>{if(lock.current)return false;pending.current=saved;setUncertain(true);workflow?.setUncertain('shipment');setNotice('درخواست انتخاب شد؛ نتیجه اصلی را بازیابی کنید.');return true;},'shipment-recovery');
   useEffect(()=>{if(workflow?.current.fulfillmentId && !busy && !uncertain){setId(workflow.current.fulfillmentId);setVersion(workflow.current.fulfillmentVersion ?? '');}},[workflow?.current.fulfillmentId,workflow?.current.fulfillmentVersion]);
   useEffect(()=>{let active=true;void (async()=>{try {
     const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const body=await r.json();
@@ -92,7 +94,7 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
   return <section dir="rtl" aria-label="ارسال اختیاری"><h2>ارسال اختیاری</h2><p>ارسال، تحویل موفق یا خروج کالا نیست و برای تحویل الزامی نیست.</p><fieldset disabled={busy || uncertain || !!workflow?.uncertain || !scope}><legend>اطلاعات ارسال</legend>
     {([['شناسه اجرا',id,setId],['نسخه اجرا',version,setVersion],['کلید درخواست',key,setKey],['شرح حرکت واقعی',movement,setMovement],['حامل (اختیاری)',carrier,setCarrier],['رهگیری (اختیاری)',tracking,setTracking],['مسیر (اختیاری)',route,setRoute],['زمان وقوع ISO 8601 با منطقه زمانی',occurredAt,setOccurredAt]] as const).map(([label,value,setter])=><label key={label}>{label}<input dir="ltr" value={value} onChange={e=>setter(e.target.value)} /></label>)}
     {grants.has('shipment-record') && <button type="button" onClick={()=>void run('record')}>ثبت ارسال</button>}{grants.has('shipment-read') && <button type="button" onClick={()=>void run('read')}>مشاهده ارسال</button>}</fieldset>
-    {uncertain && <p role="alert">نتیجه نامشخص است. <button type="button" disabled={busy} onClick={()=>void run('recover')}>بازیابی نتیجه</button></p>}{notice && <p role="status">{notice}</p>}
+    {uncertain && <p role="alert">نتیجه نامشخص است. <button id="shipment-recovery" type="button" disabled={busy} onClick={()=>void run('recover')}>بازیابی نتیجه</button></p>}{notice && <p role="status">{notice}</p>}
     {shipment && <dl className="facts"><div><dt>شناسه ارسال</dt><dd><bdi>{shipment.id}</bdi></dd></div><div><dt>اجرا</dt><dd><bdi>{shipment.fulfillmentId}</bdi></dd></div><div><dt>انبار</dt><dd><bdi>{shipment.warehouseId}</bdi></dd></div><div><dt>حرکت</dt><dd>{shipment.movement}</dd></div><div><dt>حامل</dt><dd>{shipment.carrier ?? 'ثبت نشده'}</dd></div><div><dt>رهگیری</dt><dd>{shipment.tracking ?? 'ثبت نشده'}</dd></div><div><dt>مسیر</dt><dd>{shipment.route ?? 'ثبت نشده'}</dd></div><div><dt>عامل</dt><dd><bdi>{shipment.actorId}</bdi></dd></div><div><dt>زمان وقوع</dt><dd><BusinessTime value={shipment.occurredAt}/></dd></div></dl>}
   </section>;
 }
