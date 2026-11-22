@@ -42,7 +42,7 @@ public sealed class SqlCustomerOrderAcceptanceAdapter(SqlCustomerOrderMaintenanc
             (tx,order,resultVersion,token)=>Task.CompletedTask,ct);
         return result.Status switch {
             SqlMaintenanceStatus.Committed when result.Order is not null && result.Version is not null=>new(CustomerOrderActionCode.Success,result.Order,Version:result.Version),
-            SqlMaintenanceStatus.Replayed when result.Order is not null && result.Version is not null=>new(CustomerOrderActionCode.Success,result.Order,true,result.Version),
+            SqlMaintenanceStatus.Replayed when result.Order is not null && result.Version is not null && result.Order.Acceptance?.Actor==actor=>new(CustomerOrderActionCode.Success,result.Order,true,result.Version),
             SqlMaintenanceStatus.IdempotencyConflict=>new(CustomerOrderActionCode.IdempotencyConflict),
             SqlMaintenanceStatus.NotFound=>new(CustomerOrderActionCode.NotFound),SqlMaintenanceStatus.Stale=>new(CustomerOrderActionCode.StaleConflict),
             SqlMaintenanceStatus.Rejected when rejected?.Code==CustomerOrderActionCode.Success && (rejected.Version is null || string.IsNullOrWhiteSpace(rejected.Version.OpaqueValue))=>new(CustomerOrderActionCode.UnknownOutcome),

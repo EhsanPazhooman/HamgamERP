@@ -292,7 +292,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             var result=await writer.RecoverAcceptanceAsync(context.Company,orderId,new(request.ExpectedVersion),request.IdempotencyKey,ct);
             if(result.Status==SqlMaintenanceStatus.IdempotencyConflict) return Result("IdempotencyConflict");
             if(result.Status!=SqlMaintenanceStatus.Replayed || result.Order is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order.Company!=context.Company || result.Order.Id!=orderId || result.Order.State!=CustomerOrderState.Accepted) return Result("UnknownOutcome");
-            if(result.Order.Acceptance is null) return Result("UnknownOutcome");
+            if(result.Order.Acceptance is null || result.Order.Acceptance.Actor!=context.Actor) return Result("UnknownOutcome");
             return Result("Success",AcceptedResult(result.Order,result.Version,true));
         } catch(OperationCanceledException) { throw; }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
