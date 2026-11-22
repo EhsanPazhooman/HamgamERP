@@ -72,7 +72,7 @@ builder.Services.AddScoped<SqlSalesDraftReferenceValidator>();
 builder.Services.AddScoped<ISalesDraftReferenceValidator>(services => services.GetRequiredService<SqlSalesDraftReferenceValidator>());
 builder.Services.AddScoped<ISalesMaterialTransactionGuard>(services => services.GetRequiredService<SqlSalesDraftReferenceValidator>());
 builder.Services.AddScoped<SqlSalesDraftStore>();
-builder.Services.AddScoped(s=>new SqlCompanyFulfillmentQuantityReader(s.GetRequiredService<FulfillmentDbContext>(),s.GetRequiredService<SqlFulfillmentPlanStore>(),s.GetRequiredService<ISalesDraftReferenceValidator>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<IFulfillmentProgressAuthorizer>(),s.GetService<ISalesDraftAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
+builder.Services.AddScoped(s=>new SqlCompanyFulfillmentQuantityReader(s.GetRequiredService<FulfillmentDbContext>(),s.GetRequiredService<SqlFulfillmentPlanStore>(),s.GetRequiredService<ISalesDraftReferenceValidator>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<IFulfillmentProgressAuthorizer>(),s.GetService<ISalesDraftAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System,s.GetService<SqlInventoryReservationCoverage>(),s.GetService<IStockDepartureHistoryAuthorizer>()));
 builder.Services.AddScoped(s=>new SqlCompanyDepartureQuantityReader(s.GetRequiredService<InventoryDbContext>(),s.GetRequiredService<SqlStockDepartureStore>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<IStockDepartureHistoryAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped(s=>new SqlCompanyInventoryQuantityReader(s.GetRequiredService<InventoryDbContext>(),s.GetRequiredService<SqlStockDepartureStore>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<IReservationAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped(s=>new SqlCompanyCommittedQuantityReader(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<ISalesDraftAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System,s.GetRequiredService<SqlFulfillmentProgressReader>()));
@@ -238,6 +238,24 @@ if (args.Contains("--verify-database", StringComparer.Ordinal))
     Environment.ExitCode = await DatabaseVerification.RunAsync(app.Services);
     return;
 }
+// Liveness reports only that the process can answer. Readiness never turns
+// missing security, owner bindings or database connectivity into a ready state.
+app.Use(async (http,next)=> {
+    if(HttpMethods.IsGet(http.Request.Method) && http.Request.Path=="/health/live") {
+        http.Response.Headers.CacheControl="no-store";await http.Response.WriteAsJsonAsync(new {status="live"});return;
+    }
+    if(HttpMethods.IsGet(http.Request.Method) && http.Request.Path=="/health/ready") {
+        var bindingsReady=configured && uomConfigured && createEnabled && acceptEnabled && deriveEnabled && priceEnabled && commitEnabled && planEnabled && destinationEnabled && departureEnabled && departureReadEnabled && reservationEnabled && deliveryEnabled && deliveryReadEnabled && orderReadEnabled;
+        var databaseReady=false;
+        if(bindingsReady) {try {
+            var contexts=new DbContext[] {http.RequestServices.GetRequiredService<PartyDbContext>(),http.RequestServices.GetRequiredService<ProductDbContext>(),http.RequestServices.GetRequiredService<InventoryDbContext>(),http.RequestServices.GetRequiredService<SalesOrderPersistenceContext>(),http.RequestServices.GetRequiredService<FulfillmentDbContext>()};
+            databaseReady=true;foreach(var context in contexts) {if(!await context.Database.CanConnectAsync(http.RequestAborted) || (await context.Database.GetPendingMigrationsAsync(http.RequestAborted)).Any()){databaseReady=false;break;}}
+        }catch(OperationCanceledException) when(http.RequestAborted.IsCancellationRequested){throw;}catch{databaseReady=false;}}
+        http.Response.StatusCode=bindingsReady && databaseReady?StatusCodes.Status200OK:StatusCodes.Status503ServiceUnavailable;
+        http.Response.Headers.CacheControl="no-store";await http.Response.WriteAsJsonAsync(new {status=bindingsReady && databaseReady?"ready":"unavailable"});return;
+    }
+    await next();
+});
 if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnabled || planEnabled || destinationEnabled || departureEnabled || departureReadEnabled || reservationEnabled || deliveryEnabled || deliveryReadEnabled || orderReadEnabled)
 {
     app.UseRouting(); app.UseAuthentication();
