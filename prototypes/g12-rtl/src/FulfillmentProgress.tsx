@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {hasWorkflowPending,recoveryDecimal,useWorkflow,type StoredWorkflowPending} from './workflow';
+import {hasWorkflowPending,recoveryDecimal,recoveryFingerprint,useWorkflow,type StoredWorkflowPending} from './workflow';
 import {listPending,registerPending,resolvePending,clearResolved} from './PendingOperationRegistryV2';
 import {usePendingSelection} from './usePendingSelection';
 import {planFingerprint,type PlanEvidence} from './planRecoveryEvidence';
@@ -16,10 +16,11 @@ export function FulfillmentProgress({send,onDocument}:{send:(path:string,init:Re
   const workflow=useWorkflow();
   const [id,setId]=useState('');const [progress,setProgress]=useState<Progress|null>(null);const [error,setError]=useState('');const [busy,setBusy]=useState(false);
   const [canPlan,setCanPlan]=useState(false); const [version,setVersion]=useState(''); const [warehouse,setWarehouse]=useState(''); const [key,setKey]=useState('');
-  const [canCancel,setCanCancel]=useState(false);const [cancelId,setCancelId]=useState('');const [cancelVersion,setCancelVersion]=useState('');const [cancelKey,setCancelKey]=useState('');const [cancelReason,setCancelReason]=useState('');const [cancelPending,setCancelPending]=useState(false);const cancellation=useRef<{id:string;body:string}|null>(null);
+  const [canCancel,setCanCancel]=useState(false);const [cancelId,setCancelId]=useState('');const [cancelVersion,setCancelVersion]=useState('');const [cancelKey,setCancelKey]=useState('');const [cancelReason,setCancelReason]=useState('');const [cancelPending,setCancelPending]=useState(false);const cancellation=useRef<StoredWorkflowPending|null>(null);
   const [lineId,setLineId]=useState(''); const [sourceId,setSourceId]=useState(''); const [amount,setAmount]=useState(''); const [uom,setUom]=useState('');
   const [lines,setLines]=useState<{lineId:string;productOrSalesLineId:string;amount:string;uom:string}[]>([]); const [pending,setPending]=useState(false); const [result,setResult]=useState(''); const lock=useRef(false);const durablePlan=useRef<StoredWorkflowPending|null>(null);const [scope,setScope]=useState<{companyId:string;actorId:string}|null>(null);
   usePendingSelection(scope,['FulfillmentPlan'],saved=>{if(lock.current)return false;durablePlan.current=saved;setPending(true);workflow?.setUncertain('plan');setResult('درخواست انتخاب شد؛ نتیجه اصلی را بازیابی کنید.');return true;},'fulfillment-plan-recovery');
+  usePendingSelection(scope,['FulfillmentCancel'],saved=>{if(lock.current)return false;cancellation.current=saved;setCancelId(saved.target);setCancelVersion(saved.expectedVersion ?? '');setCancelKey(saved.key);setCancelReason('');setCancelPending(true);workflow?.setUncertain('cancel');return true;},'fulfillment-cancel-recovery');
   const [proposalFulfillment,setProposalFulfillment]=useState('');const [proposalLine,setProposalLine]=useState('');const [proposalVersion,setProposalVersion]=useState('');const [proposalWarehouse,setProposalWarehouse]=useState('');const [proposalAmount,setProposalAmount]=useState('');const [proposalUom,setProposalUom]=useState('');const [proposalTime,setProposalTime]=useState('');const [reservationId,setReservationId]=useState('');const [reservationAmount,setReservationAmount]=useState('');const [mapping,setMapping]=useState<{reservationId:string;amount:string;uom:string}[]>([]);
   const [readiness,setReadiness]=useState<{canProceed:boolean;policy:string;versionMismatch:boolean;allocated:string;departed:string;undeparted:string;onHand:string|null;activeReserved:string;uom:string;blockers:{code:string;message:string}[]}|null>(null);
   useEffect(()=>{if(workflow?.current.salesId && !pending && !busy){setId(workflow.current.salesId);setVersion(workflow.current.salesVersion ?? '');}},[workflow?.current.salesId,workflow?.current.salesVersion]);
@@ -34,13 +35,19 @@ export function FulfillmentProgress({send,onDocument}:{send:(path:string,init:Re
   }
   useEffect(()=>{let active=true;void (async()=>{try {const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const v=await r.json();if(active && r.ok && Array.isArray(v.actions) && typeof v.companyId==='string' && v.companyId && typeof v.actorId==='string' && v.actorId) {setCanPlan(v.actions.includes('plan'));setCanCancel(v.actions.includes('fulfillment-cancel'));const identity={companyId:v.companyId,actorId:v.actorId};setScope(identity);const saved=listPending(identity).find(x=>x.operation==='FulfillmentPlan');if(saved){durablePlan.current=saved;setPending(true);workflow?.setUncertain('plan');setResult('نتیجه برنامه‌ریزی پیشین را بازیابی کنید.');}}} catch {if(active) {setCanPlan(false);setCanCancel(false);if(hasWorkflowPending())workflow?.setUncertain('plan');}}})();return ()=>{active=false;};},[send]);
   async function cancel(recover:boolean) {
-    if(lock.current || (!recover && (cancelPending || workflow?.uncertain)))return;
-    const item=recover?cancellation.current:{id:cancelId,body:JSON.stringify({expectedVersion:cancelVersion,idempotencyKey:cancelKey,reason:cancelReason})};if(!item?.id)return;
-    if(!recover && !window.confirm('لغو اجرا و آزادسازی رزروهای فعال تأیید شود؟'))return;if(!recover)cancellation.current=item;lock.current=true;setBusy(true);
-    try {const r=await send(`/candidate/checkpoint/fulfillments/${encodeURIComponent(item.id)}/${recover?'recover-cancel':'cancel'}`,{method:'POST',headers:{'Content-Type':'application/json'},body:item.body});const value=await r.json().catch(()=>null);
-      if(r.ok && value?.id===item.id && typeof value.version==='string' && value.cancellation && (!recover || value.replayed===true)) {setCancelPending(false);workflow?.setUncertain(null);workflow?.update({fulfillmentId:value.id,fulfillmentVersion:value.version});cancellation.current=null;setResult(`${recover?'نتیجه اصلی بازیابی شد':'اجرا لغو شد'} · عامل ${value.cancellation.actorId} · زمان ${value.cancellation.occurredAt}`);setCancelKey('');}
-      else {const code=typeof value?.code==='string'?value.code:'UnknownOutcome';if(code==='UnknownOutcome' || code==='TechnicalFailure'){setCancelPending(true);workflow?.setUncertain('cancel');}else if(!recover)cancellation.current=null;setResult(code==='StaleConflict'?'نسخه اجرا تغییر کرده است.':code==='BusinessPrecondition'?'اجرا قابل لغو نیست.':`نتیجه: ${code}`);}
-    } catch {setCancelPending(true);workflow?.setUncertain('cancel');setResult('نتیجه لغو نامشخص است.');} finally {lock.current=false;setBusy(false);}
+    if(lock.current || !scope || (!recover && (cancelPending || workflow?.uncertain)))return;
+    if(!recover && (!cancelId.trim() || !cancelVersion || !cancelKey || !cancelReason.trim() || !window.confirm('??? ???? ? ???????? ??????? ???? ????? ????')))return;
+    lock.current=true;setBusy(true);
+    try {
+      let saved=cancellation.current;
+      if(!recover){const target=cancelId.trim();const contextIdentity=await recoveryFingerprint([target,cancelVersion,cancelReason]);saved=registerPending({...scope,operation:'FulfillmentCancel',target,key:cancelKey,expectedVersion:cancelVersion,contextIdentity,submittedAt:new Date().toISOString()});cancellation.current=saved;workflow?.setUncertain('cancel');}
+      if(!saved || saved.companyId!==scope.companyId || saved.actorId!==scope.actorId || !saved.expectedVersion || await recoveryFingerprint([saved.target,saved.expectedVersion,cancelReason])!==saved.contextIdentity){setResult('??? ???? ??? ?? ???? ??????? ???? ????.');return;}
+      const body=JSON.stringify({expectedVersion:saved.expectedVersion,idempotencyKey:saved.key,reason:cancelReason});
+      const r=await send(`/candidate/checkpoint/fulfillments/${encodeURIComponent(saved.target)}/${recover?'recover-cancel':'cancel'}`,{method:'POST',headers:{'Content-Type':'application/json'},body});const value=await r.json().catch(()=>null);
+      if(r.ok && value?.id===saved.target && typeof value.version==='string' && value.version && value.cancellation?.actorId===saved.actorId && value.cancellation.reason===cancelReason && (!recover || value.replayed===true)) {
+        resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);setCancelPending(false);workflow?.setUncertain(null);workflow?.update({fulfillmentId:saved.target,fulfillmentVersion:recover?undefined:value.version});cancellation.current=null;setResult(recover?'????? ???? ??? ??????? ??? ???? ???? ???? ?? ?????? ???????.':'???? ??? ??.');setCancelKey('');
+      } else {const code=typeof value?.code==='string'?value.code:'UnknownOutcome';if(!recover && ['InvalidInput','BusinessPrecondition','Unauthorized','StaleConflict','NotFound','IdempotencyConflict'].includes(code)){resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);cancellation.current=null;workflow?.setUncertain(null);setResult(`??????? ????? ???: ${code}`);}else {setCancelPending(true);workflow?.setUncertain('cancel');setResult(`????? ??? ???? ????? ????: ${code}`);}}
+    } catch {setCancelPending(true);workflow?.setUncertain('cancel');setResult('????? ??? ?????? ???.');} finally {lock.current=false;setBusy(false);}
   }
   async function plan(recover:boolean) {
     if(lock.current || (!recover && (pending || workflow?.uncertain))) return;
