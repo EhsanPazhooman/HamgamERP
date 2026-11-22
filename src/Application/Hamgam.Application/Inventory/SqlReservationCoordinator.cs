@@ -27,11 +27,26 @@ public interface IReservationAuthorizer
 }
 public sealed record ReservationCommand(string Action,string Key,string Target,string? Line,string Version,string? Warehouse,Quantity Quantity,DateTimeOffset OccurredAt);
 public sealed record ReservationCommandResult(string Code,string? ResultJson=null,bool Replayed=false);
+public sealed record ReservationRecoveryResult(string Code,JsonElement? Reservation=null,JsonElement? OriginalRequest=null);
 
 // The request outcome and Inventory facts commit in the same serializable transaction.
 // Recovery uses the same canonical request but never performs the action.
 public sealed class SqlReservationCoordinator(InventoryDbContext db,SqlStockDepartureStore inventory,IStockDepartureOwnerCoordinator owner,SqlInventoryReservationCoverage coverage,IEffectiveContextAccessor? contexts,IReservationAuthorizer? authorization)
 {
+    public async Task<ReservationRecoveryResult> RecoverByKeyAsync(string action,string target,string requestKey,CancellationToken ct=default)
+    {
+        if(contexts is null || authorization is null)return new("ContextUnavailable");var context=await contexts.GetAsync(ct);
+        if(context?.Company is null || context.Actor is null)return new("ContextUnavailable");if(action is not ("create" or "release"))return new("InvalidInput");
+        if(!(action=="create"?await authorization.CanCreateAsync(context,ct):await authorization.CanReleaseAsync(context,ct)))return new("Unauthorized");
+        if(string.IsNullOrWhiteSpace(target) || string.IsNullOrWhiteSpace(requestKey) || requestKey.Length>200)return new("InvalidInput");
+        try {
+            var company=InternalIdentityKeyV1.Encode(context.Company.Value);var key=JsonSerializer.SerializeToUtf8Bytes(new[]{context.Actor.Value,requestKey});var hash=SHA256.HashData(key);
+            var row=await db.ReservationRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==company && x.KeyHash==hash,ct);if(row is null)return new("UnknownOutcome");if(!row.KeyBytes.SequenceEqual(key))return new("IdempotencyConflict");
+            using var original=JsonDocument.Parse(row.RequestBytes);using var outcome=JsonDocument.Parse(row.ResultJson);
+            if(!original.RootElement.TryGetProperty("Action",out var originalAction) || originalAction.GetString()!=action || !original.RootElement.TryGetProperty("Target",out var originalTarget) || originalTarget.GetString()!=target || !outcome.RootElement.TryGetProperty("companyId",out var outcomeCompany) || outcomeCompany.GetString()!=context.Company.Value || !outcome.RootElement.TryGetProperty(action=="create"?"fulfillmentId":"id",out var outcomeTarget) || outcomeTarget.GetString()!=target)return new("UnknownOutcome");
+            return new("Success",outcome.RootElement.Clone(),original.RootElement.Clone());
+        }catch(OperationCanceledException){throw;}catch(ArgumentException){return new("InvalidInput");}catch(Exception){return new("TechnicalFailure");}
+    }
     public async Task<ReservationCommandResult> ExecuteAsync(ReservationCommand command,bool recovery=false,CancellationToken ct=default)
     {
         if(contexts is null || authorization is null) return new("ContextUnavailable");

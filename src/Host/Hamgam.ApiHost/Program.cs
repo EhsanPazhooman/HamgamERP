@@ -380,6 +380,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverPlan(request,ct)));
         if(planEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-fulfillment-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverPlanByKey(id,request,ct)));
         if(reservationEnabled) {
+            endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-reservation-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverReservationByKey("create",id,request,ct)));
+            endpoints.MapPost("/candidate/checkpoint/reservations/{id}/recover-release-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverReservationByKey("release",id,request,ct)));
             endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/cancel",async (HttpContext http,string id,FulfillmentCancellationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.CancelFulfillment(id,request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-cancel",async (HttpContext http,string id,FulfillmentCancellationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.CancelFulfillment(id,request,true,ct)));
         }

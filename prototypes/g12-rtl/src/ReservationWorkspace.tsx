@@ -1,11 +1,16 @@
 import {useEffect,useRef,useState} from 'react';
-import {useWorkflow} from './workflow';
+import {hasWorkflowPending,recoveryDecimal,recoveryFingerprint,useWorkflow,type StoredWorkflowPending} from './workflow';
+import {listPending,registerPending,resolvePending,clearResolved} from './PendingOperationRegistryV2';
+import {usePendingSelection} from './usePendingSelection';
 
 type Transport=(path:string,init:RequestInit)=>Promise<Response>;
 type Pending={path:string;recovery:string;body:string;kind:'reservation'|'policy'};
 type Amount={amount:string;uom:string};
 type Event={kind:string;departureId:string|null;quantity:Amount;actorId:string;at:string};
-type Reservation={id:string;fulfillmentId:string;lineId:string;warehouseId:string;goodId:string;original:Amount;consumed:Amount;released:Amount;remaining:Amount;createdBy:string;createdAt:string;version:string;history:Event[]};
+type Reservation={id:string;companyId:string;fulfillmentId:string;lineId:string;warehouseId:string;goodId:string;original:Amount;consumed:Amount;released:Amount;remaining:Amount;createdBy:string;createdAt:string;version:string;history:Event[]};
+type ReservationEvidence={Action:'create'|'release';Target:string;Line:string|null;Version:string;Warehouse:string|null;amount:string;uom:string;occurredAt:string};
+function inputInstant(value:string):string|null {if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/i.test(value))return null;const d=new Date(value);return Number.isFinite(d.getTime())?d.toISOString():null;}
+async function reservationFingerprint(x:ReservationEvidence):Promise<string>{const amount=typeof x?.amount==='string'?recoveryDecimal(x.amount):null;const date=new Date(x?.occurredAt);if(!x || !['create','release'].includes(x.Action) || !x.Target || !x.Version || !x.uom || !amount || !Number.isFinite(date.getTime()) || (x.Line!==null && typeof x.Line!=='string') || (x.Warehouse!==null && typeof x.Warehouse!=='string'))throw Error('Invalid reservation evidence');return recoveryFingerprint([x.Action,x.Target,x.Line,x.Version,x.Warehouse,amount,x.uom,date.toISOString()]);}
 type Stock={onHand:Amount;activeReserved:Amount;reservable:Amount;reservations:Reservation[]};
 type Policy={revision:number;policy:string;history:{revision:number;policy:string;actorId:string;occurredAt:string}[]};
 const messages:Record<string,string>={Unauthorized:'مجوز این عملیات را ندارید.',NotFound:'رکورد یافت نشد یا مجوز مشاهده ندارید.',BusinessPrecondition:'شرایط رزرو یا مقدار درخواستی معتبر نیست.',StaleConflict:'نسخه تغییر کرده است؛ اطلاعات را دوباره بخوانید.',IdempotencyConflict:'کلید درخواست برای عملیات دیگری استفاده شده است.',UnknownOutcome:'نتیجه نامشخص است؛ نتیجه را بازیابی کنید.',TechnicalFailure:'سرویس در دسترس نیست.',InvalidInput:'اطلاعات وارد شده معتبر نیست.'};
@@ -28,9 +33,10 @@ export function ReservationWorkspace({send}:{send:Transport}) {
   const [key,setKey]=useState(''); const [occurredAt,setOccurredAt]=useState(''); const [revision,setRevision]=useState('0'); const [policy,setPolicy]=useState('Optional');
   const [busy,setBusy]=useState(false); const [uncertain,setUncertain]=useState(false); const [message,setMessage]=useState('');
   const [reservation,setReservation]=useState<Reservation|null>(null); const [stock,setStock]=useState<Stock|null>(null); const [policyView,setPolicyView]=useState<Policy|null>(null);
-  const pending=useRef<Pending|null>(null); const lock=useRef(false);
+  const pending=useRef<Pending|null>(null); const lock=useRef(false);const durable=useRef<StoredWorkflowPending|null>(null);const [scope,setScope]=useState<{companyId:string;actorId:string}|null>(null);
+  usePendingSelection(scope,['ReservationCreate','ReservationRelease'],saved=>{if(lock.current)return false;durable.current=saved;pending.current=null;setUncertain(true);workflow?.setUncertain('reservation');setMessage('درخواست انتخاب شد؛ نتیجه اصلی را بازیابی کنید.');return true;},'reservation-recovery');
   useEffect(()=>{const current=workflow?.current;if(current?.fulfillmentId && !uncertain && !busy) {setFulfillment(current.fulfillmentId);setLine(current.lineId ?? '');setWarehouse(current.warehouseId ?? '');setUom(current.uom ?? '');setFulfillmentVersion(current.fulfillmentVersion ?? '');}},[workflow?.current.fulfillmentId,workflow?.current.fulfillmentVersion,workflow?.current.warehouseId,workflow?.current.lineId,workflow?.current.uom]);
-  useEffect(()=>{let active=true; void (async()=>{try {const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'}); const body=await r.json(); if(active && r.ok && Array.isArray(body.actions) && body.actions.every((x:unknown)=>typeof x==='string')) setPermissions(new Set(body.actions));} catch { if(active) setPermissions(new Set()); }})(); return ()=>{active=false;};},[send]);
+  useEffect(()=>{let active=true; void (async()=>{try {const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'}); const body=await r.json(); if(active && r.ok && Array.isArray(body.actions) && body.actions.every((x:unknown)=>typeof x==='string') && typeof body.companyId==='string' && body.companyId && typeof body.actorId==='string' && body.actorId){setPermissions(new Set(body.actions));const identity={companyId:body.companyId,actorId:body.actorId};setScope(identity);const saved=listPending(identity).find(x=>x.operation==='ReservationCreate' || x.operation==='ReservationRelease');if(saved){durable.current=saved;setUncertain(true);workflow?.setUncertain('reservation');setMessage('نتیجه رزرو پیشین را بازیابی کنید.');}}} catch { if(active){setPermissions(new Set());if(hasWorkflowPending())workflow?.setUncertain('reservation');} }})(); return ()=>{active=false;};},[send]);
   async function call(path:string,init:RequestInit) {
     const response=await send(path,init); const body=await response.json().catch(()=>null) as Record<string,unknown>|null;
     if(!response.ok || !body) throw new Error(typeof body?.code==='string'?body.code:response.status===403?'Unauthorized':'UnknownOutcome');
@@ -52,12 +58,33 @@ export function ReservationWorkspace({send}:{send:Transport}) {
     } catch(e) {const code=e instanceof Error?e.message:'UnknownOutcome';if(code==='UnknownOutcome' || code==='TechnicalFailure') {setUncertain(true);workflow?.setUncertain('reservation');} else if(!recover) pending.current=null;setMessage(messages[code] ?? code);}
     finally {lock.current=false;setBusy(false);}
   }
+  async function executeReservation(action:'create'|'release'|'recover') {
+    if(lock.current || !scope || (action!=='recover' && (uncertain || workflow?.uncertain)))return;
+    if(action!=='recover' && !window.confirm(action==='create'?'ثبت رزرو تأیید شود؟':'آزادسازی مقدار رزرو تأیید شود؟'))return;
+    lock.current=true;setBusy(true);
+    try {
+      let saved=durable.current;
+      if(action!=='recover') {
+        const target=action==='create'?fulfillment:id;const expectedVersion=action==='create'?fulfillmentVersion:version;const time=inputInstant(occurredAt);if(!target || !expectedVersion || !key || key.length>200 || !time)throw Error('InvalidInput');
+        const evidence:ReservationEvidence={Action:action,Target:target,Line:line,Version:expectedVersion,Warehouse:warehouse,amount,uom,occurredAt:time};
+        saved=registerPending({...scope,operation:action==='create'?'ReservationCreate':'ReservationRelease',target,key,expectedVersion,contextIdentity:await reservationFingerprint(evidence),submittedAt:new Date().toISOString()});durable.current=saved;workflow?.setUncertain('reservation');
+        const path=action==='create'?`/candidate/checkpoint/fulfillments/${encodeURIComponent(target)}/reservations`:`/candidate/checkpoint/reservations/${encodeURIComponent(target)}/release`;
+        const response=await send(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion,idempotencyKey:key,lineId:line,warehouseId:warehouse,amount,uom,occurredAt})});const result=await response.json().catch(()=>null);
+        if(!response.ok){const code=typeof result?.code==='string'?result.code:'UnknownOutcome';if(['InvalidInput','BusinessPrecondition','Unauthorized','StaleConflict','NotFound'].includes(code)){resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);durable.current=null;workflow?.setUncertain(null);setMessage(messages[code] ?? code);return;}throw Error(code);}
+      }
+      if(!saved || saved.companyId!==scope.companyId || saved.actorId!==scope.actorId || !saved.expectedVersion)throw Error('UnknownOutcome');
+      const isCreate=saved.operation==='ReservationCreate';if(!isCreate && saved.operation!=='ReservationRelease')throw Error('UnknownOutcome');
+      const path=isCreate?`/candidate/checkpoint/fulfillments/${encodeURIComponent(saved.target)}/recover-reservation-key`:`/candidate/checkpoint/reservations/${encodeURIComponent(saved.target)}/recover-release-key`;
+      const response=await send(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idempotencyKey:saved.key})});const result=await response.json().catch(()=>null);const original=result?.originalRequest as ReservationEvidence|undefined;const fact=result?.reservation as Reservation|undefined;
+      if(!response.ok || result?.replayed!==true || !original || original.Action!==(isCreate?'create':'release') || original.Target!==saved.target || original.Version!==saved.expectedVersion || await reservationFingerprint(original)!==saved.contextIdentity || !fact || !fact.id || fact.companyId!==scope.companyId || (isCreate?fact.fulfillmentId!==saved.target || fact.createdBy!==scope.actorId || fact.lineId!==original.Line || fact.warehouseId!==original.Warehouse || fact.original?.uom!==original.uom || recoveryDecimal(fact.original?.amount ?? '')!==recoveryDecimal(original.amount):fact.id!==saved.target) || !fact.version)throw Error('UnknownOutcome');
+      let current:Reservation|null=null;if(permissions.has('reservation-read'))try{const fresh=await send(`/candidate/checkpoint/reservations/${encodeURIComponent(fact.id)}`,{method:'GET',cache:'no-store'});const value=await fresh.json();if(fresh.ok && value?.id===fact.id && value.companyId===scope.companyId && typeof value.version==='string')current=value as Reservation;}catch{/* The original outcome remains authoritative. */}
+      showReservation(current ?? fact);if(!current)setVersion('');resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);durable.current=null;setUncertain(false);workflow?.update({reservationId:fact.id,reservationVersion:current?.version});workflow?.setUncertain(null);setKey('');setMessage(current?'نتیجه اصلی رزرو بازیابی و وضعیت جاری خوانده شد.':'نتیجه اصلی رزرو بازیابی شد؛ نسخه جاری را دوباره بخوانید.');
+    }catch(e){if(durable.current){setUncertain(true);workflow?.setUncertain('reservation');setMessage('نتیجه نامشخص است؛ نتیجه اصلی را بازیابی کنید.');}else setMessage(messages[e instanceof Error?e.message:'InvalidInput'] ?? 'اطلاعات درخواست معتبر نیست.');}finally{lock.current=false;setBusy(false);}
+  }
   function submit(action:'create'|'release'|'policy') {
-    const common={expectedVersion:action==='create'?fulfillmentVersion:version,idempotencyKey:key,lineId:line,warehouseId:warehouse,amount,uom,occurredAt}; const base='/candidate/checkpoint';
-    const item:Pending=action==='create'?{path:`${base}/fulfillments/${encodeURIComponent(fulfillment)}/reservations`,recovery:`${base}/fulfillments/${encodeURIComponent(fulfillment)}/recover-reservation`,body:JSON.stringify(common),kind:'reservation'}:
-      action==='release'?{path:`${base}/reservations/${encodeURIComponent(id)}/release`,recovery:`${base}/reservations/${encodeURIComponent(id)}/recover-release`,body:JSON.stringify(common),kind:'reservation'}:
-      {path:`${base}/reservation-policy`,recovery:`${base}/reservation-policy/recover`,body:JSON.stringify({idempotencyKey:key,expectedRevision:Number(revision),policy,occurredAt}),kind:'policy'};
-    if(action!=='create' && !window.confirm(action==='release'?'آزادسازی مقدار رزرو تأیید شود؟':'تغییر سیاست رزرو تأیید شود؟')) return;void execute(item);
+    if(action!=='policy'){void executeReservation(action);return;}
+    const base='/candidate/checkpoint';const item:Pending={path:`${base}/reservation-policy`,recovery:`${base}/reservation-policy/recover`,body:JSON.stringify({idempotencyKey:key,expectedRevision:Number(revision),policy,occurredAt}),kind:'policy'};
+    if(!window.confirm('تغییر سیاست رزرو تأیید شود؟'))return;void execute(item);
   }
   const disabled=busy || uncertain || !!workflow?.uncertain; const canRead=permissions.has('reservation-read'); const canPolicy=permissions.has('reservation-policy');
   return <section dir="rtl" aria-label="رزرو موجودی"><h2>رزرو موجودی</h2><p>رزرو موجودی فیزیکی را کاهش نمی‌دهد. مقدارها عین مقادیر ثبت‌شده نمایش داده می‌شوند.</p>
@@ -70,7 +97,7 @@ export function ReservationWorkspace({send}:{send:Transport}) {
     {(canRead || canPolicy) && <fieldset disabled={disabled}><legend>سیاست رزرو</legend><button type="button" onClick={()=>void read('/candidate/checkpoint/reservation-policy','policy')}>مشاهده سیاست و تاریخچه</button>
       {canPolicy && <><label>نسخه سیاست<input dir="ltr" value={revision} onChange={e=>setRevision(e.target.value)} /></label><label>سیاست<select value={policy} onChange={e=>setPolicy(e.target.value)}><option value="Optional">اختیاری</option><option value="Required">الزامی</option></select></label><button type="button" onClick={()=>submit('policy')}>ثبت سیاست</button></>}
     </fieldset>}
-    {uncertain && <div role="alert">نتیجه درخواست نامشخص است. <button type="button" disabled={busy || !pending.current} onClick={()=>pending.current && void execute(pending.current,true)}>بازیابی نتیجه</button></div>}
+    {uncertain && <div role="alert">نتیجه درخواست نامشخص است. <button id="reservation-recovery" type="button" disabled={busy || (!pending.current && !durable.current)} onClick={()=>durable.current?void executeReservation('recover'):pending.current && void execute(pending.current,true)}>بازیابی نتیجه</button></div>}
     {message && <p role="status">{message}</p>}
     {reservation && <ReservationDetails value={reservation} />}
     {stock && <section><h3>موجودی انبار</h3><dl className="facts"><div><dt>موجودی فیزیکی</dt><dd><bdi>{quantity(stock.onHand)}</bdi></dd></div><div><dt>رزرو فعال</dt><dd><bdi>{quantity(stock.activeReserved)}</bdi></dd></div><div><dt>قابل رزرو</dt><dd><bdi>{quantity(stock.reservable)}</bdi></dd></div></dl>{stock.reservations.map(x=><ReservationDetails key={x.id} value={x} />)}</section>}

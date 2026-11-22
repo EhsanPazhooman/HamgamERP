@@ -187,6 +187,12 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             return Ok(new { reservation=document.RootElement.Clone(),replayed=result.Replayed });
         } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
+    public async Task<IActionResult> RecoverReservationByKey(string action,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlReservationCoordinator>();if(coordinator is null)return Result("TechnicalFailure");
+        var result=await coordinator.RecoverByKeyAsync(action,id,request.IdempotencyKey,ct);
+        return result.Code=="Success"?Ok(new {reservation=result.Reservation,originalRequest=result.OriginalRequest,replayed=true}):Result(result.Code);
+    }
     public async Task<IActionResult> ReadReservation(string id,CancellationToken ct)
     {
         var coordinator=services.GetService<SqlReservationCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
