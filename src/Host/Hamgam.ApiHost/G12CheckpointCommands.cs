@@ -140,6 +140,12 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         var coordinator=services.GetService<SqlShipmentCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
         var result=await coordinator.ReadAsync(id,ct); return result.Code=="Success"?Ok(new { shipment=result.Shipment }):Result(result.Code);
     }
+    public async Task<IActionResult> RecoverShipmentByKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlShipmentCoordinator>();if(coordinator is null)return Result("TechnicalFailure");
+        var result=await coordinator.RecoverByKeyAsync(id,request.IdempotencyKey,ct);
+        return result.Code=="Success"?Ok(new {shipment=result.Shipment,originalRequest=result.OriginalRequest,replayed=true}):Result(result.Code);
+    }
     public async Task<IActionResult> FulfillmentProgress(string id,CancellationToken ct)
     {
         var reader=services.GetService<SqlFulfillmentProgressReader>(); if(reader is null) return Result("TechnicalFailure");

@@ -24,11 +24,37 @@ public interface IShipmentAuthorizer { ValueTask<bool> CanRecordAsync(IEffective
 public sealed record ShipmentCommand(string FulfillmentId,string ExpectedVersion,string Key,string Movement,string? Carrier,string? Tracking,string? Route,DateTimeOffset OccurredAt);
 public sealed record ShipmentView(string Id,string FulfillmentId,string WarehouseId,string ActorId,DateTimeOffset OccurredAt,string Movement,string? Carrier,string? Tracking,string? Route,string Version);
 public sealed record ShipmentResult(string Code,ShipmentView? Shipment=null,bool Replayed=false);
+public sealed record ShipmentRecoveryResult(string Code,ShipmentView? Shipment=null,JsonElement? OriginalRequest=null);
 
 public sealed class SqlShipmentCoordinator(FulfillmentDbContext db,SqlInventoryReservationCoverage coverage,ISalesDraftReferenceValidator references,IEffectiveContextAccessor? contexts,IShipmentAuthorizer? authorizer)
 {
     private static byte[] Key(string value)=>InternalIdentityKeyV1.Encode(value);
     private static ShipmentView View(FulfillmentShipmentRow row,byte[] version)=>new(InternalIdentityKeyV1.Decode(row.Id),InternalIdentityKeyV1.Decode(row.FulfillmentId),InternalIdentityKeyV1.Decode(row.Warehouse),InternalIdentityKeyV1.Decode(row.Actor),row.OccurredAt,row.Movement,row.Carrier,row.Tracking,row.Route,Convert.ToBase64String(version));
+    // Read-only correlation against the owner transaction's original replay evidence.
+    // The request key is actor-scoped, and the immutable result must independently
+    // corroborate both actor and target before any original material is returned.
+    public async Task<ShipmentRecoveryResult> RecoverByKeyAsync(string fulfillmentId,string requestKey,CancellationToken ct=default)
+    {
+        if(contexts is null || authorizer is null)return new("ContextUnavailable");
+        var context=await contexts.GetAsync(ct);
+        if(context?.Actor is null || context.Company is null)return new("ContextUnavailable");
+        if(!await authorizer.CanRecordAsync(context,ct))return new("Unauthorized");
+        if(string.IsNullOrWhiteSpace(requestKey) || requestKey.Length>200)return new("InvalidInput");
+        try {
+            var company=Key(context.Company.Value);var target=Key(fulfillmentId);var actor=Key(context.Actor.Value);
+            var key=JsonSerializer.SerializeToUtf8Bytes(new[]{context.Actor.Value,requestKey});var hash=SHA256.HashData(key);
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            var previous=await db.ShipmentRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==company && x.KeyHash==hash,ct);
+            if(previous is null)return new("UnknownOutcome");
+            if(!previous.KeyBytes.SequenceEqual(key))return new("IdempotencyConflict");
+            var found=await db.Shipments.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==company && x.Id==previous.ShipmentId,ct);
+            if(found is null || !found.Actor.SequenceEqual(actor) || !found.FulfillmentId.SequenceEqual(target) || previous.ResultVersion.Length!=8)return new("UnknownOutcome");
+            using var original=JsonDocument.Parse(previous.RequestBytes);
+            if(!original.RootElement.TryGetProperty("FulfillmentId",out var storedTarget) || storedTarget.GetString()!=fulfillmentId)return new("UnknownOutcome");
+            var result=new ShipmentRecoveryResult("Success",View(found,previous.ResultVersion),original.RootElement.Clone());
+            await tx.CommitAsync(ct);return result;
+        } catch(OperationCanceledException){throw;} catch(ArgumentException){return new("InvalidInput");} catch(Exception){return new("TechnicalFailure");}
+    }
     public async Task<ShipmentResult> ExecuteAsync(ShipmentCommand command,bool recovery=false,CancellationToken ct=default)
     {
         if(contexts is null || authorizer is null) return new("ContextUnavailable");
