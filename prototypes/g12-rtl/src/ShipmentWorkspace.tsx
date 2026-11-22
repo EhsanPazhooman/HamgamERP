@@ -32,7 +32,11 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
     }
   }catch{if(active){if(hasWorkflowPending())workflow?.setUncertain('shipment');setNotice('هویت یا اطلاعات بازیابی قابل تأیید نیست.');}}})();return ()=>{active=false;};},[send]);
 
-  function clearPending(){localStorage.removeItem(workflowPendingStorage);pending.current=null;setUncertain(false);workflow?.setUncertain(null);}
+  function clearPending(){
+    const stored=readWorkflowPending();const expected=pending.current;
+    if(!stored || !expected || stored.operation!=='ShipmentRecord' || stored.companyId!==expected.companyId || stored.actorId!==expected.actorId || stored.target!==expected.target || stored.key!==expected.key || stored.contextIdentity!==expected.contextIdentity)throw Error('Pending operation changed');
+    localStorage.removeItem(workflowPendingStorage);pending.current=null;setUncertain(false);workflow?.setUncertain(null);
+  }
   async function run(kind:'read'|'record'|'recover') {
     if(lock.current || ((uncertain || workflow?.uncertain) && kind!=='recover'))return;
     let saved=pending.current;let requestBody='';let target=id;
@@ -42,10 +46,12 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
       if(!window.confirm('ثبت ارسال واقعی تأیید شود؟'))return;
       lock.current=true;
       try {
+        if(hasWorkflowPending())throw Error();
+        workflow?.setUncertain('shipment');
         saved={...scope,operation:'ShipmentRecord',target:id,key,expectedVersion:version,submittedAt:new Date().toISOString(),contextIdentity:await fingerprint(id,version,movement,carrier||null,tracking||null,route||null,time)};
         if(localStorage.getItem(workflowPendingStorage)!==null)throw Error();
         localStorage.setItem(workflowPendingStorage,JSON.stringify(saved));pending.current=saved;workflow?.setUncertain('shipment');
-      }catch{lock.current=false;setNotice('ثبت اطلاعات بازیابی ممکن نیست؛ درخواست ارسال نشد.');return;}
+      }catch{lock.current=false;if(!hasWorkflowPending())workflow?.setUncertain(null);setNotice('ثبت اطلاعات بازیابی ممکن نیست؛ درخواست ارسال نشد.');return;}
       requestBody=JSON.stringify({expectedVersion:version,idempotencyKey:key,movement,carrier:carrier||null,tracking:tracking||null,route:route||null,occurredAt});
     } else if(kind==='recover') {
       if(!saved || !scope || saved.companyId!==scope.companyId || saved.actorId!==scope.actorId)return;
