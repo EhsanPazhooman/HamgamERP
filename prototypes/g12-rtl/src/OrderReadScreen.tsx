@@ -13,6 +13,7 @@ import {WorkflowContext,hasWorkflowPending,type Workflow} from './workflow';
 import {WorkflowPolicy} from './WorkflowPolicy';
 import {WorkflowDecisions} from './WorkflowDecisions';
 import {SalesAttention} from './SalesAttention';
+import {WarehouseAttention} from './WarehouseAttention';
 
 export interface OrderReadService {
   customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
@@ -84,6 +85,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
     <div className="workspace"><header className="topbar">فضای عملیات / سفارش‌ها</header><main id="main">
       <div className="heading"><div><p className="eyebrow">سفارش‌ها و اجرای تعهد</p><h1>سفارش مشتری و فروش</h1></div></div>
       {reads.commandTransport && <SalesAttention send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
+      {reads.commandTransport && <WarehouseAttention send={reads.commandTransport} />}
       <section className="card primary" aria-label="خواندن سفارش‌ها">
         <CheckpointCommands send={reads.commandTransport} commands={reads.commands ?? authorizedCommands} directDraft={directDraft} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />
         {reads.commandTransport && <WorkflowPolicy send={reads.commandTransport} />}
