@@ -1,29 +1,93 @@
 import {useEffect,useRef,useState} from 'react';
-import {useWorkflow} from './workflow';
+import {BusinessTime} from './BusinessTime';
+import {hasWorkflowPending,readWorkflowPending,recoveryFingerprint,useWorkflow,workflowPendingStorage,type WorkflowPending} from './workflow';
+
 type Shipment={id:string;fulfillmentId:string;warehouseId:string;actorId:string;occurredAt:string;movement:string;carrier:string|null;tracking:string|null;route:string|null;version:string};
+type Original={FulfillmentId:string;ExpectedVersion:string;Movement:string;Carrier:string|null;Tracking:string|null;Route:string|null;occurredAt:string};
+type Scope={companyId:string;actorId:string};
+
+// The input is restricted to millisecond precision so conversion to an instant
+// is lossless when comparing it with the server's seven-digit ISO timestamp.
+function instant(value:string):string|null {
+  if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/i.test(value))return null;
+  const d=new Date(value);return Number.isFinite(d.getTime())?d.toISOString():null;
+}
+function factInstant(value:string):string|null {const d=new Date(value);return Number.isFinite(d.getTime())?d.toISOString():null;}
+function fingerprint(target:string,version:string,movement:string,carrier:string|null,tracking:string|null,route:string|null,time:string) {return recoveryFingerprint([target,version,movement,carrier,tracking,route,time]);}
+
 export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>Promise<Response>}) {
   const workflow=useWorkflow();
-  const [grants,setGrants]=useState<Set<string>>(new Set()); const [id,setId]=useState('');const [version,setVersion]=useState('');const [key,setKey]=useState('');const [movement,setMovement]=useState('');const [carrier,setCarrier]=useState('');const [tracking,setTracking]=useState('');const [route,setRoute]=useState('');const [occurredAt,setOccurredAt]=useState('');
-  const [shipment,setShipment]=useState<Shipment|null>(null);const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [uncertain,setUncertain]=useState(false);const pending=useRef<{id:string;body:string}|null>(null);const lock=useRef(false);
+  const [grants,setGrants]=useState<Set<string>>(new Set());const [scope,setScope]=useState<Scope|null>(null);
+  const [id,setId]=useState('');const [version,setVersion]=useState('');const [key,setKey]=useState('');const [movement,setMovement]=useState('');const [carrier,setCarrier]=useState('');const [tracking,setTracking]=useState('');const [route,setRoute]=useState('');const [occurredAt,setOccurredAt]=useState('');
+  const [shipment,setShipment]=useState<Shipment|null>(null);const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false);const [uncertain,setUncertain]=useState(false);const pending=useRef<WorkflowPending|null>(null);const lock=useRef(false);
   useEffect(()=>{if(workflow?.current.fulfillmentId && !busy && !uncertain){setId(workflow.current.fulfillmentId);setVersion(workflow.current.fulfillmentVersion ?? '');}},[workflow?.current.fulfillmentId,workflow?.current.fulfillmentVersion]);
-  useEffect(()=>{let active=true;void (async()=>{try {const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const body=await r.json();if(active && r.ok && Array.isArray(body.actions)) setGrants(new Set(body.actions));} catch {if(active) setGrants(new Set());}})();return ()=>{active=false;};},[send]);
+  useEffect(()=>{let active=true;void (async()=>{try {
+    const r=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});const body=await r.json();
+    if(!active || !r.ok || !Array.isArray(body.actions) || typeof body.companyId!=='string' || !body.companyId || typeof body.actorId!=='string' || !body.actorId)return;
+    setGrants(new Set(body.actions));setScope({companyId:body.companyId,actorId:body.actorId});
+    const saved=readWorkflowPending();
+    if(saved?.operation==='ShipmentRecord') {
+      if(saved.companyId!==body.companyId || saved.actorId!==body.actorId){localStorage.removeItem(workflowPendingStorage);workflow?.setUncertain(null);return;}
+      pending.current=saved;setUncertain(true);workflow?.setUncertain('shipment');setNotice('نتیجه ارسال پیشین را بازیابی کنید.');
+    }
+  }catch{if(active){if(hasWorkflowPending())workflow?.setUncertain('shipment');setNotice('هویت یا اطلاعات بازیابی قابل تأیید نیست.');}}})();return ()=>{active=false;};},[send]);
+
+  function clearPending(){localStorage.removeItem(workflowPendingStorage);pending.current=null;setUncertain(false);workflow?.setUncertain(null);}
   async function run(kind:'read'|'record'|'recover') {
-    if(lock.current || ((uncertain || workflow?.uncertain) && kind!=='recover')) return;
-    const current=kind==='recover'?pending.current:{id,body:JSON.stringify({expectedVersion:version,idempotencyKey:key,movement,carrier:carrier || null,tracking:tracking || null,route:route || null,occurredAt})};
-    if(!current?.id) return; if(kind==='record') {if(!window.confirm('ثبت ارسال واقعی تأیید شود؟')) return;pending.current=current;}
-    lock.current=true;setBusy(true);
-    try {const path=`/candidate/checkpoint/fulfillments/${encodeURIComponent(current.id)}/${kind==='recover'?'recover-shipment':'shipment'}`;const response=await send(path,kind==='read'?{method:'GET',cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:current.body}); const value=await response.json().catch(()=>null);
-      if(!response.ok || !value || (kind==='recover' && value.replayed!==true)) {const code=typeof value?.code==='string'?value.code:'UnknownOutcome';if(kind!=='read' && (code==='UnknownOutcome' || code==='TechnicalFailure')) {setUncertain(true);workflow?.setUncertain('shipment');}else if(kind==='record') pending.current=null;setNotice(({BusinessPrecondition:'ارسال قبلاً ثبت شده یا خروج همه خطوط کامل نیست.',StaleConflict:'نسخه اجرا تغییر کرده است.',Unauthorized:'مجوز عملیات وجود ندارد.',NotFound:'اجرا یافت نشد.',UnknownOutcome:'نتیجه نامشخص است؛ نتیجه را بازیابی کنید.'} as Record<string,string>)[code] ?? code);return;}
-      if(value.shipment===null && kind==='read') {setShipment(null);setNotice('ارسالی برای این اجرا ثبت نشده است.');return;}
-      const fact=value.shipment as Shipment;if(!fact || fact.fulfillmentId!==current.id || !fact.id || !fact.version) {if(kind!=='read'){setUncertain(true);workflow?.setUncertain('shipment');}setNotice('نتیجه قابل تأیید نیست.');return;}
-      setShipment(fact);setVersion(fact.version);workflow?.update({fulfillmentId:fact.fulfillmentId,fulfillmentVersion:fact.version,shipmentId:fact.id});setNotice(kind==='recover'?'نتیجه اصلی بازیابی شد.':kind==='record'?'ارسال ثبت شد.':'اطلاعات ارسال دریافت شد.');setUncertain(false);workflow?.setUncertain(null);pending.current=null;if(kind!=='read')setKey('');
-    } catch {if(kind!=='read'){setUncertain(true);workflow?.setUncertain('shipment');}setNotice('سرویس در دسترس نیست یا نتیجه نامشخص است.');} finally {lock.current=false;setBusy(false);}
+    if(lock.current || ((uncertain || workflow?.uncertain) && kind!=='recover'))return;
+    let saved=pending.current;let requestBody='';let target=id;
+    if(kind==='record') {
+      const time=instant(occurredAt);
+      if(!scope || !id || !version || !key || key.length>200 || !movement.trim() || !time){setNotice('شناسه، نسخه، کلید، حرکت و زمان معتبر با منطقه زمانی و حداکثر سه رقم اعشار لازم است.');return;}
+      if(!window.confirm('ثبت ارسال واقعی تأیید شود؟'))return;
+      lock.current=true;
+      try {
+        saved={...scope,operation:'ShipmentRecord',target:id,key,expectedVersion:version,submittedAt:new Date().toISOString(),contextIdentity:await fingerprint(id,version,movement,carrier||null,tracking||null,route||null,time)};
+        if(localStorage.getItem(workflowPendingStorage)!==null)throw Error();
+        localStorage.setItem(workflowPendingStorage,JSON.stringify(saved));pending.current=saved;workflow?.setUncertain('shipment');
+      }catch{lock.current=false;setNotice('ثبت اطلاعات بازیابی ممکن نیست؛ درخواست ارسال نشد.');return;}
+      requestBody=JSON.stringify({expectedVersion:version,idempotencyKey:key,movement,carrier:carrier||null,tracking:tracking||null,route:route||null,occurredAt});
+    } else if(kind==='recover') {
+      if(!saved || !scope || saved.companyId!==scope.companyId || saved.actorId!==scope.actorId)return;
+      target=saved.target;requestBody=JSON.stringify({idempotencyKey:saved.key});
+    }
+    if(!target)return;lock.current=true;setBusy(true);
+    try {
+      const path=`/candidate/checkpoint/fulfillments/${encodeURIComponent(target)}/${kind==='recover'?'recover-shipment-key':'shipment'}`;
+      const response=await send(path,kind==='read'?{method:'GET',cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:requestBody});const value=await response.json().catch(()=>null);
+      if(!response.ok || !value || (kind==='recover' && value.replayed!==true)) {
+        const code=typeof value?.code==='string'?value.code:'UnknownOutcome';
+        if(kind==='record' && ['InvalidInput','StaleConflict','BusinessPrecondition','NotFound','Unauthorized'].includes(code)){clearPending();setNotice(`درخواست انجام نشد: ${code}`);return;}
+        if(kind!=='read'){setUncertain(true);workflow?.setUncertain('shipment');}setNotice(`نتیجه در دسترس یا قابل تأیید نیست: ${code}`);return;
+      }
+      if(value.shipment===null && kind==='read'){setShipment(null);setNotice('ارسالی برای این اجرا ثبت نشده است.');return;}
+      const fact=value.shipment as Shipment;
+      if(!fact || fact.fulfillmentId!==target || !fact.id || !fact.version)throw Error('Invalid shipment');
+      if(kind!=='read') {
+        if(!saved || fact.actorId!==saved.actorId || !saved.expectedVersion)throw Error('Actor mismatch');
+        const time=factInstant(fact.occurredAt);if(!time || await fingerprint(target,saved.expectedVersion,fact.movement,fact.carrier,fact.tracking,fact.route,time)!==saved.contextIdentity)throw Error('Request mismatch');
+        if(kind==='recover') {
+          const original=value.originalRequest as Original;const originalTime=original && factInstant(original.occurredAt);
+          if(!originalTime || original.FulfillmentId!==target || original.ExpectedVersion!==saved.expectedVersion || await fingerprint(original.FulfillmentId,original.ExpectedVersion,original.Movement,original.Carrier,original.Tracking,original.Route,originalTime)!==saved.contextIdentity)throw Error('Original request mismatch');
+        }
+      }
+      let currentVersion=kind==='read'?fact.version:undefined;
+      if(kind!=='read' && grants.has('shipment-read'))try {
+        const refresh=await send(`/candidate/checkpoint/fulfillments/${encodeURIComponent(target)}/shipment`,{method:'GET',cache:'no-store'});const latest=await refresh.json();
+        if(refresh.ok && latest?.shipment?.id===fact.id && latest.shipment.fulfillmentId===target && typeof latest.shipment.version==='string')currentVersion=latest.shipment.version;
+      }catch{/* The original outcome is established; do not use a stale version. */}
+      setShipment(fact);setVersion(currentVersion ?? '');workflow?.update({fulfillmentId:fact.fulfillmentId,fulfillmentVersion:currentVersion,shipmentId:fact.id});
+      if(kind!=='read'){clearPending();setKey('');}
+      setNotice(kind==='recover'?'نتیجه اصلی بازیابی شد.':kind==='record'?'ارسال ثبت شد.':'اطلاعات ارسال دریافت شد.');
+      if(kind!=='read' && !currentVersion)setNotice('نتیجه اصلی تأیید شد؛ برای فرمان بعدی نسخه جاری اجرا را دوباره بخوانید.');
+    }catch {if(kind!=='read'){setUncertain(true);workflow?.setUncertain('shipment');}setNotice('نتیجه قابل تأیید نیست؛ بازیابی اصلی لازم است.');}
+    finally {lock.current=false;setBusy(false);}
   }
-  if(!grants.has('shipment-record') && !grants.has('shipment-read')) return null;
-  return <section dir="rtl" aria-label="ارسال اختیاری"><h2>ارسال اختیاری</h2><p>ارسال، تحویل موفق یا خروج کالا نیست و برای تحویل الزامی نیست.</p><fieldset disabled={busy || uncertain || !!workflow?.uncertain}><legend>اطلاعات ارسال</legend>
-    {[['شناسه اجرا',id,setId],['نسخه اجرا',version,setVersion],['کلید درخواست',key,setKey],['شرح حرکت واقعی',movement,setMovement],['حامل (اختیاری)',carrier,setCarrier],['رهگیری (اختیاری)',tracking,setTracking],['مسیر (اختیاری)',route,setRoute],['زمان وقوع ISO 8601',occurredAt,setOccurredAt]].map(([label,value,setter])=><label key={label as string}>{label as string}<input dir="ltr" value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}
+  if(!grants.has('shipment-record') && !grants.has('shipment-read'))return null;
+  return <section dir="rtl" aria-label="ارسال اختیاری"><h2>ارسال اختیاری</h2><p>ارسال، تحویل موفق یا خروج کالا نیست و برای تحویل الزامی نیست.</p><fieldset disabled={busy || uncertain || !!workflow?.uncertain || !scope}><legend>اطلاعات ارسال</legend>
+    {([['شناسه اجرا',id,setId],['نسخه اجرا',version,setVersion],['کلید درخواست',key,setKey],['شرح حرکت واقعی',movement,setMovement],['حامل (اختیاری)',carrier,setCarrier],['رهگیری (اختیاری)',tracking,setTracking],['مسیر (اختیاری)',route,setRoute],['زمان وقوع ISO 8601 با منطقه زمانی',occurredAt,setOccurredAt]] as const).map(([label,value,setter])=><label key={label}>{label}<input dir="ltr" value={value} onChange={e=>setter(e.target.value)} /></label>)}
     {grants.has('shipment-record') && <button type="button" onClick={()=>void run('record')}>ثبت ارسال</button>}{grants.has('shipment-read') && <button type="button" onClick={()=>void run('read')}>مشاهده ارسال</button>}</fieldset>
     {uncertain && <p role="alert">نتیجه نامشخص است. <button type="button" disabled={busy} onClick={()=>void run('recover')}>بازیابی نتیجه</button></p>}{notice && <p role="status">{notice}</p>}
-    {shipment && <dl className="facts"><div><dt>شناسه ارسال</dt><dd><bdi>{shipment.id}</bdi></dd></div><div><dt>اجرا</dt><dd><bdi>{shipment.fulfillmentId}</bdi></dd></div><div><dt>انبار</dt><dd><bdi>{shipment.warehouseId}</bdi></dd></div><div><dt>حرکت</dt><dd>{shipment.movement}</dd></div><div><dt>حامل</dt><dd>{shipment.carrier ?? 'ثبت نشده'}</dd></div><div><dt>رهگیری</dt><dd>{shipment.tracking ?? 'ثبت نشده'}</dd></div><div><dt>مسیر</dt><dd>{shipment.route ?? 'ثبت نشده'}</dd></div><div><dt>عامل</dt><dd><bdi>{shipment.actorId}</bdi></dd></div><div><dt>زمان</dt><dd><bdi>{shipment.occurredAt}</bdi></dd></div></dl>}
+    {shipment && <dl className="facts"><div><dt>شناسه ارسال</dt><dd><bdi>{shipment.id}</bdi></dd></div><div><dt>اجرا</dt><dd><bdi>{shipment.fulfillmentId}</bdi></dd></div><div><dt>انبار</dt><dd><bdi>{shipment.warehouseId}</bdi></dd></div><div><dt>حرکت</dt><dd>{shipment.movement}</dd></div><div><dt>حامل</dt><dd>{shipment.carrier ?? 'ثبت نشده'}</dd></div><div><dt>رهگیری</dt><dd>{shipment.tracking ?? 'ثبت نشده'}</dd></div><div><dt>مسیر</dt><dd>{shipment.route ?? 'ثبت نشده'}</dd></div><div><dt>عامل</dt><dd><bdi>{shipment.actorId}</bdi></dd></div><div><dt>زمان وقوع</dt><dd><BusinessTime value={shipment.occurredAt}/></dd></div></dl>}
   </section>;
 }
