@@ -53,7 +53,17 @@ public sealed class SqlSalesExecutionAttentionReader(SqlFulfillmentProgressReade
                     if(open && blockers.Length>0)Add("DepartureBlocked","FulfillmentLine",lineId,[id,fulfillmentId,lineId],blockers);
                 }
             }
-            return new("Success",new {salesOrderId=id,items=items.ToArray(),source=data,coverage="OneSalesOrder",asOf=clock.GetUtcNow(),readStartedAt=started,freshness="LiveSourceRead",advisory=true});
+            // Finalization owner facts are advisory and read under the owner's
+            // transaction. An approval which depends on an unspecified reason
+            // cannot be asserted satisfied or rejected by this projection.
+            var asOf=clock.GetUtcNow();
+            object Readiness(string action,string[] blockers) {
+                var unauthorized=blockers.Contains("Unauthorized",StringComparer.Ordinal);
+                var visible=unauthorized?new[]{"Unauthorized"}:blockers;
+                var state=unauthorized?"Unauthorized":visible.Contains("FinalizationStorageUnavailable",StringComparer.Ordinal)?"Unavailable":visible.Any(x=>x!="ApprovalContextRequired")?"Blocked":visible.Contains("ApprovalContextRequired",StringComparer.Ordinal)?"Unknown":"Ready";
+                return new {action,state,objectType="SalesOrder",objectId=id,asOf,advisory=true,blockers=visible.Select(code=>new {action,objectType="SalesOrder",objectId=id,code,correction=code switch {"OpenFulfillment"=>"ResolveOpenFulfillments","RemainingCommitment"=>"ResolveRemainingCommitment","DeliveryExists"=>"ReviewSuccessfulDeliveries","AlreadyFinal"=>"ReviewFinalization","FinalizationStorageUnavailable"=>"RestoreFinalizationEvidence","ApprovalContextRequired"=>"ReviewActionApprovalWithProposal",_=>"ObtainAuthorization"}}).ToArray()};
+            }
+            return new("Success",new {salesOrderId=id,items=items.ToArray(),source=data,actionReadiness=new[]{Readiness("SalesCancellation",cancelBlockers),Readiness("SalesClosure",closeBlockers)},coverage="OneSalesOrder",asOf,readStartedAt=started,freshness="LiveSourceRead",advisory=true});
         } catch(OperationCanceledException){throw;} catch(Exception){return new("TechnicalFailure");}
     }
 }
