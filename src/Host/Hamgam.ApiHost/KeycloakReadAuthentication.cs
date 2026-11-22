@@ -1,3 +1,4 @@
+using Hamgam.Application.Workflow;
 using System.Security.Claims;
 using System.IdentityModel.Tokens.Jwt;
 using Hamgam.Foundation.Contracts;
@@ -102,7 +103,7 @@ public sealed class KeycloakIdentityMapper(IExternalActorResolver? actors, IInst
 
 // The Security owner supplies an explicit decision for each operation and the
 // already established Actor/Company. JWT roles and request fields are not grants.
-public enum CustomerOrderCommand { Create, Accept, DeriveSalesOrder, PriceSalesOrder, ReadCustomerOrder, ReadSalesOrderDraft, CommitSalesOrder, PlanFulfillment, ChangeDestination, DepartStock, ReadStockDeparture, DeliverFulfillment, ReadDeliveryHistory, CreateReservation, ReleaseReservation, ReadReservation, ManageReservationPolicy, RecordShipment, ReadShipment, CreateDirectSales, MaintainDirectSales, RejectCustomerOrder, CancelFulfillment, InactivateRelationship, ReactivateRelationship, ReadRelationshipEligibility, TerminateSales, CancelSales, CloseSales }
+public enum CustomerOrderCommand { Create, Accept, DeriveSalesOrder, PriceSalesOrder, ReadCustomerOrder, ReadSalesOrderDraft, CommitSalesOrder, PlanFulfillment, ChangeDestination, DepartStock, ReadStockDeparture, DeliverFulfillment, ReadDeliveryHistory, CreateReservation, ReleaseReservation, ReadReservation, ManageReservationPolicy, RecordShipment, ReadShipment, CreateDirectSales, MaintainDirectSales, RejectCustomerOrder, CancelFulfillment, InactivateRelationship, ReactivateRelationship, ReadRelationshipEligibility, TerminateSales, CancelSales, CloseSales, ReadApprovalPolicy, ManageApprovalPolicy, RecordApproval, RevokeApproval, ReadApprovalApplicability, ReadApprovalHistory }
 public interface ICustomerOrderCommandPolicy
 {
     ValueTask<ReadPolicyDecision> EvaluateAsync(TrustedIdentity identity,CustomerOrderCommand operation,CancellationToken ct);
@@ -111,7 +112,7 @@ public interface ICustomerOrderCommandPolicy
 // One scoped bridge serves both application context and its per-action checks.
 // Identity is resolved again for authorization and must match the supplied context.
 public sealed class KeycloakCustomerOrderSecurity(IG12TrustedIdentityProvider? identities,ICustomerOrderCommandPolicy? policy)
-    : IEffectiveContextAccessor,ISalesCreateAuthorizer,ISalesOrderActionAuthorizer,IDerivedOrderAuthorizer,ISalesDraftAuthorizer,ICommitSalesOrderAuthorizer,IPlanFulfillmentAuthorizer,IDestinationChangeAuthorizer,IDepartureAuthorizer,IStockDepartureHistoryAuthorizer,IDeliveryAuthorizer,IDeliveryHistoryAuthorizer,IG12ReadAuthorizer,IReservationAuthorizer,IShipmentAuthorizer,IDirectSalesDraftAuthorizer,IDirectSalesDraftMaintenanceAuthorizer,ICustomerOrderRejectionAuthorizer,ICancelFulfillmentAuthorizer,IPartyOperationAuthorizer,ISalesTerminationAuthorizer,ISalesFinalizationAuthorizer
+    : IEffectiveContextAccessor,ISalesCreateAuthorizer,ISalesOrderActionAuthorizer,IDerivedOrderAuthorizer,ISalesDraftAuthorizer,ICommitSalesOrderAuthorizer,IPlanFulfillmentAuthorizer,IDestinationChangeAuthorizer,IDepartureAuthorizer,IStockDepartureHistoryAuthorizer,IDeliveryAuthorizer,IDeliveryHistoryAuthorizer,IG12ReadAuthorizer,IReservationAuthorizer,IShipmentAuthorizer,IDirectSalesDraftAuthorizer,IDirectSalesDraftMaintenanceAuthorizer,ICustomerOrderRejectionAuthorizer,ICancelFulfillmentAuthorizer,IPartyOperationAuthorizer,ISalesTerminationAuthorizer,ISalesFinalizationAuthorizer,IWorkflowAuthorizer
 {
     public async ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct)
     {
@@ -151,6 +152,10 @@ public sealed class KeycloakCustomerOrderSecurity(IG12TrustedIdentityProvider? i
         G12ReadResource.CustomerOrder=>AllowedAsync(context,CustomerOrderCommand.ReadCustomerOrder,ct),
         G12ReadResource.SalesOrder=>AllowedAsync(context,CustomerOrderCommand.ReadSalesOrderDraft,ct),
         G12ReadResource.DeliveryDocument=>AllowedAsync(context,CustomerOrderCommand.ReadDeliveryHistory,ct),_=>ValueTask.FromResult(false) };
+    public ValueTask<bool> IsAllowedAsync(IEffectiveContext context,WorkflowPermission permission,CancellationToken ct)=>permission switch {
+        WorkflowPermission.ReadPolicy=>AllowedAsync(context,CustomerOrderCommand.ReadApprovalPolicy,ct), WorkflowPermission.ManagePolicy=>AllowedAsync(context,CustomerOrderCommand.ManageApprovalPolicy,ct),
+        WorkflowPermission.RecordDecision=>AllowedAsync(context,CustomerOrderCommand.RecordApproval,ct), WorkflowPermission.RevokeDecision=>AllowedAsync(context,CustomerOrderCommand.RevokeApproval,ct),
+        WorkflowPermission.ReadApplicability=>AllowedAsync(context,CustomerOrderCommand.ReadApprovalApplicability,ct), WorkflowPermission.ReadHistory=>AllowedAsync(context,CustomerOrderCommand.ReadApprovalHistory,ct), _=>ValueTask.FromResult(false) };
     private async ValueTask<bool> AllowedAsync(IEffectiveContext context,CustomerOrderCommand operation,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -170,7 +175,7 @@ public static class KeycloakCustomerOrderComposition
         ArgumentNullException.ThrowIfNull(services);
         var required=new[] { typeof(IExternalActorDirectory),typeof(IInstanceCompanyResolver),typeof(IActorCompanyResolver),typeof(ICustomerOrderCommandPolicy) };
         if(required.Any(type=>!services.Any(x=>x.ServiceType==type))) throw new InvalidOperationException("Approved Actor, Company, membership and command policy owners are required.");
-        var exclusive=new[] { typeof(IEffectiveContextAccessor),typeof(IPartyOperationAuthorizer),typeof(ISalesTerminationAuthorizer),typeof(ISalesFinalizationAuthorizer),typeof(ISalesCreateAuthorizer),typeof(ISalesOrderActionAuthorizer),typeof(ICustomerOrderRejectionAuthorizer),typeof(ICancelFulfillmentAuthorizer),typeof(IDerivedOrderAuthorizer),typeof(IDirectSalesDraftAuthorizer),typeof(IDirectSalesDraftMaintenanceAuthorizer),typeof(ISalesDraftAuthorizer),typeof(ICommitSalesOrderAuthorizer),typeof(IPlanFulfillmentAuthorizer),typeof(IDestinationChangeAuthorizer),typeof(IDepartureAuthorizer),typeof(IReservationAuthorizer),typeof(IShipmentAuthorizer),typeof(IStockDepartureHistoryAuthorizer),typeof(IDeliveryAuthorizer),typeof(IDeliveryHistoryAuthorizer),typeof(IG12ReadAuthorizer),typeof(IG12ValidatedPrincipalSource),typeof(IG12IdentityMapper),typeof(IG12TrustedIdentityProvider),typeof(IExternalActorResolver) };
+        var exclusive=new[] { typeof(IWorkflowAuthorizer),typeof(IEffectiveContextAccessor),typeof(IPartyOperationAuthorizer),typeof(ISalesTerminationAuthorizer),typeof(ISalesFinalizationAuthorizer),typeof(ISalesCreateAuthorizer),typeof(ISalesOrderActionAuthorizer),typeof(ICustomerOrderRejectionAuthorizer),typeof(ICancelFulfillmentAuthorizer),typeof(IDerivedOrderAuthorizer),typeof(IDirectSalesDraftAuthorizer),typeof(IDirectSalesDraftMaintenanceAuthorizer),typeof(ISalesDraftAuthorizer),typeof(ICommitSalesOrderAuthorizer),typeof(IPlanFulfillmentAuthorizer),typeof(IDestinationChangeAuthorizer),typeof(IDepartureAuthorizer),typeof(IReservationAuthorizer),typeof(IShipmentAuthorizer),typeof(IStockDepartureHistoryAuthorizer),typeof(IDeliveryAuthorizer),typeof(IDeliveryHistoryAuthorizer),typeof(IG12ReadAuthorizer),typeof(IG12ValidatedPrincipalSource),typeof(IG12IdentityMapper),typeof(IG12TrustedIdentityProvider),typeof(IExternalActorResolver) };
         if(exclusive.Any(type=>services.Any(x=>x.ServiceType==type))) throw new InvalidOperationException("Conflicting identity or command security bindings are not permitted.");
         services.AddG12KeycloakRead(settings); services.AddHttpContextAccessor();
         services.AddScoped<IExternalActorResolver,AuthoritativeActorResolver>();
@@ -178,6 +183,7 @@ public static class KeycloakCustomerOrderComposition
         services.AddScoped<IG12IdentityMapper,KeycloakIdentityMapper>();
         services.AddScoped<IG12TrustedIdentityProvider,ValidatedPrincipalIdentityProvider>();
         services.AddScoped<KeycloakCustomerOrderSecurity>();
+        services.AddScoped<IWorkflowAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         services.AddScoped<IEffectiveContextAccessor>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         services.AddScoped<ISalesCreateAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());
         services.AddScoped<ISalesOrderActionAuthorizer>(s=>s.GetRequiredService<KeycloakCustomerOrderSecurity>());

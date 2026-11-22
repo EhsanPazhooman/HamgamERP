@@ -1,3 +1,4 @@
+using Hamgam.Application.Workflow;
 using Hamgam.Fulfillment.Persistence;
 using Hamgam.Inventory.Persistence;
 using Hamgam.Party.Persistence;
@@ -49,6 +50,7 @@ if(uomConfigured && developmentUom is not null && !builder.Services.Any(x=>x.Ser
 // absent identity, operation authorization, number issuance and UoM remain fail-closed.
 builder.Services.AddScoped(services => new SqlCustomerOrderMaintenanceReferenceValidator(services.GetService<ICustomerOrderUnitReferenceValidator>()));
 builder.Services.AddScoped<SqlCheckpointApprovalPolicy>();
+builder.Services.AddScoped(s=>new SqlWorkflowCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IWorkflowAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped<ISalesCommitPrerequisites>(s=>s.GetRequiredService<SqlCheckpointApprovalPolicy>());
 builder.Services.AddScoped<ICustomerOrderAcceptancePrerequisites>(s=>s.GetRequiredService<SqlCheckpointApprovalPolicy>());
 builder.Services.AddScoped<ICustomerOrderAcceptanceCoordinator,SqlCustomerOrderAcceptanceCoordinator>();
@@ -225,6 +227,9 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             try {
                 var context=await security.GetAsync(ct); if(context is null) return Results.Unauthorized();
                 var actions=new List<string>();
+                if(await security.IsAllowedAsync(context,WorkflowPermission.ReadPolicy,ct)) actions.Add("workflow-policy-read");
+                if(await security.IsAllowedAsync(context,WorkflowPermission.ManagePolicy,ct)) actions.Add("workflow-policy-manage");
+                if(await security.IsAllowedAsync(context,WorkflowPermission.ReadHistory,ct)) actions.Add("workflow-history");
                 if(createEnabled && await security.CanCreateCustomerOrderAsync(context,ct)) actions.Add("create");
                 if(acceptEnabled && await security.CanAcceptAsync(context,ct)) actions.Add("accept");
                 if(orderReadEnabled && await http.RequestServices.GetRequiredService<ICustomerOrderRejectionAuthorizer>().CanRejectAsync(context,ct)) actions.Add("reject");
@@ -262,6 +267,14 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                 return Results.Ok(new { companyId=context.Company!.Value,actions });
             } catch(OperationCanceledException) { throw; } catch(Exception) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
         });
+        if(orderReadEnabled) {
+            endpoints.MapGet("/candidate/workflow/policy/{action}",async (string action,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.ReadPolicyAsync(action,ct)));
+            endpoints.MapPost("/candidate/workflow/policy",async (ApprovalPolicyChange command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.ChangePolicyAsync(command,false,ct)));
+            endpoints.MapPost("/candidate/workflow/policy/recover",async (ApprovalPolicyChange command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.ChangePolicyAsync(command,true,ct)));
+            endpoints.MapPost("/candidate/workflow/revocations",async (ApprovalRevocation command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.RevokeAsync(command,false,ct)));
+            endpoints.MapPost("/candidate/workflow/revocations/recover",async (ApprovalRevocation command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.RevokeAsync(command,true,ct)));
+            endpoints.MapGet("/candidate/workflow/history/{action}/{target}",async (string action,string target,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.HistoryAsync(action,target,ct)));
+        }
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Create(request,ct)));
         if(orderReadEnabled) endpoints.MapGet("/candidate/customer-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.CustomerAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
@@ -369,6 +382,10 @@ static async Task<IResult> AuthenticatedCommand(HttpContext http,CancellationTok
     catch(OperationCanceledException) { throw; }
     catch(Exception) { return Results.Json(new { code="UnknownOutcome" },statusCode:503); }
 }
+
+static IResult WorkflowHttp(WorkflowResult result)=>result.Code switch {
+    "Success"=>Results.Ok(new {value=result.Value,replayed=result.Replayed}), "Unauthorized"=>Results.StatusCode(403), "InvalidInput"=>Results.BadRequest(new {code=result.Code}),
+    "NotFound"=>Results.NotFound(new {code=result.Code}), "StaleConflict" or "IdempotencyConflict"=>Results.Conflict(new {code=result.Code}), _=>Results.Json(new {code=result.Code},statusCode:503) };
 
 internal sealed class CustomerOrderIdGenerator : ICustomerOrderIdGenerator
 {

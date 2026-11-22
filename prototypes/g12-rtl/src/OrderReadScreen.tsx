@@ -10,6 +10,7 @@ import {RelationshipLifecycle} from './RelationshipLifecycle';
 import {SalesTermination} from './SalesTermination';
 import {SalesFinalization} from './SalesFinalization';
 import {WorkflowContext,type Workflow} from './workflow';
+import {WorkflowPolicy} from './WorkflowPolicy';
 
 export interface OrderReadService {
   customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
@@ -82,6 +83,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
       <div className="heading"><div><p className="eyebrow">سفارش‌ها و اجرای تعهد</p><h1>سفارش مشتری و فروش</h1></div></div>
       <section className="card primary" aria-label="خواندن سفارش‌ها">
         <CheckpointCommands commands={reads.commands ?? authorizedCommands} directDraft={directDraft} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />
+        {reads.commandTransport && <WorkflowPolicy send={reads.commandTransport} />}
         {reads.commandTransport && <ReservationWorkspace send={reads.commandTransport} />}
         {reads.commandTransport && <FulfillmentProgress send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);}} />}
         {reads.commandTransport && <ShipmentWorkspace send={reads.commandTransport} />}

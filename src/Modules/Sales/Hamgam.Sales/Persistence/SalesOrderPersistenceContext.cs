@@ -23,6 +23,9 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
     internal DbSet<SalesCommitmentLineRow> CommitmentLines => Set<SalesCommitmentLineRow>();
     internal DbSet<SalesCheckpointCoverageRow> CheckpointCoverage => Set<SalesCheckpointCoverageRow>();
     internal DbSet<CheckpointApprovalPolicyRow> CheckpointApprovalPolicies => Set<CheckpointApprovalPolicyRow>();
+    internal DbSet<WorkflowRequestRow> WorkflowRequests => Set<WorkflowRequestRow>();
+    internal DbSet<WorkflowDecisionRow> WorkflowDecisions => Set<WorkflowDecisionRow>();
+    internal DbSet<WorkflowRevocationRow> WorkflowRevocations => Set<WorkflowRevocationRow>();
     internal DbSet<CheckpointReservationPolicyRow> CheckpointReservationPolicies => Set<CheckpointReservationPolicyRow>();
     internal DbSet<SalesTerminationRow> Terminations => Set<SalesTerminationRow>();
     internal DbSet<SalesFinalizationRow> Finalizations => Set<SalesFinalizationRow>();
@@ -132,6 +135,10 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         policy.Property(x=>x.Company).HasColumnType("varbinary(258)");
         policy.Property(x=>x.Action).HasColumnType("varchar(32)");
         policy.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired();
+        var wr=model.Entity<WorkflowRequestRow>(); wr.ToTable("MaterialRequests","workflow"); wr.HasKey(x=>new {x.Company,x.Operation,x.KeyHash});
+        wr.Property(x=>x.Company).HasColumnType("varbinary(258)"); wr.Property(x=>x.Operation).HasColumnType("varchar(32)"); wr.Property(x=>x.KeyHash).HasColumnType("binary(32)"); wr.Property(x=>x.KeyBytes).HasColumnType("varbinary(max)").IsRequired(); wr.Property(x=>x.RequestBytes).HasColumnType("varbinary(max)").IsRequired(); wr.Property(x=>x.Outcome).HasColumnType("varbinary(max)").IsRequired();
+        var wd=model.Entity<WorkflowDecisionRow>(); wd.ToTable("Decisions","workflow",t=>t.HasCheckConstraint("CK_WorkflowDecisions_Value","[Decision] IN (0,1)")); wd.HasKey(x=>x.Id); wd.Property(x=>x.Id).HasColumnType("varbinary(258)").ValueGeneratedNever(); wd.Property(x=>x.Company).HasColumnType("varbinary(258)").IsRequired(); wd.Property(x=>x.Target).HasColumnType("varbinary(258)").IsRequired(); wd.Property(x=>x.Action).HasColumnType("varchar(32)").IsRequired(); wd.Property(x=>x.Context).HasColumnType("varbinary(max)").IsRequired(); wd.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired(); wd.HasIndex(x=>new {x.Company,x.Action,x.Target,x.Sequence}).IsUnique();
+        var wv=model.Entity<WorkflowRevocationRow>(); wv.ToTable("Revocations","workflow"); wv.HasKey(x=>x.DecisionId); wv.Property(x=>x.DecisionId).HasColumnType("varbinary(258)"); wv.Property(x=>x.Company).HasColumnType("varbinary(258)").IsRequired(); wv.Property(x=>x.Actor).HasColumnType("varbinary(258)").IsRequired(); wv.HasOne<WorkflowDecisionRow>().WithOne().HasForeignKey<WorkflowRevocationRow>(x=>x.DecisionId).OnDelete(DeleteBehavior.Restrict); wv.HasIndex(x=>new {x.Company,x.DecisionId});
         var reservationPolicy=model.Entity<CheckpointReservationPolicyRow>();
         reservationPolicy.ToTable("CheckpointReservationPolicyHistory","configuration");
         reservationPolicy.HasKey(x=>new { x.Company,x.Revision });
@@ -169,6 +176,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         if (ChangeTracker.Entries<SalesFinalizationRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Sales finalization is immutable.");
         if (ChangeTracker.Entries<CheckpointApprovalPolicyRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
             throw new InvalidOperationException("Checkpoint policy history is immutable.");
+        if (ChangeTracker.Entries<WorkflowRequestRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted) || ChangeTracker.Entries<WorkflowDecisionRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted) || ChangeTracker.Entries<WorkflowRevocationRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Workflow facts and replay outcomes are immutable.");
         if (ChangeTracker.Entries<CheckpointReservationPolicyRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
             throw new InvalidOperationException("Checkpoint reservation policy history is immutable.");
     }
@@ -194,3 +202,7 @@ internal sealed class SalesTerminationRow { public byte[] Id {get;set;}=[]; publ
 internal sealed class SalesFinalizationRow { public byte[] OrderId {get;set;}=[]; public byte[] Company {get;set;}=[]; public int State {get;set;} public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} public string? Reason {get;set;} public byte[] PreviousVersion {get;set;}=[]; public byte[] ResultVersion {get;set;}=[]; }
 internal sealed class CheckpointApprovalPolicyRow { public byte[] Company { get; set; } = []; public string Action { get; set; } = ""; public long Revision { get; set; } public int Requirement { get; set; } public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } }
 internal sealed class CheckpointReservationPolicyRow { public byte[] Company { get; set; } = []; public long Revision { get; set; } public int Requirement { get; set; } public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } }
+
+internal sealed class WorkflowRequestRow { public byte[] Company {get;set;}=[]; public string Operation {get;set;}=""; public byte[] KeyHash {get;set;}=[]; public byte[] KeyBytes {get;set;}=[]; public byte[] RequestBytes {get;set;}=[]; public byte[] Outcome {get;set;}=[]; public DateTimeOffset At {get;set;} }
+internal sealed class WorkflowDecisionRow { public byte[] Id {get;set;}=[]; public byte[] Company {get;set;}=[]; public string Action {get;set;}=""; public byte[] Target {get;set;}=[]; public long Sequence {get;set;} public byte[] Context {get;set;}=[]; public int Decision {get;set;} public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} }
+internal sealed class WorkflowRevocationRow { public byte[] DecisionId {get;set;}=[]; public byte[] Company {get;set;}=[]; public byte[] Actor {get;set;}=[]; public DateTimeOffset At {get;set;} }

@@ -586,6 +586,105 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.ToTable("TerminationFacts", "sales");
                 });
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.WorkflowDecisionRow", b =>
+                {
+                    b.Property<byte[]>("Id")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<byte[]>("Actor")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("Company")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("Context")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<int>("Decision")
+                        .HasColumnType("int");
+
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("Target")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Company", "Action", "Target", "Sequence")
+                        .IsUnique();
+
+                    b.ToTable("Decisions", "workflow", t =>
+                        {
+                            t.HasCheckConstraint("CK_WorkflowDecisions_Value", "[Decision] IN (0,1)");
+                        });
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.WorkflowRequestRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<string>("Operation")
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("Outcome")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("RequestBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.HasKey("Company", "Operation", "KeyHash");
+
+                    b.ToTable("MaterialRequests", "workflow");
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.WorkflowRevocationRow", b =>
+                {
+                    b.Property<byte[]>("DecisionId")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("Actor")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("Company")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.HasKey("DecisionId");
+
+                    b.HasIndex("Company", "DecisionId");
+
+                    b.ToTable("Revocations", "workflow");
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesAcceptanceRequest", b =>
                 {
                     b.HasOne("Hamgam.Sales.Persistence.SalesOrderHeader", null)
@@ -672,6 +771,15 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.HasOne("Hamgam.Sales.Persistence.SalesCommitmentRow", null)
                         .WithMany()
                         .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.WorkflowRevocationRow", b =>
+                {
+                    b.HasOne("Hamgam.Sales.Persistence.WorkflowDecisionRow", null)
+                        .WithOne()
+                        .HasForeignKey("Hamgam.Sales.Persistence.WorkflowRevocationRow", "DecisionId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
