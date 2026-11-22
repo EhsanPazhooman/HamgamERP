@@ -24,11 +24,12 @@ public sealed class SqlCheckpointTerminationCoverageReader : ISalesTerminationCo
     private const string LastCoveredMigration="20261120192345_AddCheckpointReservationPolicy";
     private const string TerminationMigration="20261121193940_AddSalesTerminationFacts";
     private const string FinalizationMigration="20261121194609_AddSalesFinalization";
+    private const string WorkflowMigration="20261122055908_AddWorkflowOwnerFacts";
     public async Task<bool> IsFinalizationAvailableAsync(DbTransaction transaction,CancellationToken ct)
     {
         if(transaction.Connection is not SqlConnection connection || connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable)return false;
         await using var db=new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection,sql=>sql.MigrationsHistoryTable("__EFMigrationsHistory","sales")).Options);await db.Database.UseTransactionAsync(transaction,ct);
-        var applied=(await db.Database.GetAppliedMigrationsAsync(ct)).Order(StringComparer.Ordinal).ToArray();var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,FinalizationMigration)<=0).Order(StringComparer.Ordinal).ToArray();return applied.Contains(FinalizationMigration,StringComparer.Ordinal) && applied.SequenceEqual(expected,StringComparer.Ordinal);
+        var applied=(await db.Database.GetAppliedMigrationsAsync(ct)).Order(StringComparer.Ordinal).ToArray();var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,FinalizationMigration)<=0 || (x==WorkflowMigration && applied.Contains(WorkflowMigration,StringComparer.Ordinal))).Order(StringComparer.Ordinal).ToArray();return applied.Contains(FinalizationMigration,StringComparer.Ordinal) && applied.SequenceEqual(expected,StringComparer.Ordinal);
     }
     public async Task<IReadOnlyList<SalesTerminationView>?> ReadHistoryAsync(DbTransaction transaction,SalesOrderDraft order,CancellationToken ct)
     {
@@ -48,7 +49,7 @@ public sealed class SqlCheckpointTerminationCoverageReader : ISalesTerminationCo
         var applied=(await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
         var hasTermination=applied.Contains(TerminationMigration,StringComparer.Ordinal);var hasFinalization=applied.Contains(FinalizationMigration,StringComparer.Ordinal);
         var last=hasFinalization?FinalizationMigration:hasTermination?TerminationMigration:LastCoveredMigration;
-        var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,last)<=0).ToArray();
+        var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,last)<=0 || (x==WorkflowMigration && applied.Contains(WorkflowMigration,StringComparer.Ordinal))).ToArray();
         if(!applied.Order(StringComparer.Ordinal).SequenceEqual(expected.Order(StringComparer.Ordinal),StringComparer.Ordinal) || !applied.Contains(last,StringComparer.Ordinal)) return null;
         var id=InternalIdentityKeyV1.Encode(order.Id.Value); var company=InternalIdentityKeyV1.Encode(order.Company.Value);
         var header=await db.DraftHeaders.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id && x.Company==company && (x.State==1 || x.State==2 || x.State==3),ct);

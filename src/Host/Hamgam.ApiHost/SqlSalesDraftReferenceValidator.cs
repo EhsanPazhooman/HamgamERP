@@ -18,7 +18,7 @@ public sealed class SqlSalesDraftReferenceValidator(SqlCustomerOrderMaintenanceR
     {
         ArgumentNullException.ThrowIfNull(order);
         if(action==SalesMaterialAction.Commit)
-            return policy is not null && await validator.ValidateCommitmentAsync(transaction,order,ct) && await policy.IsEligibleAsync(transaction,order.Company,"SAL-10",ct);
+            return policy is not null && await validator.ValidateCommitmentAsync(transaction,order,ct) && await policy.IsEligibleAsync(transaction,order.Company,"SAL-10",ct,sales:order);
         if(action != SalesMaterialAction.Derive || order.Source is null || order.Commitment is not null || order.Lines.Count == 0) return false;
         return await ValidateAsync(transaction, order, ct);
     }

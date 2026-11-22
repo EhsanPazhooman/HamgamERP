@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Application.Party;
 using Hamgam.Application.Security;
+using Hamgam.Application.Workflow;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Domain;
 using Hamgam.Sales.Persistence;
@@ -14,8 +15,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Hamgam.Application.Sales;
 
-// The authoritative check runs inside the business transaction. A configured
-// prerequisite cannot be satisfied here until a Workflow owner is available.
+// The authoritative check runs inside the business transaction. Unsupported
+// material contexts remain fail-closed when approval is required.
 public sealed class SqlCheckpointApprovalPolicy : ISalesCommitPrerequisites, ICustomerOrderAcceptancePrerequisites
 {
     public ValueTask<bool> IsSatisfiedAsync(IEffectiveContext context,SalesOrderDraft draft,CancellationToken ct)
@@ -23,7 +24,7 @@ public sealed class SqlCheckpointApprovalPolicy : ISalesCommitPrerequisites, ICu
     public ValueTask<bool> IsSatisfiedAsync(IEffectiveContext context,CustomerOrder order,CancellationToken ct)
         => ValueTask.FromResult(context.Company is not null && context.Company==order.Company);
 
-    public async Task<bool> IsEligibleAsync(DbTransaction transaction,CompanyId company,string action,CancellationToken ct)
+    public async Task<bool> IsEligibleAsync(DbTransaction transaction,CompanyId company,string action,CancellationToken ct,CustomerOrder? customer=null,SalesOrderDraft? sales=null)
     {
         if(action is not ("SAL-04" or "SAL-10" or "SAL-13" or "SAL-14" or "SAL-15") || transaction.Connection is not SqlConnection connection ||
            connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable) return false;
@@ -32,8 +33,22 @@ public sealed class SqlCheckpointApprovalPolicy : ISalesCommitPrerequisites, ICu
         var key=InternalIdentityKeyV1.Encode(company.Value);
         var rows=await db.CheckpointApprovalPolicies.AsNoTracking().Where(x=>x.Company==key && x.Action==action).OrderBy(x=>x.Revision).ToArrayAsync(ct);
         if(rows.Where((x,i)=>x.Revision!=i+1 || x.Actor.Length==0 || x.Requirement is not (0 or 1)).Any()) return false;
-        // 0 is the approved no-custom-approval baseline; 1 requires an
-        // authoritative Workflow decision, which is not inferred here.
-        return rows.Length==0 || rows[^1].Requirement==0;
+        if(rows.Length==0 || rows[^1].Requirement==0)return true;
+        ApprovalMaterialContext? material=null;byte[]? target=null;
+        if(action=="SAL-04" && customer is not null && customer.Company==company) {
+            target=InternalIdentityKeyV1.Encode(customer.Id.Value);
+            var header=await db.Headers.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==key && x.Id==target,ct);
+            if(header?.Version is not {Length:8} || header.State!=0)return false;
+            material=SqlApprovalMaterialContextReader.Customer(customer,Convert.ToBase64String(header.Version));
+        } else if(action=="SAL-10" && sales is not null && sales.Company==company) {
+            target=InternalIdentityKeyV1.Encode(sales.Id.Value);
+            var header=await db.DraftHeaders.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==key && x.Id==target,ct);
+            if(header?.Version is not {Length:8} || header.State!=0)return false;
+            material=SqlApprovalMaterialContextReader.Sales(sales,Convert.ToBase64String(header.Version));
+        }
+        if(material is null || target is null)return false;
+        var facts=await db.WorkflowDecisions.AsNoTracking().Where(x=>x.Company==key && x.Action==action && x.Target==target).OrderByDescending(x=>x.Sequence).ToArrayAsync(ct);
+        var current=facts.FirstOrDefault(x=>x.Context.SequenceEqual(material.Canonical));
+        return current is not null && current.Decision==1 && !await db.WorkflowRevocations.AsNoTracking().AnyAsync(x=>x.Company==key && x.DecisionId==current.Id,ct);
     }
 }

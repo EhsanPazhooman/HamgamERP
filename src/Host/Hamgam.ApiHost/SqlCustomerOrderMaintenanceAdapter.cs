@@ -24,7 +24,7 @@ public sealed class SqlCustomerOrderAcceptanceCoordinator(SqlCheckpointApprovalP
 {
     public Task<bool> ValidateAsync(DbTransaction transaction,CompanyId company,CustomerOrder accepted,CancellationToken ct)
         => accepted.Company==company && accepted.State==CustomerOrderState.Accepted && accepted.Acceptance is not null
-            ? policy.IsEligibleAsync(transaction,company,"SAL-04",ct) : Task.FromResult(false);
+            ? policy.IsEligibleAsync(transaction,company,"SAL-04",ct,customer:accepted) : Task.FromResult(false);
 }
 
 public sealed class SqlCustomerOrderAcceptanceAdapter(SqlCustomerOrderMaintenance writer,IEffectiveContextAccessor contexts,ICustomerOrderAcceptanceCoordinator coordinator,SqlCustomerOrderMaintenanceReferenceValidator references,bool checkpointGoodOnly=false) : ICustomerOrderAcceptanceTransaction
