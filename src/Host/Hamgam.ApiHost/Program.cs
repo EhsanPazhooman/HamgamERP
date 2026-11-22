@@ -116,6 +116,7 @@ builder.Services.AddScoped(s=>new SqlFulfillmentManagementAggregateReader(s.GetR
 builder.Services.AddScoped<SqlShipmentCoordinator>();
 builder.Services.AddScoped<SqlFulfillmentCreateRecovery>();
 builder.Services.AddScoped<SqlDeliveryKeyRecovery>();
+builder.Services.AddScoped<SqlDepartureKeyRecovery>();
 builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDestinationSnapshot>();
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
 builder.Services.AddScoped(s=>new SqlSalesTerminationCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetRequiredService<ISalesTerminationCoverageReader>(),s.GetRequiredService<SqlCheckpointApprovalPolicy>(),s.GetRequiredService<IApprovalMaterialContextReader>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<ISalesTerminationAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
@@ -392,6 +393,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDestination(id,request,ct)));
         if(departureEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/departures",async (HttpContext http,string id,DepartureRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Depart(id,request,ct)));
+        if(departureEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-departure-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverDepartureByKey(id,request,ct)));
         if(departureEnabled && departureReadEnabled && reservationEnabled && orderReadEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/departure-readiness",async (HttpContext http,string id,DepartureRequest request,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.DepartureReadiness(id,request,ct)));
         if(departureEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-departure",async (HttpContext http,string id,DepartureRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDeparture(id,request,ct)));
