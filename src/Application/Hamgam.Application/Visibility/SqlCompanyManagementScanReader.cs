@@ -29,6 +29,7 @@ public sealed class SqlCompanyManagementScanReader(SqlManagementStageReader sale
         var details=new List<Reference>();var dimensions=new Dictionary<(string Product,string Uom),Totals>();var incomplete=new HashSet<string>(StringComparer.Ordinal) {"WorkflowApplicability","InventoryStockBalances"};
         var lineDetails=new List<(string SalesOrderId,string LineId,string? CustomerOrderId)>();var lineSeen=new HashSet<(string Order,string Line)>();var lineDetailsTruncated=false;
         var unavailable=new List<object>();var salesScanned=0;var customersScanned=0;var factsTruncated=false;var dimensionsTruncated=false;var customersComplete=false;var salesComplete=false;
+        string? customerFailure=null,salesFailure=null;var customerLinksIncomplete=false;
         void Add(Reference item) {
             if(!AllowedCategories.Contains(item.Category,StringComparer.Ordinal))return;
             var identity=(item.Category,item.ObjectType,item.SalesOrderId ?? "",item.ObjectId);if(seen.Contains(identity))return;
@@ -40,9 +41,9 @@ public sealed class SqlCompanyManagementScanReader(SqlManagementStageReader sale
             string? customerCursor=null;
             while(customersScanned<MaxScannedPerSource) {
                 var result=await customers.ReadAsync("all",PageSize,customerCursor,ct);
-                if(result.Code!="Success" || result.View is null){incomplete.Add("CustomerOrders:"+result.Code);break;}
+                if(result.Code!="Success" || result.View is null){customerFailure=result.Code;incomplete.Add("CustomerOrders:"+result.Code);break;}
                 var page=JsonSerializer.SerializeToElement(result.View,Json);customersScanned+=page.GetProperty("scanned").GetInt32();
-                if(page.GetProperty("partialVisibility").GetBoolean())incomplete.Add("CustomerOrderSalesLinks");
+                if(page.GetProperty("partialVisibility").GetBoolean()){customerLinksIncomplete=true;incomplete.Add("CustomerOrderSalesLinks");}
                 foreach(var item in page.GetProperty("items").EnumerateArray()) {
                     var id=item.GetProperty("objectId").GetString()!;var situation=item.GetProperty("situation").GetString()!;
                     var salesId=item.GetProperty("salesOrderId").GetString();var refs=item.GetProperty("sourceReferences").EnumerateArray().Select(x=>x.GetString()!).ToArray();
@@ -55,7 +56,7 @@ public sealed class SqlCompanyManagementScanReader(SqlManagementStageReader sale
             string? salesCursor=null;
             while(salesScanned<MaxScannedPerSource) {
                 var result=await sales.ReadAsync(PageSize,salesCursor,ct);
-                if(result.Code!="Success" || result.View is null){incomplete.Add("SalesOrders:"+result.Code);break;}
+                if(result.Code!="Success" || result.View is null){salesFailure=result.Code;incomplete.Add("SalesOrders:"+result.Code);break;}
                 var page=JsonSerializer.SerializeToElement(result.View,Json);salesScanned+=page.GetProperty("scanned").GetInt32();
                 foreach(var missing in page.GetProperty("unavailable").EnumerateArray()) {if(unavailable.Count<MaxScannedPerSource)unavailable.Add(new {salesOrderId=missing.GetProperty("salesOrderId").GetString(),reason=missing.GetProperty("reason").GetString()});incomplete.Add("ExecutionFacts");}
                 foreach(var group in page.GetProperty("categories").EnumerateArray()) {
@@ -83,7 +84,15 @@ public sealed class SqlCompanyManagementScanReader(SqlManagementStageReader sale
             var categoryPage=details.OrderBy(x=>x.ObjectType,StringComparer.Ordinal).ThenBy(x=>x.SalesOrderId,StringComparer.Ordinal).ThenBy(x=>x.ObjectId,StringComparer.Ordinal).Skip(offset).Take(ResultPageSize).ToArray();
             var dimensionPage=dimensions.OrderBy(x=>x.Key.Product,StringComparer.Ordinal).ThenBy(x=>x.Key.Uom,StringComparer.Ordinal).Skip(dimensionOffset).Take(ResultPageSize).Select(x=>new {productId=x.Key.Product,uom=x.Key.Uom,committed=Amount(x.Value.Committed),delivered=Amount(x.Value.Delivered),terminated=Amount(x.Value.Terminated),remaining=Amount(x.Value.Remaining),openAllocated=Amount(x.Value.OpenPlanned),reserved=Amount(x.Value.Reserved),departed=Amount(x.Value.Departed),shipped=x.Value.ShipmentKnown?Amount(x.Value.Shipped):null}).ToArray();
             var linePage=lineDetails.OrderBy(x=>x.SalesOrderId,StringComparer.Ordinal).ThenBy(x=>x.LineId,StringComparer.Ordinal).Skip(lineOffset).Take(ResultPageSize).Select(x=>new {salesOrderId=x.SalesOrderId,lineId=x.LineId,customerOrderId=x.CustomerOrderId}).ToArray();
-            return new("Success",new {coverage="Partial",scope="BoundedAuthorizedCompanyScan",completeCompany=false,sourceReadsAtomic=false,readStartedAt=started,asOf=clock.GetUtcNow(),freshness="LiveSourceReads",customerOrders=new {scanned=customersScanned,enumerationComplete=customersComplete},salesOrders=new {scanned=salesScanned,enumerationComplete=salesComplete},sourceClassesIncomplete=incomplete.Order(StringComparer.Ordinal).ToArray(),unavailable=unavailable.ToArray(),categories=counts.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new {category=x.Key,count=x.Value}).ToArray(),category,offset,items=categoryPage,nextOffset=category is not null && offset+categoryPage.Length<details.Count?offset+categoryPage.Length:(int?)null,dimensions=dimensionPage,dimensionOffset,nextDimensionOffset=dimensionOffset+dimensionPage.Length<dimensions.Count?dimensionOffset+dimensionPage.Length:(int?)null,product=productFilter,uom=uomFilter,lineOffset,lineItems=linePage,nextLineOffset=productFilter is not null && lineOffset+linePage.Length<lineDetails.Count?lineOffset+linePage.Length:(int?)null,advisory=true});
+            var finished=clock.GetUtcNow();
+            var sourceCoverage=new object[] {
+                new {source="CustomerOrders",authorization=customerFailure=="Unauthorized"?"Unauthorized":customerFailure is null?"Authorized":"Unknown",enumeration=customersComplete && !customerLinksIncomplete?"Complete":"Incomplete",reason=customerFailure ?? (customerLinksIncomplete?"SalesLinksUnavailable":customersComplete?null:"ScanLimit"),readStartedAt=started,asOf=finished,consistency="IndependentOwnerPages"},
+                new {source="SalesOrdersAndExecution",authorization=salesFailure=="Unauthorized"?"Unauthorized":salesFailure is null?"Authorized":"Unknown",enumeration=salesComplete && unavailable.Count==0?"Complete":"Incomplete",reason=salesFailure ?? (unavailable.Count>0?"ExecutionFactsUnavailable":salesComplete?null:"ScanLimit"),readStartedAt=started,asOf=finished,consistency="IndependentOwnerPages"},
+                new {source="Shipment",authorization=incomplete.Contains("ShipmentVisibility")?"Unavailable":"NotEstablished",enumeration="Incomplete",reason="SourceCoverageNotEstablished",readStartedAt=started,asOf=finished,consistency="IndependentOwnerPages"},
+                new {source="WorkflowApplicability",authorization="NotEstablished",enumeration="Incomplete",reason="NotEnumerated",readStartedAt=started,asOf=finished,consistency="Unavailable"},
+                new {source="InventoryStockBalances",authorization="NotEstablished",enumeration="Incomplete",reason="NotEnumerated",readStartedAt=started,asOf=finished,consistency="Unavailable"}
+            };
+            return new("Success",new {coverage="Partial",scope="BoundedAuthorizedCompanyScan",completeCompany=false,sourceReadsAtomic=false,readStartedAt=started,asOf=finished,freshness="LiveSourceReads",sourceCoverage,customerOrders=new {scanned=customersScanned,enumerationComplete=customersComplete},salesOrders=new {scanned=salesScanned,enumerationComplete=salesComplete},sourceClassesIncomplete=incomplete.Order(StringComparer.Ordinal).ToArray(),unavailable=unavailable.ToArray(),categories=counts.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new {category=x.Key,count=x.Value}).ToArray(),category,offset,items=categoryPage,nextOffset=category is not null && offset+categoryPage.Length<details.Count?offset+categoryPage.Length:(int?)null,dimensions=dimensionPage,dimensionOffset,nextDimensionOffset=dimensionOffset+dimensionPage.Length<dimensions.Count?dimensionOffset+dimensionPage.Length:(int?)null,product=productFilter,uom=uomFilter,lineOffset,lineItems=linePage,nextLineOffset=productFilter is not null && lineOffset+linePage.Length<lineDetails.Count?lineOffset+linePage.Length:(int?)null,advisory=true});
         } catch(OperationCanceledException){throw;} catch(Exception){return new("TechnicalFailure");}
     }
 }
