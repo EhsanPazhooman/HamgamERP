@@ -85,10 +85,11 @@ public sealed class ChangeFulfillmentDestination(IEffectiveContextAccessor? cont
             if(context?.Actor is null || context.Company is null) return new(PlanFulfillmentCode.ContextUnavailable);
             if(authorizer is null || !await authorizer.CanChangeDestinationAsync(context,ct)) return new(PlanFulfillmentCode.Unauthorized);
             if(id is null || expected is null) return new(PlanFulfillmentCode.InvalidInput);
-            if(store is null || completeness is null) return new(PlanFulfillmentCode.TechnicalFailure);
-            if(await completeness.IsCompleteAsync(expected,ct)!=true) return new(PlanFulfillmentCode.InvalidInput);
-            var result=SqlFulfillmentPlanBinding.Map(await store.FindAsync(context.Company,id,ct),null);
-            return result.Code==PlanFulfillmentCode.Success && Equals(result.Fulfillment?.Destination,expected) ? result : new(PlanFulfillmentCode.UnknownOutcome);
+            // Current destination equality is not evidence that this actor's
+            // original request committed: another request may have written the
+            // same snapshot, and this legacy contract carries no request key or
+            // original version. Never turn current state into replay evidence.
+            return new(PlanFulfillmentCode.UnknownOutcome);
         } catch(OperationCanceledException) { throw; } catch(Exception) { return new(PlanFulfillmentCode.TechnicalFailure); }
     }
 }

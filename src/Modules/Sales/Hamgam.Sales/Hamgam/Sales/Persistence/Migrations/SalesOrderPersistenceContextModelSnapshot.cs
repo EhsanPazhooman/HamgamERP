@@ -426,6 +426,9 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.Property<byte[]>("KeyHash")
                         .HasColumnType("binary(32)");
 
+                    b.Property<byte[]>("Actor")
+                        .HasColumnType("varbinary(258)");
+
                     b.Property<DateTimeOffset>("CommittedAt")
                         .HasColumnType("datetimeoffset");
 
