@@ -16,9 +16,31 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace Hamgam.Application.Sales;
 
 public sealed record DirectSalesResult(string Code,SalesOrderDraft? Order=null,SalesOrderVersion? Version=null,bool Replayed=false);
+public sealed record DirectSalesRecoveryResult(string Code,SalesOrderDraft? Order=null,SalesOrderVersion? Version=null,JsonElement? OriginalRequest=null);
 public sealed class SqlDirectSalesCoordinator(SalesOrderPersistenceContext db,SqlSalesDraftStore store,ISalesDraftNumberIssuer issuer,IEffectiveContextAccessor? contexts,IDirectSalesDraftAuthorizer? authorizer,IDirectSalesDraftMaintenanceAuthorizer? maintenanceAuthorizer)
 {
     private const int Action=2;
+    public async Task<DirectSalesRecoveryResult> RecoverByKeyAsync(string operation,string target,string key,CancellationToken ct=default)
+    {
+        if(contexts is null || authorizer is null || maintenanceAuthorizer is null)return new("ContextUnavailable");
+        var context=await contexts.GetAsync(ct);if(context?.Actor is null || context.Company is null)return new("ContextUnavailable");
+        if(operation is not ("create" or "maintain"))return new("InvalidInput");
+        if(operation=="create" ? !await authorizer.CanCreateAsync(context,ct) : !await maintenanceAuthorizer.CanMaintainDirectAsync(context,ct))return new("Unauthorized");
+        if(string.IsNullOrWhiteSpace(target) || string.IsNullOrWhiteSpace(key) || key.Length>200)return new("InvalidInput");
+        try {
+            var company=InternalIdentityKeyV1.Encode(context.Company.Value);var keyBytes=SqlSalesMaterialReplayStore.Encode(context.Actor.Value,key);var hash=SHA256.HashData(keyBytes);var action=operation=="create"?Action:3;
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            var row=await db.MaterialRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==company && x.Action==action && x.KeyHash==hash,ct);
+            if(row is null)return new("UnknownOutcome");
+            if(!row.KeyBytes.SequenceEqual(keyBytes))return new("IdempotencyConflict");
+            var order=SqlSalesMaterialReplayStore.RestoreSnapshot(row.Outcome);
+            if(order.Company!=context.Company || order.Source is not null || order.Commitment is not null || string.IsNullOrWhiteSpace(row.ResultVersion))return new("UnknownOutcome");
+            using var request=JsonDocument.Parse(row.RequestBytes);
+            var field=operation=="create"?"relationship":"id";
+            if(!request.RootElement.TryGetProperty(field,out var originalTarget) || originalTarget.GetString()!=target || (operation=="maintain" && order.Id.Value!=target) || (operation=="create" && order.Relationship.Value!=target))return new("UnknownOutcome");
+            var result=new DirectSalesRecoveryResult("Success",order,new(row.ResultVersion),request.RootElement.Clone());await tx.CommitAsync(ct);return result;
+        }catch(OperationCanceledException){throw;}catch(ArgumentException){return new("InvalidInput");}catch(Exception){return new("TechnicalFailure");}
+    }
     public async Task<DirectSalesResult> MaintainAsync(SalesOrderId id,SalesOrderVersion version,string key,string action,CustomerRelationshipReference? relationship,SalesOrderLineId? lineId,DerivedSalesOrderLine? line,bool recovery=false,CancellationToken ct=default)
     {
         if(contexts is null || maintenanceAuthorizer is null) return new("ContextUnavailable");

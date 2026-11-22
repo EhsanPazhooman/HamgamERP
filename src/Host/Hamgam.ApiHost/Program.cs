@@ -348,8 +348,10 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(priceEnabled) {
             endpoints.MapPost("/candidate/checkpoint/sales-orders/direct",async (HttpContext http,DirectSalesCreateRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesCreate(request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/sales-orders/direct/recover",async (HttpContext http,DirectSalesCreateRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesCreate(request,true,ct)));
+            endpoints.MapPost("/candidate/checkpoint/sales-orders/direct/{relationship}/recover-key",async (HttpContext http,string relationship,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverDirectSalesByKey("create",relationship,request,ct)));
             endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/direct-maintenance",async (HttpContext http,string id,DirectSalesMaintenanceRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesMaintain(id,request,ct)));
             endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-direct-maintenance",async (HttpContext http,string id,DirectSalesMaintenanceRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DirectSalesMaintain(id,request,ct,true)));
+            endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-direct-maintenance-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverDirectSalesByKey("maintain",id,request,ct)));
         }
         if(commitEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/commit",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Commit(id,request,ct)));

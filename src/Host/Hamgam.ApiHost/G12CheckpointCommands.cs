@@ -129,6 +129,12 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             return Result(result.Code,result.Order is null || result.Version is null?null:DerivedResult(result.Order,result.Version,result.Replayed));
         } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
+    public async Task<IActionResult> RecoverDirectSalesByKey(string operation,string target,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)
+    {
+        var coordinator=services.GetService<SqlDirectSalesCoordinator>();if(coordinator is null)return Result("TechnicalFailure");
+        var result=await coordinator.RecoverByKeyAsync(operation,target,request.IdempotencyKey,ct);
+        return result.Code=="Success" && result.Order is not null && result.Version is not null ? Ok(new {order=DerivedResult(result.Order,result.Version,true),originalRequest=result.OriginalRequest}) : Result(result.Code);
+    }
     public async Task<IActionResult> Shipment(string id,ShipmentRequest request,bool recovery,CancellationToken ct)
     {
         var coordinator=services.GetService<SqlShipmentCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
