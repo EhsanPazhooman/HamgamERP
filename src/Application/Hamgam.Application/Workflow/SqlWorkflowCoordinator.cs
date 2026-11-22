@@ -18,6 +18,7 @@ public interface IWorkflowAuthorizer { ValueTask<bool> IsAllowedAsync(IEffective
 public sealed record WorkflowResult(string Code,object? Value=null,bool Replayed=false);
 public sealed record ApprovalPolicyChange(string Action,long ExpectedRevision,bool Required,string Key);
 public sealed record ApprovalRevocation(string DecisionId,string Key);
+public sealed record WorkflowRecovery(string Operation,string Key);
 public sealed record ApprovalDecision(string Action,string Target,string ExpectedVersion,string ContextIdentity,string Decision,string Key,ApprovalProposal? Proposal=null);
 public sealed record ApprovalApplicabilityRequest(string Action,string Target,ApprovalProposal? Proposal);
 
@@ -65,12 +66,31 @@ public sealed class SqlWorkflowCoordinator(SalesOrderPersistenceContext db,IEffe
             await db.SaveChangesAsync(ct);committing=true;await tx.CommitAsync(ct);return new("Success",view);
         } catch(OperationCanceledException) when(!committing){throw;} catch(Exception){return new(committing?"UnknownOutcome":"TechnicalFailure");} finally {db.ChangeTracker.Clear();}
     }
+    // Recover only the original outcome bound to the authenticated actor and key.
+    // The caller need not retain or resend the original business proposal.
+    public async Task<WorkflowResult> RecoverByKeyAsync(WorkflowRecovery command,CancellationToken ct=default)
+    {
+        if(command is null || string.IsNullOrWhiteSpace(command.Key) || command.Key.Length>200)return new("InvalidInput");
+        var permission=command.Operation switch {"WF-01"=>WorkflowPermission.RecordDecision,"WF-02"=>WorkflowPermission.RevokeDecision,"CFG-04"=>WorkflowPermission.ManagePolicy,_=>(WorkflowPermission?)null};
+        if(permission is null)return new("InvalidInput");
+        var context=await Authorized(permission.Value,ct);if(context is null)return new("Unauthorized");
+        try {
+            var company=InternalIdentityKeyV1.Encode(context.Company!.Value);var key=JsonSerializer.SerializeToUtf8Bytes(new[]{context.Actor!.Value,command.Key});var hash=SHA256.HashData(key);
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            var prior=await db.WorkflowRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==company && x.Operation==command.Operation && x.KeyHash==hash,ct);
+            if(prior is null)return new("UnknownOutcome");
+            if(!prior.KeyBytes.SequenceEqual(key))return new("IdempotencyConflict");
+            var outcome=JsonSerializer.Deserialize<JsonElement>(prior.Outcome);if(outcome.ValueKind!=JsonValueKind.Object)return new("UnknownOutcome");
+            await tx.CommitAsync(ct);return new("Success",outcome,true);
+        } catch(OperationCanceledException){throw;} catch(Exception){return new("TechnicalFailure");}
+    }
     // Until an action-specific material-context adapter is available, a required
     // approval is unavailable rather than inferred from the target version.
     public async Task<WorkflowResult> ApplicabilityAsync(string action,string target,CancellationToken ct=default,ApprovalProposal? proposal=null)
     {
         var context=await Authorized(WorkflowPermission.ReadApplicability,ct);if(context is null)return new("Unauthorized");
-        if(!Supported(action) || string.IsNullOrWhiteSpace(target))return new("InvalidInput");
+        if(string.IsNullOrWhiteSpace(target))return new("InvalidInput");
+        if(!Supported(action))return new("Success",new {action,target,state="Unsupported",blockers=new[]{"Unsupported"}});
         try {
             var company=InternalIdentityKeyV1.Encode(context.Company!.Value);var id=InternalIdentityKeyV1.Encode(target);
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);

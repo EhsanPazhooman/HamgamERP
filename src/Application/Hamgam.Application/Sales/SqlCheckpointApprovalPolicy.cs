@@ -32,7 +32,9 @@ public sealed class SqlCheckpointApprovalPolicy : ISalesCommitPrerequisites, ICu
         await db.Database.UseTransactionAsync(transaction,ct);
         var key=InternalIdentityKeyV1.Encode(company.Value);
         var rows=await db.CheckpointApprovalPolicies.AsNoTracking().Where(x=>x.Company==key && x.Action==action).OrderBy(x=>x.Revision).ToArrayAsync(ct);
-        if(rows.Where((x,i)=>x.Revision!=i+1 || x.Actor.Length==0 || x.Requirement is not (0 or 1)).Any()) return false;
+        if(rows.Where((x,i)=>x.Revision!=i+1 || x.Actor.Length==0 || x.At==default || x.Requirement is not (0 or 1)).Any()) return false;
+        try { foreach(var row in rows) _=InternalIdentityKeyV1.Decode(row.Actor); }
+        catch(ArgumentException) { return false; }
         if(rows.Length==0 || rows[^1].Requirement==0)return true;
         ApprovalMaterialContext? material=null;byte[]? target=null;
         if(action=="SAL-04" && customer is not null && customer.Company==company) {

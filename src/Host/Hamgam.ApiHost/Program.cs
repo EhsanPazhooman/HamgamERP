@@ -221,6 +221,10 @@ if (args.Contains("--verify-database", StringComparer.Ordinal))
 if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnabled || planEnabled || destinationEnabled || departureEnabled || departureReadEnabled || reservationEnabled || deliveryEnabled || deliveryReadEnabled || orderReadEnabled)
 {
     app.UseRouting(); app.UseAuthentication();
+    app.Use(async (http,next) => {
+        if(http.Request.Path.StartsWithSegments("/candidate/workflow")) http.Response.Headers.CacheControl="no-store";
+        await next();
+    });
 #pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
     app.UseEndpoints(endpoints => {
         endpoints.MapGet("/candidate/checkpoint/capabilities",async (HttpContext http,KeycloakCustomerOrderSecurity security,CancellationToken ct) => {
@@ -275,6 +279,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             endpoints.MapGet("/candidate/workflow/policy/{action}",async (string action,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.ReadPolicyAsync(action,ct)));
             endpoints.MapPost("/candidate/workflow/policy",async (ApprovalPolicyChange command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.ChangePolicyAsync(command,false,ct)));
             endpoints.MapPost("/candidate/workflow/policy/recover",async (ApprovalPolicyChange command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.ChangePolicyAsync(command,true,ct)));
+            endpoints.MapPost("/candidate/workflow/recovery",async (WorkflowRecovery request,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.RecoverByKeyAsync(request,ct)));
             endpoints.MapPost("/candidate/workflow/decisions",async (ApprovalDecision command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.RecordAsync(command,false,ct)));
             endpoints.MapPost("/candidate/workflow/decisions/recover",async (ApprovalDecision command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.RecordAsync(command,true,ct)));
             endpoints.MapPost("/candidate/workflow/revocations",async (ApprovalRevocation command,SqlWorkflowCoordinator workflow,CancellationToken ct)=>WorkflowHttp(await workflow.RevokeAsync(command,false,ct)));
