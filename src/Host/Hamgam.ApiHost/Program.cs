@@ -1,3 +1,4 @@
+using Hamgam.Application.Visibility;
 using Hamgam.Application.Workflow;
 using Hamgam.Fulfillment.Persistence;
 using Hamgam.Inventory.Persistence;
@@ -39,6 +40,7 @@ builder.Services.AddSingleton<ICustomerOrderIdGenerator,CustomerOrderIdGenerator
 builder.Services.AddScoped(services => new CreateEmptyCustomerOrder(services.GetService<IEffectiveContextAccessor>(),services.GetService<ISalesCreateAuthorizer>(),
     services.GetRequiredService<ICustomerRelationshipStore>(),services.GetService<ICustomerOrderNumberIssuer>(),services.GetRequiredService<ICustomerOrderIdGenerator>(),services.GetService<ICustomerOrderStore>(),services.GetRequiredService<IProductStore>()));
 builder.Services.AddScoped<SqlCustomerOrderReader>();
+builder.Services.AddScoped(s=>new SqlSalesAttentionReader(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<ISalesDraftAuthorizer>(),s.GetRequiredService<ICustomerOrderReader>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped<ICustomerOrderReader>(services => services.GetRequiredService<SqlCustomerOrderReader>());
 builder.Services.AddScoped<ICustomerOrderReadMaterialSource>(services => services.GetRequiredService<SqlCustomerOrderReader>());
 builder.Services.AddScoped<IVersionedCustomerOrderReader,CustomerOrderMaterialReader>();
@@ -70,6 +72,7 @@ builder.Services.AddScoped<SqlSalesDraftReferenceValidator>();
 builder.Services.AddScoped<ISalesDraftReferenceValidator>(services => services.GetRequiredService<SqlSalesDraftReferenceValidator>());
 builder.Services.AddScoped<ISalesMaterialTransactionGuard>(services => services.GetRequiredService<SqlSalesDraftReferenceValidator>());
 builder.Services.AddScoped<SqlSalesDraftStore>();
+builder.Services.AddScoped(s=>new SqlSalesOrderAttentionReader(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<ISalesDraftAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped<SqlSalesDraftBinding>();
 if(builder.Environment.IsDevelopment())
 {
@@ -102,6 +105,7 @@ builder.Services.AddScoped<SqlFulfillmentPlanStore>();
 builder.Services.AddScoped<SqlFulfillmentCancellationReplay>();
 builder.Services.AddScoped<IFulfillmentCancellationReplay>(s=>s.GetRequiredService<SqlFulfillmentCancellationReplay>());
 builder.Services.AddScoped<SqlFulfillmentProgressReader>();
+builder.Services.AddScoped(s=>new SqlSalesExecutionAttentionReader(s.GetRequiredService<SqlFulfillmentProgressReader>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped<SqlShipmentCoordinator>();
 builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDestinationSnapshot>();
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
@@ -232,6 +236,9 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             try {
                 var context=await security.GetAsync(ct); if(context is null) return Results.Unauthorized();
                 var actions=new List<string>();
+                if(await security.CanReadSalesAttentionAsync(context,ct) && await security.CanReadCustomerOrdersAsync(context,ct)) actions.Add("visibility-sales-attention");
+                if(await security.CanReadSalesAttentionAsync(context,ct) && await ((ISalesDraftAuthorizer)security).CanReadAsync(context,ct)) actions.Add("visibility-sales-orders");
+                if(orderReadEnabled && reservationEnabled && departureReadEnabled && deliveryReadEnabled && await security.CanReadSalesAttentionAsync(context,ct) && await ((ISalesDraftAuthorizer)security).CanReadAsync(context,ct) && await ((IReservationAuthorizer)security).CanReadAsync(context,ct) && await ((IStockDepartureHistoryAuthorizer)security).CanReadAsync(context,ct) && await ((IDeliveryHistoryAuthorizer)security).CanReadAsync(context,ct)) actions.Add("visibility-sales-execution");
                 if(await security.IsAllowedAsync(context,WorkflowPermission.ReadPolicy,ct)) actions.Add("workflow-policy-read");
                 if(await security.IsAllowedAsync(context,WorkflowPermission.ManagePolicy,ct)) actions.Add("workflow-policy-manage");
                 if(await security.IsAllowedAsync(context,WorkflowPermission.ReadApplicability,ct)) actions.Add("workflow-applicability");
@@ -291,6 +298,9 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         }
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Create(request,ct)));
+        if(orderReadEnabled && reservationEnabled && departureReadEnabled && deliveryReadEnabled) endpoints.MapGet("/candidate/visibility/sales-orders/{id}/execution",async (HttpContext http,string id,SqlSalesExecutionAttentionReader reader,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";var result=await reader.ReadAsync(id,ct);return result.Code switch {"Success"=>Results.Ok(result.View),"Unauthorized"=>Results.StatusCode(403),"NotFound"=>Results.NotFound(new {code=result.Code}),"InvalidInput"=>Results.BadRequest(new {code=result.Code}),_=>Results.Json(new {code=result.Code},statusCode:503)};});
+        if(orderReadEnabled) endpoints.MapGet("/candidate/visibility/sales-orders",async (HttpContext http,SqlSalesOrderAttentionReader reader,string? state,int? limit,string? cursor,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";var result=await reader.ReadAsync(state ?? "all",limit ?? 25,cursor,ct);return result.Code switch {"Success"=>Results.Ok(result.View),"Unauthorized"=>Results.StatusCode(403),"InvalidInput"=>Results.BadRequest(new {code=result.Code}),_=>Results.Json(new {code=result.Code},statusCode:503)};});
+        if(orderReadEnabled) endpoints.MapGet("/candidate/visibility/sales-attention",async (HttpContext http,SqlSalesAttentionReader reader,string? kind,int? limit,string? cursor,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";var result=await reader.ReadAsync(kind ?? "all",limit ?? 25,cursor,ct);return result.Code switch {"Success"=>Results.Ok(result.View),"Unauthorized"=>Results.StatusCode(403),"InvalidInput"=>Results.BadRequest(new {code=result.Code}),_=>Results.Json(new {code=result.Code},statusCode:503)};});
         if(orderReadEnabled) endpoints.MapGet("/candidate/customer-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.CustomerAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
         if(orderReadEnabled) endpoints.MapGet("/candidate/sales-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.SalesAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
         if(orderReadEnabled) endpoints.MapGet("/candidate/checkpoint/sales-orders/{id}/finalization-readiness",async (HttpContext http,string id,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesFinalizationRead(id,ct)));
