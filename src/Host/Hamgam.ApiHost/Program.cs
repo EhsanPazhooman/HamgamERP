@@ -115,6 +115,7 @@ builder.Services.AddScoped(s=>new SqlSalesManagementAggregateReader(s.GetRequire
 builder.Services.AddScoped(s=>new SqlFulfillmentManagementAggregateReader(s.GetRequiredService<FulfillmentDbContext>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<IVisibilityAuthorizer>(),s.GetService<IFulfillmentProgressAuthorizer>(),s.GetService<IDeliveryHistoryAuthorizer>(),s.GetService<IShipmentAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
 builder.Services.AddScoped<SqlShipmentCoordinator>();
 builder.Services.AddScoped<SqlFulfillmentCreateRecovery>();
+builder.Services.AddScoped<SqlDeliveryKeyRecovery>();
 builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDestinationSnapshot>();
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
 builder.Services.AddScoped(s=>new SqlSalesTerminationCoordinator(s.GetRequiredService<SalesOrderPersistenceContext>(),s.GetRequiredService<SqlSalesDraftStore>(),s.GetRequiredService<ISalesTerminationCoverageReader>(),s.GetRequiredService<SqlCheckpointApprovalPolicy>(),s.GetRequiredService<IApprovalMaterialContextReader>(),s.GetService<IEffectiveContextAccessor>(),s.GetService<ISalesTerminationAuthorizer>(),s.GetService<TimeProvider>() ?? TimeProvider.System));
@@ -415,6 +416,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.Deliver(id,request,ct)));
         if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-delivery",async (HttpContext http,string id,DeliveryRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDelivery(id,request,ct)));
+        if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-delivery-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverDeliveryByKey(id,request,ct)));
         if(deliveryReadEnabled) endpoints.MapGet("/candidate/delivery-documents/{id}",async (HttpContext http,string id,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.ReadDocument(id,ct)));
     });

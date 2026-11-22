@@ -141,6 +141,11 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         var result=await service.ReadAsync(id,request.IdempotencyKey,ct);
         return result.Code=="Success" && result.Plan is not null && result.Version is not null ? Ok(new {plan=PlannedResult(result.Plan,new(result.Version)),originalRequest=result.OriginalRequest,replayed=true}) : Result(result.Code);
     }
+    public async Task<IActionResult> RecoverDeliveryByKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)
+    {
+        var service=services.GetService<SqlDeliveryKeyRecovery>();if(service is null)return Result("TechnicalFailure");var result=await service.ReadAsync(id,request.IdempotencyKey,ct);var delivery=result.Outcome?.Delivery;var document=result.Outcome?.Document;
+        return result.Code=="Success" && delivery is not null && document is not null && result.Outcome?.Version is not null ? Ok(new {deliveryId=delivery.Id.Value,documentId=document.Id.Value,number=document.Number.Value,fulfillmentId=delivery.Fulfillment.Value,actorId=delivery.Actor.Value,receiver=delivery.Receiver,occurredAt=delivery.Occurrence,version=result.Outcome.Version.OpaqueValue,lines=delivery.Lines.Select(x=>new {lineId=x.LineId.Value,salesOrderLineId=x.SalesOrderLineId,amount=x.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value}).ToArray(),originalRequest=result.OriginalRequest,replayed=true}):Result(result.Code);
+    }
     public async Task<IActionResult> Shipment(string id,ShipmentRequest request,bool recovery,CancellationToken ct)
     {
         var coordinator=services.GetService<SqlShipmentCoordinator>(); if(coordinator is null) return Result("TechnicalFailure");
