@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Hamgam.Application.Fulfillment;
 using Hamgam.Application.Party;
 using Hamgam.Application.Security;
+using Hamgam.Application.Workflow;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Persistence;
 using Hamgam.Sales.Domain;
@@ -22,7 +23,7 @@ public interface ISalesFinalizationAuthorizer { ValueTask<bool> CanCancelAsync(I
 public sealed record SalesFinalizationCommand(string OrderId,string ExpectedVersion,string Key,string Action,string? Reason);
 public sealed record SalesFinalizationView(string OrderId,string State,string ActorId,DateTimeOffset OccurredAt,string? Reason,string Version);
 public sealed record SalesFinalizationResult(string Code,SalesFinalizationView? Fact=null,bool Replayed=false);
-public sealed class SqlSalesFinalizationCoordinator(SalesOrderPersistenceContext db,SqlSalesDraftStore drafts,ISalesTerminationCoverageReader coverage,SqlCheckpointApprovalPolicy prerequisites,IEffectiveContextAccessor? contexts,ISalesFinalizationAuthorizer? authorization,TimeProvider clock)
+public sealed class SqlSalesFinalizationCoordinator(SalesOrderPersistenceContext db,SqlSalesDraftStore drafts,ISalesTerminationCoverageReader coverage,SqlCheckpointApprovalPolicy prerequisites,IApprovalMaterialContextReader approvalContexts,IEffectiveContextAccessor? contexts,ISalesFinalizationAuthorizer? authorization,TimeProvider clock)
 {
     public async Task<SalesFinalizationResult> ExecuteAsync(SalesFinalizationCommand command,bool recovery=false,CancellationToken ct=default)
     {
@@ -41,7 +42,7 @@ public sealed class SqlSalesFinalizationCoordinator(SalesOrderPersistenceContext
             var header=await db.DraftHeaders.SingleOrDefaultAsync(x=>x.Company==owner && x.Id==id,ct);if(header is null)return new("NotFound");if(header.State!=1 || header.Version is not {Length:8})return new("BusinessPrecondition");if(Convert.ToBase64String(header.Version)!=command.ExpectedVersion)return new("StaleConflict");
             var snapshot=(await drafts.ReadSavedAsync(context.Company,orderId,ct)).Order;if(snapshot?.Commitment is null || snapshot.Finalization is not null)return new("BusinessPrecondition");
             var terminated=await coverage.ReadAsync(sql,snapshot,ct);if(terminated is null)return new("TechnicalFailure");
-            if(!await prerequisites.IsEligibleAsync(sql,context.Company,command.Action=="cancel"?"SAL-14":"SAL-15",ct))return new("BusinessPrecondition");
+            if(!await prerequisites.IsEligibleAsync(sql,context.Company,command.Action=="cancel"?"SAL-14":"SAL-15",ct,readMaterial:token=>approvalContexts.ReadAsync(context.Company,command.Action=="cancel"?"SAL-14":"SAL-15",orderId.Value,token,new(null,null,null,command.Reason))))return new("BusinessPrecondition");
             var history=await plans.ReadPlanningHistoryAsync(sql,context.Company,orderId.Value,null,ct);if(history.Open.Count!=0 || (command.Action=="cancel" && history.Delivered.Count!=0))return new("BusinessPrecondition");
             var goods=snapshot.Commitment.Lines.Where(x=>x.ProductKind==CommittedProductKind.Good).ToArray();if(goods.Length!=snapshot.Commitment.Lines.Count || goods.Length!=terminated.Count)return new("TechnicalFailure");
             var quantities=goods.Select(line=> {var delivered=history.Delivered.SelectMany(x=>x.Lines).Where(x=>x.SalesOrderLineId==line.Id.Value).Select(x=>x.Quantity).ToArray();if(!terminated.TryGetValue(line.Id.Value,out var term) || term.Uom!=line.Quantity.Uom || delivered.Any(x=>x.Uom!=line.Quantity.Uom || x.Amount<=0))throw new InvalidOperationException("Inconsistent quantities.");var remaining=checked(line.Quantity.Amount-delivered.Sum(x=>x.Amount)-term.Amount);if(remaining<0)throw new InvalidOperationException("Negative remaining quantity.");return (Line:line,Remaining:remaining);}).ToArray();

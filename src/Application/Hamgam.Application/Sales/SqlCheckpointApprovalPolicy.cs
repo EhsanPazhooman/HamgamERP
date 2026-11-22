@@ -24,7 +24,7 @@ public sealed class SqlCheckpointApprovalPolicy : ISalesCommitPrerequisites, ICu
     public ValueTask<bool> IsSatisfiedAsync(IEffectiveContext context,CustomerOrder order,CancellationToken ct)
         => ValueTask.FromResult(context.Company is not null && context.Company==order.Company);
 
-    public async Task<bool> IsEligibleAsync(DbTransaction transaction,CompanyId company,string action,CancellationToken ct,CustomerOrder? customer=null,SalesOrderDraft? sales=null)
+    public async Task<bool> IsEligibleAsync(DbTransaction transaction,CompanyId company,string action,CancellationToken ct,CustomerOrder? customer=null,SalesOrderDraft? sales=null,Func<CancellationToken,Task<ApprovalMaterialContext?>>? readMaterial=null)
     {
         if(action is not ("SAL-04" or "SAL-10" or "SAL-13" or "SAL-14" or "SAL-15") || transaction.Connection is not SqlConnection connection ||
            connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable) return false;
@@ -45,6 +45,11 @@ public sealed class SqlCheckpointApprovalPolicy : ISalesCommitPrerequisites, ICu
             var header=await db.DraftHeaders.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==key && x.Id==target,ct);
             if(header?.Version is not {Length:8} || header.State!=0)return false;
             material=SqlApprovalMaterialContextReader.Sales(sales,Convert.ToBase64String(header.Version));
+        }
+        if(material is null && readMaterial is not null) {
+            material=await readMaterial(ct);
+            if(material is null || material.Action!=action)return false;
+            target=InternalIdentityKeyV1.Encode(material.Target);
         }
         if(material is null || target is null)return false;
         var facts=await db.WorkflowDecisions.AsNoTracking().Where(x=>x.Company==key && x.Action==action && x.Target==target).OrderByDescending(x=>x.Sequence).ToArrayAsync(ct);

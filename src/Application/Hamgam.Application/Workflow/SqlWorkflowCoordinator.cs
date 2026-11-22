@@ -18,7 +18,8 @@ public interface IWorkflowAuthorizer { ValueTask<bool> IsAllowedAsync(IEffective
 public sealed record WorkflowResult(string Code,object? Value=null,bool Replayed=false);
 public sealed record ApprovalPolicyChange(string Action,long ExpectedRevision,bool Required,string Key);
 public sealed record ApprovalRevocation(string DecisionId,string Key);
-public sealed record ApprovalDecision(string Action,string Target,string ExpectedVersion,string ContextIdentity,string Decision,string Key);
+public sealed record ApprovalDecision(string Action,string Target,string ExpectedVersion,string ContextIdentity,string Decision,string Key,ApprovalProposal? Proposal=null);
+public sealed record ApprovalApplicabilityRequest(string Action,string Target,ApprovalProposal? Proposal);
 
 // Configuration remains the existing CP-02 history. No client identity is accepted.
 public sealed class SqlWorkflowCoordinator(SalesOrderPersistenceContext db,IEffectiveContextAccessor? contexts,IWorkflowAuthorizer? authorization,IApprovalMaterialContextReader materials,TimeProvider clock)
@@ -66,19 +67,19 @@ public sealed class SqlWorkflowCoordinator(SalesOrderPersistenceContext db,IEffe
     }
     // Until an action-specific material-context adapter is available, a required
     // approval is unavailable rather than inferred from the target version.
-    public async Task<WorkflowResult> ApplicabilityAsync(string action,string target,CancellationToken ct=default)
+    public async Task<WorkflowResult> ApplicabilityAsync(string action,string target,CancellationToken ct=default,ApprovalProposal? proposal=null)
     {
         var context=await Authorized(WorkflowPermission.ReadApplicability,ct);if(context is null)return new("Unauthorized");
         if(!Supported(action) || string.IsNullOrWhiteSpace(target))return new("InvalidInput");
         try {
             var company=InternalIdentityKeyV1.Encode(context.Company!.Value);var id=InternalIdentityKeyV1.Encode(target);
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            var material=await materials.ReadAsync(context.Company,action,target,ct,proposal);
             byte[]? version=action=="SAL-04"
                 ? await db.Headers.AsNoTracking().Where(x=>x.Company==company && x.Id==id).Select(x=>x.Version).SingleOrDefaultAsync(ct)
                 : await db.DraftHeaders.AsNoTracking().Where(x=>x.Company==company && x.Id==id).Select(x=>x.Version).SingleOrDefaultAsync(ct);
             if(version is null)return new("NotFound");
             if(version.Length!=8)throw new InvalidOperationException("Invalid target version.");
-            var material=await materials.ReadAsync(context.Company,action,target,ct);
             var rows=await Policy(company,action,ct);var required=rows.Length>0 && rows[^1].Requirement==1;
             var state=required?"Unavailable":"NotRequired";
             if(required && material is not null) {
@@ -95,16 +96,16 @@ public sealed class SqlWorkflowCoordinator(SalesOrderPersistenceContext db,IEffe
     public async Task<WorkflowResult> RecordAsync(ApprovalDecision command,bool recovery=false,CancellationToken ct=default)
     {
         var context=await Authorized(WorkflowPermission.RecordDecision,ct);if(context is null)return new("Unauthorized");
-        if(command is null || command.Action is not ("SAL-04" or "SAL-10") || string.IsNullOrWhiteSpace(command.Target) || string.IsNullOrWhiteSpace(command.ExpectedVersion) || string.IsNullOrWhiteSpace(command.ContextIdentity) || command.Decision is not ("Approved" or "Rejected") || string.IsNullOrWhiteSpace(command.Key) || command.Key.Length>200)return new("InvalidInput");
+        if(command is null || !Supported(command.Action) || string.IsNullOrWhiteSpace(command.Target) || string.IsNullOrWhiteSpace(command.ExpectedVersion) || string.IsNullOrWhiteSpace(command.ContextIdentity) || command.Decision is not ("Approved" or "Rejected") || string.IsNullOrWhiteSpace(command.Key) || command.Key.Length>200)return new("InvalidInput");
         var committing=false;
         try {
             var company=InternalIdentityKeyV1.Encode(context.Company!.Value);var target=InternalIdentityKeyV1.Encode(command.Target);var key=JsonSerializer.SerializeToUtf8Bytes(new[]{context.Actor!.Value,command.Key});var hash=SHA256.HashData(key);
-            var request=JsonSerializer.SerializeToUtf8Bytes(new {command.Action,command.Target,command.ExpectedVersion,command.ContextIdentity,command.Decision});
+            var request=JsonSerializer.SerializeToUtf8Bytes(new {command.Action,command.Target,command.ExpectedVersion,command.ContextIdentity,command.Decision,command.Proposal});
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
             var prior=await db.WorkflowRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==company && x.Operation=="WF-01" && x.KeyHash==hash,ct);
             if(prior is not null)return !prior.KeyBytes.SequenceEqual(key) || !prior.RequestBytes.SequenceEqual(request)?new("IdempotencyConflict"):new("Success",JsonSerializer.Deserialize<JsonElement>(prior.Outcome),true);
             if(recovery)return new("UnknownOutcome");
-            var material=await materials.ReadAsync(context.Company,command.Action,command.Target,ct);if(material is null)return new("NotFound");
+            var material=await materials.ReadAsync(context.Company,command.Action,command.Target,ct,command.Proposal);if(material is null)return new("NotFound");
             var rows=await Policy(company,command.Action,ct);if(rows.Length==0 || rows[^1].Requirement!=1)return new("BusinessPrecondition");
             if(material.Version!=command.ExpectedVersion || material.Identity!=command.ContextIdentity)return new("StaleConflict");
             var previous=await db.WorkflowDecisions.AsNoTracking().Where(x=>x.Company==company && x.Action==command.Action && x.Target==target).OrderByDescending(x=>x.Sequence).FirstOrDefaultAsync(ct);
@@ -136,15 +137,17 @@ public sealed class SqlWorkflowCoordinator(SalesOrderPersistenceContext db,IEffe
             await db.SaveChangesAsync(ct);committing=true;await tx.CommitAsync(ct);return new("Success",view);
         } catch(OperationCanceledException) when(!committing){throw;} catch(ArgumentException) when(!committing){return new("InvalidInput");} catch(Exception){return new(committing?"UnknownOutcome":"TechnicalFailure");} finally {db.ChangeTracker.Clear();}
     }
-    public async Task<WorkflowResult> HistoryAsync(string action,string target,CancellationToken ct=default)
+    public async Task<WorkflowResult> HistoryAsync(string action,string target,CancellationToken ct=default,ApprovalProposal? proposal=null)
     {
         var context=await Authorized(WorkflowPermission.ReadHistory,ct);if(context is null)return new("Unauthorized");
         if(!Supported(action) || string.IsNullOrWhiteSpace(target))return new("InvalidInput");
         try {var company=InternalIdentityKeyV1.Encode(context.Company!.Value);var id=InternalIdentityKeyV1.Encode(target);
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            var material=await materials.ReadAsync(context.Company,action,target,ct,proposal);
             var facts=await db.WorkflowDecisions.AsNoTracking().Where(x=>x.Company==company && x.Action==action && x.Target==id).OrderBy(x=>x.Sequence).ToArrayAsync(ct);
             var revocations=await db.WorkflowRevocations.AsNoTracking().Where(x=>x.Company==company).ToArrayAsync(ct);
-            var view=facts.Select(x=>new {id=InternalIdentityKeyV1.Decode(x.Id),x.Sequence,decision=x.Decision==1?"Approved":"Rejected",contextIdentity=Convert.ToHexString(SHA256.HashData(x.Context)),actorId=InternalIdentityKeyV1.Decode(x.Actor),occurredAt=x.At,revocation=revocations.Where(r=>r.DecisionId.SequenceEqual(x.Id)).Select(r=>new {actorId=InternalIdentityKeyV1.Decode(r.Actor),occurredAt=r.At}).SingleOrDefault()}).ToArray();
+            var current=material is null?null:facts.LastOrDefault(x=>x.Context.SequenceEqual(material.Canonical));
+            var view=facts.Select(x=>new {id=InternalIdentityKeyV1.Decode(x.Id),x.Sequence,current=current is not null && x.Sequence==current.Sequence,decision=x.Decision==1?"Approved":"Rejected",contextIdentity=Convert.ToHexString(SHA256.HashData(x.Context)),actorId=InternalIdentityKeyV1.Decode(x.Actor),occurredAt=x.At,revocation=revocations.Where(r=>r.DecisionId.SequenceEqual(x.Id)).Select(r=>new {actorId=InternalIdentityKeyV1.Decode(r.Actor),occurredAt=r.At}).SingleOrDefault()}).ToArray();
             await tx.CommitAsync(ct);return new("Success",view);
         } catch(OperationCanceledException){throw;} catch(ArgumentException){return new("InvalidInput");} catch(Exception){return new("TechnicalFailure");}
     }

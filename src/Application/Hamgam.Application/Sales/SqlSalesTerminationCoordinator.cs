@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Hamgam.Application.Fulfillment;
 using Hamgam.Application.Party;
 using Hamgam.Application.Security;
+using Hamgam.Application.Workflow;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Persistence;
 using Hamgam.Sales.Domain;
@@ -23,7 +24,7 @@ public sealed record SalesTerminationCommand(string OrderId,string LineId,string
 public sealed record SalesTerminationView(string Id,string OrderId,string LineId,string ProductId,string Amount,string Uom,string Reason,string ActorId,DateTimeOffset OccurredAt,string SourceAction,string Version);
 public sealed record SalesTerminationResult(string Code,SalesTerminationView? Fact=null,bool Replayed=false);
 
-public sealed class SqlSalesTerminationCoordinator(SalesOrderPersistenceContext db,SqlSalesDraftStore drafts,ISalesTerminationCoverageReader coverage,SqlCheckpointApprovalPolicy prerequisites,IEffectiveContextAccessor? contexts,ISalesTerminationAuthorizer? authorization,TimeProvider clock)
+public sealed class SqlSalesTerminationCoordinator(SalesOrderPersistenceContext db,SqlSalesDraftStore drafts,ISalesTerminationCoverageReader coverage,SqlCheckpointApprovalPolicy prerequisites,IApprovalMaterialContextReader approvalContexts,IEffectiveContextAccessor? contexts,ISalesTerminationAuthorizer? authorization,TimeProvider clock)
 {
     public async Task<SalesTerminationResult> ExecuteAsync(SalesTerminationCommand command,bool recovery=false,CancellationToken ct=default)
     {
@@ -53,7 +54,7 @@ public sealed class SqlSalesTerminationCoordinator(SalesOrderPersistenceContext 
             var material=await drafts.ReadSavedAsync(context.Company,order,ct);var snapshot=material.Order;
             if(snapshot?.Commitment is null)return new("BusinessPrecondition");
             var terminated=await coverage.ReadAsync(sql,snapshot,ct);if(terminated is null)return new("TechnicalFailure");
-            if(!await prerequisites.IsEligibleAsync(sql,context.Company,"SAL-13",ct))return new("BusinessPrecondition");
+            if(!await prerequisites.IsEligibleAsync(sql,context.Company,"SAL-13",ct,readMaterial:token=>approvalContexts.ReadAsync(context.Company,"SAL-13",order.Value,token,new(command.LineId,command.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),command.Quantity.Uom.Value,command.Reason))))return new("BusinessPrecondition");
             var line=snapshot.Commitment.Lines.SingleOrDefault(x=>x.Id==lineId);
             if(line is null || line.ProductKind!=CommittedProductKind.Good || line.Quantity.Uom!=command.Quantity.Uom || !terminated.TryGetValue(lineId.Value,out var priorTerminated))return new("BusinessPrecondition");
             var history=await plans.ReadPlanningHistoryAsync(sql,context.Company,order.Value,null,ct);
