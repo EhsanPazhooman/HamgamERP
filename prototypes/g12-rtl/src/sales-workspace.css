@@ -1,0 +1,21 @@
+.sales-workspace__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: 1.5rem; }
+.sales-workspace__heading h2 { margin: .25rem 0; }
+.sales-workspace__heading p, .direct-sales__group p, .direct-sales__maintenance p { color: #637083; margin: .4rem 0 0; line-height: 1.8; }
+.sales-workspace__eyebrow { color: #526c8b; font-size: .78rem; font-weight: 700; }
+.sales-workspace__filters { display: flex; align-items: end; flex-wrap: wrap; gap: .8rem; padding: 1rem; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; }
+.sales-workspace__filters label, .sales-workspace__search, .direct-sales__fields label { display: grid; gap: .4rem; font-size: .87rem; font-weight: 600; }
+.sales-workspace__filters label { min-width: 155px; flex: 1; }
+.sales-workspace__search { margin: 1.25rem 0 .75rem; max-width: 340px; }
+.sales-workspace table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
+.sales-workspace th, .sales-workspace td { padding: .8rem; text-align: right; border-bottom: 1px solid #e8edf3; vertical-align: top; }
+.sales-workspace th { color: #526176; font-size: .82rem; background: #f8fafc; }
+.sales-workspace td button { margin: .15rem; }
+.direct-sales fieldset { border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem; }
+.direct-sales legend { font-weight: 700; padding: 0 .5rem; }
+.direct-sales__group { margin-bottom: 1.3rem; }
+.direct-sales__group h3 { font-size: .95rem; margin: 0 0 .6rem; }
+.direct-sales__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .9rem; margin: .8rem 0; }
+.direct-sales__maintenance { border-top: 1px solid #e2e8f0; margin-top: 1.25rem; padding-top: 1rem; }
+.direct-sales__maintenance summary { cursor: pointer; font-weight: 700; }
+.direct-sales__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+@media (max-width: 640px) { .sales-workspace__filters { align-items: stretch; } .sales-workspace__filters label { min-width: 100%; } .sales-workspace { overflow-x: auto; } }

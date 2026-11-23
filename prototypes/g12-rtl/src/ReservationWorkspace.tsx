@@ -96,9 +96,9 @@ export function ReservationWorkspace({send}:{send:Transport}) {
       {permissions.has('reservation-release') && <><button type="button" onClick={()=>submit('release')}>آزادسازی مقدار واردشده</button>{reservation && <button type="button" onClick={()=>setAmount(reservation.remaining.amount)}>انتخاب کل باقیمانده</button>}</>}
       {canRead && <><button type="button" onClick={()=>void read(`/candidate/checkpoint/reservations/${encodeURIComponent(id)}`,'reservation')}>مشاهده رزرو</button><label>شناسه کالا<input dir="ltr" value={good} onChange={e=>setGood(e.target.value)} /></label><button type="button" onClick={()=>void read(`/candidate/checkpoint/warehouses/${encodeURIComponent(warehouse)}/goods/${encodeURIComponent(good)}/reservations`,'stock')}>مشاهده موجودی و رزروها</button></>}
     </fieldset>
-    {(canRead || canPolicy) && <fieldset disabled={disabled}><legend>سیاست رزرو</legend><button type="button" onClick={()=>void read('/candidate/checkpoint/reservation-policy','policy')}>مشاهده سیاست و تاریخچه</button>
+    {(canRead || canPolicy) && <details><summary>سیاست رزرو و تاریخچه</summary><fieldset disabled={disabled}><legend>سیاست رزرو</legend><button type="button" onClick={()=>void read('/candidate/checkpoint/reservation-policy','policy')}>مشاهده سیاست و تاریخچه</button>
       {canPolicy && <><label>نسخه سیاست<input dir="ltr" value={revision} onChange={e=>setRevision(e.target.value)} /></label><label>سیاست<select value={policy} onChange={e=>setPolicy(e.target.value)}><option value="Optional">اختیاری</option><option value="Required">الزامی</option></select></label><button type="button" onClick={()=>submit('policy')}>ثبت سیاست</button></>}
-    </fieldset>}
+    </fieldset></details>}
     {uncertain && <div role="alert">نتیجه درخواست نامشخص است. <button id="reservation-recovery" type="button" disabled={busy || (!pending.current && !durable.current)} onClick={()=>durable.current?void executeReservation('recover'):pending.current && void execute(pending.current,true)}>بازیابی نتیجه</button></div>}
     {message && <p role="status">{message}</p>}
     {reservation && <ReservationDetails value={reservation} />}

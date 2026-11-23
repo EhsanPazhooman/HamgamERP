@@ -1,0 +1,25 @@
+.management-workspace { display: grid; gap: 1.25rem; }
+.management-header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+.management-header h2 { margin: .3rem 0; }
+.management-header p, .management-context p { color: #637286; line-height: 1.9; margin: .35rem 0 0; }
+.management-eyebrow { color: #177b78; font-size: .8rem; font-weight: 700; }
+.management-tabs { display: flex; gap: .35rem; overflow-x: auto; border-bottom: 1px solid #e2e8f0; }
+.management-tabs button { white-space: nowrap; background: transparent; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: #627186; padding: .75rem 1rem; }
+.management-tabs button[aria-current='page'] { color: #116e6b; border-bottom-color: #16827d; font-weight: 700; }
+.management-panel[hidden] { display: none; }
+.management-panel > section { margin-block: 1rem; }
+.management-context { background: #f4f8f8; border: 1px solid #dcebea; border-radius: .75rem; padding: 1rem; margin-bottom: 1rem; }
+.management-context h3 { margin: 0; }
+.policy-workspace { display: grid; gap: 1rem; }
+.policy-workspace h2, .policy-workspace h3 { margin: 0; }
+.policy-intro { color: #637286; line-height: 1.9; margin: 0; }
+.policy-controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+.policy-controls label { flex: 1 1 15rem; }
+.policy-current { border: 1px solid #dcebea; border-radius: .75rem; background: #f4f8f8; padding: 1rem; }
+.policy-current p { margin: .5rem 0 0; }
+.policy-history { padding: 1rem; border: 1px solid #e2e8f0; border-radius: .75rem; }
+.policy-history summary { cursor: pointer; font-weight: 700; }
+.policy-history li { padding-block: .4rem; line-height: 1.8; }
+.policy-workspace fieldset { display: grid; gap: .8rem; border: 1px solid #e2e8f0; border-radius: .75rem; padding: 1rem; }
+.policy-workspace fieldset button { justify-self: start; }
+@media (max-width: 640px) { .management-tabs button { padding-inline: .7rem; } }

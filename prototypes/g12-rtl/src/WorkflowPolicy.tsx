@@ -1,3 +1,5 @@
+import './management.css';
+import {BusinessTime} from './BusinessTime';
 import {useEffect,useRef,useState} from 'react';
 import {useWorkflow,type WorkflowPending,type StoredWorkflowPending} from './workflow';
 import {listPending,registerPending,resolvePending,clearResolved} from './PendingOperationRegistryV2';
@@ -22,10 +24,13 @@ export function WorkflowPolicy({send}:{send:Send}) {
       else{setUncertain(true);workflow?.setUncertain('workflow-policy');setNotice('نتیجه نامشخص است؛ ابتدا نتیجه اصلی را بازیابی کنید.');}}
     catch{setUncertain(true);workflow?.setUncertain('workflow-policy');setNotice('نتیجه نامشخص است؛ ابتدا نتیجه اصلی را بازیابی کنید.');}finally{setBusy(false);}}
   if(!uncertain && !grants.has('workflow-policy-read') && !grants.has('workflow-policy-manage'))return null;
-  return <section dir="rtl" aria-label="سیاست تأیید"><h2>سیاست پیش‌نیاز تأیید</h2><label>عملیات<select disabled={busy || uncertain} value={action} onChange={e=>{setAction(e.target.value);setPolicy(null);}}><option value="SAL-04">پذیرش سفارش مشتری</option><option value="SAL-10">تعهد فروش</option><option value="SAL-13">خاتمه تعهد</option><option value="SAL-14">لغو سفارش فروش</option><option value="SAL-15">بستن سفارش فروش</option></select></label>
-    {grants.has('workflow-policy-read') && <button type="button" disabled={busy || uncertain} onClick={()=>void read()}>خواندن سیاست و تاریخچه</button>}
-    {policy && <><p>نسخه {policy.revision} · پیش‌نیازها: {policy.prerequisites.length?policy.prerequisites.join('، '):'ندارد'}</p><ol>{policy.history.map(h=><li key={h.revision}>نسخه {h.revision}: {(h.previousPrerequisites ?? []).join('، ') || 'ندارد'} ← {(h.prerequisites ?? []).join('، ') || 'ندارد'} · عامل <bdi>{h.actorId}</bdi> · زمان <bdi>{h.occurredAt}</bdi></li>)}</ol></>}
-    {policy && grants.has('workflow-policy-manage') && <fieldset disabled={busy || uncertain || !!workflow?.uncertain}><label>شناسه پیش‌نیاز تأیید، هر شناسه در یک خط<textarea dir="ltr" value={ids} onChange={e=>setIds(e.target.value)}/></label><label>کلید درخواست<input dir="ltr" value={key} onChange={e=>setKey(e.target.value)}/></label><button type="button" onClick={()=>void change(false)}>ثبت تغییر</button></fieldset>}
+  return <section dir="rtl" className="policy-workspace" aria-label="سیاست تأیید">
+    <div><h2>سیاست پیش‌نیاز تأیید</h2><p className="policy-intro">عملیات را انتخاب کنید تا سیاست جاری و تاریخچه تغییرات آن را ببینید. تغییر سیاست برای اقدامات آینده اعمال می‌شود.</p></div>
+    <div className="policy-controls"><label>عملیات<select disabled={busy || uncertain} value={action} onChange={e=>{setAction(e.target.value);setPolicy(null);}}><option value="SAL-04">پذیرش سفارش مشتری</option><option value="SAL-10">تعهد فروش</option><option value="SAL-13">خاتمه تعهد</option><option value="SAL-14">لغو سفارش فروش</option><option value="SAL-15">بستن سفارش فروش</option></select></label>
+    {grants.has('workflow-policy-read') && <button type="button" disabled={busy || uncertain} onClick={()=>void read()}>{busy?'در حال دریافت…':'نمایش سیاست'}</button>}</div>
+    {policy && <><div className="policy-current"><h3>سیاست جاری · نسخه {policy.revision}</h3><p>پیش‌نیازها: {policy.prerequisites.length?policy.prerequisites.join('، '):'ندارد'}</p></div>
+    <details className="policy-history"><summary>تاریخچه تغییرات ({policy.history.length})</summary>{policy.history.length?<ol>{policy.history.map(h=><li key={h.revision}>نسخه {h.revision}: {(h.previousPrerequisites ?? []).join('، ') || 'ندارد'} ← {(h.prerequisites ?? []).join('، ') || 'ندارد'} · عامل <bdi>{h.actorId}</bdi> · <BusinessTime value={h.occurredAt}/></li>)}</ol>:<p>تغییری ثبت نشده است.</p>}</details></>}
+    {policy && grants.has('workflow-policy-manage') && <details className="policy-history"><summary>تغییر سیاست</summary><p className="policy-intro">شناسه‌های معتبر و یکتا را وارد کنید؛ هر شناسه در یک خط.</p><fieldset disabled={busy || uncertain || !!workflow?.uncertain}><label>شناسه پیش‌نیاز تأیید<textarea dir="ltr" value={ids} onChange={e=>setIds(e.target.value)}/></label><label>کلید درخواست<input dir="ltr" value={key} onChange={e=>setKey(e.target.value)}/></label><button type="button" onClick={()=>void change(false)}>ثبت تغییر</button></fieldset></details>}
     {uncertain && <button id="workflow-policy-recovery" type="button" disabled={busy} onClick={()=>void change(true)}>بازیابی نتیجه تغییر</button>}{notice && <p role="status">{notice}</p>}
   </section>;
 }
