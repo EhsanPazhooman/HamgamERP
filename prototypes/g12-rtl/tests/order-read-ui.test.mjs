@@ -9,6 +9,15 @@ afterEach(()=>{cleanup();localStorage.clear();});
 const ref=(objectType,id)=>({companyId:'c',objectType,id});
 const customer={ref:ref('CustomerOrder','co'),version:'co-v',facts:{businessNumber:'CO',state:'Accepted',relationship:ref('CustomerRelationship','r'),lines:[]}};
 const sales={ref:ref('SalesOrder','so'),version:'so-v',facts:{businessNumber:'SO',state:'Draft',source:ref('CustomerOrder','co'),relationship:ref('CustomerRelationship','r'),lines:[]}};
+test('typed customer number search opens its owner detail',async()=>{
+  const calls=[];
+  render(React.createElement(App,{orderReads:{async customer(){return {kind:'success',value:customer};},async customerByNumber(number){calls.push(number);return {kind:'success',value:customer};},async sales(){throw Error('unexpected');}}}));
+  fireEvent.click(screen.getByRole('button',{name:'خواندن اطلاعات'}));
+  fireEvent.change(screen.getByLabelText('نوع مرجع'),{target:{value:'CustomerOrder'}});
+  fireEvent.change(screen.getByLabelText('شماره سفارش مشتری'),{target:{value:'CO'}});
+  fireEvent.click(screen.getByRole('button',{name:'جست‌وجو'}));
+  await screen.findByText('co-v');assert.deepEqual(calls,['CO']);assert.ok(screen.getByLabelText('نتیجهٔ سفارش مشتری'));
+});
 const journey=()=>fireEvent.click(screen.getByRole('button',{name:'مسیر سفارش'}));
 const lookup=()=>fireEvent.click(screen.getByRole('button',{name:'خواندن اطلاعات'}));
 const action=(value)=>fireEvent.change(screen.getByLabelText('انتخاب اقدام'),{target:{value}});

@@ -4,6 +4,15 @@ import {OrderReadClient} from '../.test-build/order-read-client.mjs';
 const ref=(objectType,id)=>({companyId:'c',objectType,id});
 const customer={ref:ref('CustomerOrder','co'),version:'v1',facts:{businessNumber:'CO',relationship:ref('CustomerRelationship','rel'),state:'Open',lines:[]}};
 const sales={ref:ref('SalesOrder','so'),version:'v2',facts:{businessNumber:'SO',relationship:ref('CustomerRelationship','rel'),source:ref('CustomerOrder','co'),state:'Draft',lines:[{lineId:'l',sourceLineId:'cl',productId:'p',quantity:{amount:'1.25',uom:'kg'}}]}};
+test('customer number lookup uses the owner route and validates the scoped detail',async()=>{
+  const issued={...customer,facts:{...customer.facts,businessNumber:'CO-000001'}};const paths=[];
+  const client=new OrderReadClient(async path=>{paths.push(path);return Response.json(issued);},'c');
+  assert.equal((await client.customerByNumber('co-۱')).kind,'success');
+  assert.match(paths[0],/^\/candidate\/customer-orders\/by-number\?number=/);assert.equal(paths[1],'/candidate/customer-orders/co');
+  const foreign=new OrderReadClient(async()=>Response.json({...issued,ref:{...issued.ref,companyId:'other'}}),'c');assert.equal((await foreign.customerByNumber('CO-1')).code,'TechnicalFailure');
+  const denied=new OrderReadClient(async()=>new Response('',{status:403}),'c');assert.equal((await denied.customerByNumber('CO-1')).code,'Forbidden');
+  const mismatch=new OrderReadClient(async path=>Response.json(path.includes('by-number')?issued:{...issued,facts:{...issued.facts,businessNumber:'CO-000002'}}),'c');assert.equal((await mismatch.customerByNumber('CO-1')).code,'TechnicalFailure');
+});
 test('read client validates scoped typed identities, facts and owner versions',async()=>{
   const seen=[]; const client=new OrderReadClient(async(path,init)=>{seen.push([path,init]); return Response.json(path.includes('customer-orders')?customer:sales);},'c');
   assert.equal((await client.customer('co')).value.version,'v1'); assert.equal((await client.sales('so')).value.facts.lines[0].quantity.amount,'1.25');

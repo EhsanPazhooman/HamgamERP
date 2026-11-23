@@ -12,6 +12,17 @@ export type DeliveryDocumentResult = {kind:'success';value:DeliveryDocumentFacts
 // it is never sent as proof of identity. No auth provider or production endpoint is chosen here.
 export class OrderReadClient {
   constructor(private readonly send:(path:string,init:RequestInit)=>Promise<Response>,private readonly expectedCompany:string) {}
+  async customerByNumber(number:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>> {
+    const query=number.trim(); if(!query || !this.expectedCompany) return {kind:'failure',code:'InvalidInput'};
+    try {
+      const response=await this.send(`/candidate/customer-orders/by-number?${new URLSearchParams({number:query})}`,{method:'GET',signal,cache:'no-store'});
+      if(!response.ok) return {kind:'failure',code:response.status===401?'Unauthorized':response.status===403?'Forbidden':response.status===404?'NotFound':response.status===400?'InvalidInput':'TechnicalFailure'};
+      const value=await response.json() as OrderView<CustomerOrderFacts>;
+      if(!value || value.ref?.companyId!==this.expectedCompany || value.ref.objectType!=='CustomerOrder' || !value.ref.id || typeof value.facts?.businessNumber!=='string' || !value.facts.businessNumber) return {kind:'failure',code:'TechnicalFailure'};
+      const verified=await this.customer(value.ref.id,signal);
+      return verified.kind==='success' && verified.value.facts.businessNumber!==value.facts.businessNumber ? {kind:'failure',code:'TechnicalFailure'} : verified;
+    } catch(e) { if(signal?.aborted) throw e; return {kind:'failure',code:'TechnicalFailure'}; }
+  }
   private async get<T>(path:string,id:string,type:'CustomerOrder'|'SalesOrder',signal?:AbortSignal):Promise<OrderReadResult<T>> {
     if(!id || !this.expectedCompany) return {kind:'failure',code:'InvalidInput'};
     try {

@@ -34,7 +34,7 @@ function CheckpointApp() {
       const data=await response.json() as {companyId?:unknown};
       if(typeof data.companyId!=='string' || !data.companyId.trim()) return;
       const client=new OrderReadClient(send,data.companyId);
-      if(active) setReads({customer:client.customer.bind(client),sales:client.sales.bind(client),document:client.document.bind(client),commandTransport:send});
+      if(active) setReads({customer:client.customer.bind(client),customerByNumber:client.customerByNumber.bind(client),sales:client.sales.bind(client),document:client.document.bind(client),commandTransport:send});
     } catch { if(active)setLoginError('ورود به سامانه امکان‌پذیر نیست؛ تنظیمات سرویس هویت را بررسی کنید.'); } })();
     return ()=>{active=false;};
   },[authRevision]);

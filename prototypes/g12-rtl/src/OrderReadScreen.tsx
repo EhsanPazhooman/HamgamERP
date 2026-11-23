@@ -24,6 +24,7 @@ import {OrderReferenceSelector} from './OrderReferenceSelector';
 
 export interface OrderReadService {
   customer(id:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
+  customerByNumber?(number:string,signal?:AbortSignal):Promise<OrderReadResult<CustomerOrderFacts>>;
   sales(id:string,signal?:AbortSignal):Promise<OrderReadResult<SalesOrderFacts>>;
   document?(id:string,signal?:AbortSignal):Promise<DeliveryDocumentResult>;
   commands?:CheckpointCommandService;
@@ -38,6 +39,7 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
   const [page,setPage]=useState<'home'|'journey'|'sales'|'operations'|'warehouse'|'delivery'|'management'|'settings'|'lookup'>('home');
   const [collapsed,setCollapsed]=useState(false); const [menuOpen,setMenuOpen]=useState(false);
   const [customerId,setCustomerId]=useState(''); const [salesId,setSalesId]=useState('');
+  const [lookupType,setLookupType]=useState(''); const [businessNumber,setBusinessNumber]=useState('');
   const [documentId,setDocumentId]=useState(''); const [document,setDocument]=useState<DeliveryDocumentFacts|null>(null);
   const [customer,setCustomer]=useState<OrderView<CustomerOrderFacts>|null>(null);
   const [sales,setSales]=useState<OrderView<SalesOrderFacts>|null>(null);
@@ -59,6 +61,14 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
     void reads.sales(workflow.salesId,abort.signal).then(value=>{if(active && value.kind==='success'){setSales(value.value);setSalesId(value.value.ref.id);}}).catch(()=>{});
     return ()=>{active=false;abort.abort();};},[reads,workflow.salesId,workflow.salesVersion]);
   async function readCustomer(e:FormEvent) { e.preventDefault(); await loadCustomer(customerId); }
+  async function searchByNumber(e:FormEvent) {
+    e.preventDefault(); if(lookupType!=='CustomerOrder' || !reads.customerByNumber)return;
+    request.current?.abort(); const current=new AbortController();request.current=current;
+    setCustomer(null);setSales(null);setDocument(null);setError(null);setLoading(true);
+    try {const result=await reads.customerByNumber(businessNumber.trim(),current.signal);if(current.signal.aborted)return;
+      if(result.kind==='failure')setError(result.code);else {setCustomer(result.value);setCustomerId(result.value.ref.id);setWorkflow(old=>({companyId:old.companyId,customerId:result.value.ref.id,customerVersion:result.value.version}));}
+    } catch {if(!current.signal.aborted)setError('TechnicalFailure');} finally {if(!current.signal.aborted)setLoading(false);}
+  }
   async function loadCustomer(id:string) {
     request.current?.abort(); const current=new AbortController(); request.current=current;
     setCustomer(null);setSales(null);setError(null);setLoading(true);
@@ -107,7 +117,8 @@ export function OrderReadScreen({reads}:{reads:OrderReadService}) {
       <div hidden={page!=='management'} className="workspace-section">{reads.commandTransport && <ManagementStages send={reads.commandTransport} onDocument={id=>{setDocumentId(id);void loadDocument(id);setPage('lookup');}} />}</div>
       <div hidden={page!=='settings'} className="workspace-section">{reads.commandTransport && <WorkflowPolicy send={reads.commandTransport} />}{reads.commandTransport && <WorkflowDecisions send={reads.commandTransport} />}</div>
       <section hidden={page!=='journey'} className="card journey-panel" aria-label="مسیر سفارش"><p className="muted">هر اقدام به انتخاب و تأیید شما نیاز دارد؛ وضعیت و نتیجه از داده‌های ثبت‌شده دریافت می‌شود.</p><CheckpointCommands send={reads.commandTransport} commands={reads.commands ?? authorizedCommands} directDraft={directDraft} onDocument={id=>setDocumentId(id)} /></section>
-      <section hidden={page!=='lookup'} className="card primary lookup-panel" aria-label="خواندن سفارش‌ها"><p className="muted">برای انتخاب سفارش از فهرست مجاز استفاده کنید یا شناسهٔ مرجع را وارد کنید. جست‌وجوی فهرست به صفحهٔ خوانده‌شده محدود است.</p>
+      <section hidden={page!=='lookup'} className="card primary lookup-panel" aria-label="خواندن سفارش‌ها"><p className="muted">برای مشاهده اطلاعات، نوع و شماره را انتخاب کنید یا از فهرست سفارش‌های مجاز استفاده کنید.</p>
+        {reads.customerByNumber && <form onSubmit={searchByNumber} aria-label="جست‌وجوی شماره سند"><h2>جست‌وجو با شماره</h2><label htmlFor="business-type">نوع مرجع</label><select id="business-type" required value={lookupType} onChange={e=>setLookupType(e.target.value)}><option value="">انتخاب نوع</option><option value="CustomerOrder">سفارش مشتری</option></select><label htmlFor="business-number">شماره سفارش مشتری</label><div className="form-row"><input id="business-number" required dir="ltr" value={businessNumber} onChange={e=>setBusinessNumber(e.target.value)}/><button className="button" disabled={loading}>جست‌وجو</button></div><p className="hint">جست‌وجو در سفارش‌های مشتری شرکت جاری انجام می‌شود.</p></form>}
         {reads.commandTransport && <><h2>انتخاب سفارش بر اساس نوع</h2><OrderReferenceSelector send={reads.commandTransport} type="CustomerOrder" onSelect={item=>{setCustomerId(item.objectId);void loadCustomer(item.objectId);}}/><OrderReferenceSelector send={reads.commandTransport} type="SalesOrder" onSelect={item=>{setSalesId(item.objectId);void loadSales(item.objectId,true);}}/></>}
         <form onSubmit={readCustomer}><label htmlFor="read-customer-id">شناسهٔ سفارش مشتری</label><div className="form-row"><input id="read-customer-id" dir="ltr" value={customerId} onChange={e=>setCustomerId(e.target.value)} /><button className="button" disabled={loading}>خواندن سفارش مشتری</button></div></form>
         {loading && <p role="status">در حال خواندن اطلاعات…</p>}{error && <p role="alert">{messages[error]}</p>}
