@@ -5,6 +5,8 @@ import {WorkflowBlockers} from './WorkflowBlockers';
 import {OrderReadClient} from './order-read-client';
 import {usePendingSelection} from './usePendingSelection';
 import {planFingerprint,type PlanEvidence} from './planRecoveryEvidence';
+import {OrderReferenceSelector,type OrderReference} from './OrderReferenceSelector';
+import './journey.css';
 
 export type CheckpointAction = 'create'|'accept'|'derive'|'price'|'commit'|'plan'|'destination'|'depart'|'deliver';
 type Fields = {relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;reservationId:string;reservedAmount:string;reservations:ReadonlyArray<{id:string;amount:string}>;price:string;currency:string;version:string;key:string;context:string;locality:string;address:string;receiver:string;occurredAt:string};
@@ -27,6 +29,25 @@ export interface CheckpointCommandService {
 }
 const actions:ReadonlyArray<[CheckpointAction,string]>=[['create','ایجاد سفارش مشتری'],['accept','پذیرش سفارش مشتری'],['derive','ایجاد سفارش فروش مشتق'],['price','ثبت قیمت خط فروش'],['commit','ثبت تعهد فروش'],['plan','برنامه‌ریزی اجرا'],['destination','ثبت مقصد'],['depart','ثبت خروج کالا'],['deliver','ثبت تحویل موفق']];
 const fields:ReadonlyArray<[Exclude<keyof Fields,'reservations'>,string]>=[['relationship','رابطهٔ مشتری'],['customer','شناسهٔ سفارش مشتری'],['sales','شناسهٔ سفارش فروش'],['fulfillment','شناسهٔ اجرا'],['line','شناسهٔ خط'],['sourceLine','شناسهٔ خط فروش'],['product','شناسهٔ کالا'],['warehouse','شناسهٔ انبار'],['amount','مقدار'],['uom','واحد'],['reservationId','شناسهٔ رزرو'],['reservedAmount','مقدار مصرف رزرو'],['price','قیمت واحد'],['currency','ارز'],['version','نسخهٔ مورد انتظار'],['key','کلید فرمان'],['context','زمینهٔ مقصد'],['locality','شهر یا محدوده مقصد'],['address','نشانی کامل مقصد'],['receiver','دریافت‌کننده'],['occurredAt','زمان وقوع (ISO 8601)']];
+type FieldName=Exclude<keyof Fields,'reservations'>;
+const actionFields:Record<CheckpointAction,FieldName[]>={
+  create:['relationship','line','product','amount','uom','key'],
+  accept:['customer','version','key'],derive:['customer','version','key'],
+  price:['sales','sourceLine','price','currency','version','key'],commit:['sales','version','key'],
+  plan:['sales','warehouse','line','sourceLine','amount','uom','version','key'],
+  destination:['fulfillment','context','locality','address','version','key'],
+  depart:['fulfillment','warehouse','line','amount','uom','reservationId','reservedAmount','occurredAt','version','key'],
+  deliver:['fulfillment','receiver','occurredAt','version','key']
+};
+const actionHelp:Record<CheckpointAction,string>={
+  create:'سفارش مشتری را با رابطه و خط مورد نظر ثبت کنید. پذیرش در مرحله‌ای جداگانه انجام می‌شود.',
+  accept:'سفارش مشتری را بررسی و پذیرش کنید؛ این اقدام سفارش فروش ایجاد نمی‌کند.',
+  derive:'از سفارش مشتری پذیرفته‌شده، پیش‌نویس فروش ایجاد کنید. قیمت و تعهد جداگانه ثبت می‌شوند.',
+  price:'قیمت و ارز خط فروش را در پیش‌نویس ثبت کنید.',commit:'پیش از تعهد، خطوط، قیمت و موانع اعلام‌شده را بررسی کنید.',
+  plan:'برای تعهد فروش، اجرا و مقدار تخصیص را ثبت کنید. برنامه‌ریزی به معنی خروج کالا نیست.',
+  destination:'مقصد اجرای انتخاب‌شده را ثبت کنید.',depart:'مقدار خروج و در صورت نیاز، رزروهای مصرف‌شده را مشخص کنید.',
+  deliver:'پس از خروج کامل، دریافت‌کننده و زمان تحویل را ثبت کنید. ارسال جداگانه اختیاری است.'
+};
 const initial={...Object.fromEntries(fields.map(([name])=>[name,''])),reservations:[]} as unknown as Fields;
 function validDerivation(value:Record<string,unknown>,customer:string):boolean {
   const lines=value.lines;
@@ -163,9 +184,12 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
 
 export function CheckpointCommands({commands,onDocument,directDraft,send}:{commands?:CheckpointCommandService;onDocument?:(id:string)=>void;directDraft?:{id:string;version:string}|null;send?:(path:string,init:RequestInit)=>Promise<Response>}) {
   const workflow=useWorkflow();
+  const [action,setAction]=useState<CheckpointAction>('create'); const [review,setReview]=useState(false); const [reviewedValues,setReviewedValues]=useState('');
+  const [lookupGrants,setLookupGrants]=useState<Set<string>>(new Set()); const [lookupBusy,setLookupBusy]=useState(false); const [lookupError,setLookupError]=useState('');
   const [values,setValues]=useState<Fields>(initial); const [pending,setPending]=useState(false); const [result,setResult]=useState(''); const [uncertain,setUncertain]=useState(false);
   const pendingRef=useRef(false); const uncertainRef=useRef(false); const recoveryRequest=useRef<Fields|null>(null); const recoveryAction=useRef<'create'|'accept'|'derive'|'price'|'commit'|'plan'|'destination'|'depart'|'deliver'|null>(null);
   const durablePrice=useRef<StoredWorkflowPending|null>(null);const durableDestination=useRef<StoredWorkflowPending|null>(null);const durableCreate=useRef<StoredWorkflowPending|null>(null);const durableAccept=useRef<StoredWorkflowPending|null>(null);const durableDerive=useRef<StoredWorkflowPending|null>(null);const durableCommit=useRef<StoredWorkflowPending|null>(null);const durablePlan=useRef<StoredWorkflowPending|null>(null);const durableDeparture=useRef<StoredWorkflowPending|null>(null);const durableDelivery=useRef<StoredWorkflowPending|null>(null);const [scope,setScope]=useState<{companyId:string;actorId:string}|null>(null);
+  useEffect(()=>{if(!send)return;let active=true;void send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'}).then(r=>r.ok?r.json():null).then(v=>{if(active && Array.isArray(v?.actions))setLookupGrants(new Set(v.actions.filter((x:unknown):x is string=>typeof x==='string')));}).catch(()=>{});return ()=>{active=false;};},[send]);
   usePendingSelection(scope,['CO-create','CO-accept','DerivedSalesCreate','SalesCommit','StockDeparture','SuccessfulDelivery','FulfillmentDestination','SalesPrice'],saved=>{if(pendingRef.current)return false;durablePrice.current=saved.operation==='SalesPrice'?saved:null;durableDestination.current=saved.operation==='FulfillmentDestination'?saved:null;durableCreate.current=saved.operation==='CO-create'?saved:null;durableAccept.current=saved.operation==='CO-accept'?saved:null;durableDerive.current=saved.operation==='DerivedSalesCreate'?saved:null;durableCommit.current=saved.operation==='SalesCommit'?saved:null;durableDeparture.current=saved.operation==='StockDeparture'?saved:null;durableDelivery.current=saved.operation==='SuccessfulDelivery'?saved:null;recoveryAction.current=saved.operation==='SalesPrice'?'price':saved.operation==='FulfillmentDestination'?'destination':saved.operation==='CO-create'?'create':saved.operation==='CO-accept'?'accept':saved.operation==='DerivedSalesCreate'?'derive':saved.operation==='SalesCommit'?'commit':saved.operation==='StockDeparture'?'depart':'deliver';recoveryRequest.current=null;uncertainRef.current=true;setUncertain(true);workflow?.setUncertain('checkpoint');setResult('درخواست انتخاب شد؛ نتیجه اصلی را بازیابی کنید.');return true;},'checkpoint-recovery');
   useEffect(()=>{if(!send)return;let active=true;void send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'}).then(r=>r.ok?r.json():null).then(v=>{if(!active || typeof v?.companyId!=='string' || !v.companyId || typeof v?.actorId!=='string' || !v.actorId)return;setScope({companyId:v.companyId,actorId:v.actorId});try{const saved=listPending({companyId:v.companyId,actorId:v.actorId}).find(x=>x.operation==='CO-create' || x.operation==='CO-accept' || x.operation==='DerivedSalesCreate' || x.operation==='SalesCommit' || x.operation==='StockDeparture' || x.operation==='SuccessfulDelivery' || x.operation==='FulfillmentDestination' || x.operation==='SalesPrice');if(saved){if(saved.operation==='SalesPrice')durablePrice.current=saved;else if(saved.operation==='FulfillmentDestination')durableDestination.current=saved;else if(saved.operation==='CO-create')durableCreate.current=saved;else if(saved.operation==='CO-accept')durableAccept.current=saved;else if(saved.operation==='DerivedSalesCreate')durableDerive.current=saved;else if(saved.operation==='SalesCommit')durableCommit.current=saved;else if(saved.operation==='StockDeparture')durableDeparture.current=saved;else durableDelivery.current=saved;recoveryAction.current=saved.operation==='SalesPrice'?'price':saved.operation==='FulfillmentDestination'?'destination':saved.operation==='CO-create'?'create':saved.operation==='CO-accept'?'accept':saved.operation==='DerivedSalesCreate'?'derive':saved.operation==='SalesCommit'?'commit':saved.operation==='StockDeparture'?'depart':'deliver';uncertainRef.current=true;setUncertain(true);setResult('نتیجه سفارش پیشین را بازیابی کنید.');}}catch{workflow?.setUncertain('checkpoint');setResult('اطلاعات بازیابی قابل خواندن نیست.');}}).catch(()=>{});return ()=>{active=false;};},[send]);
   useEffect(()=>{if(directDraft && !uncertainRef.current && !pendingRef.current) setValues(current=>({...current,sales:directDraft.id,version:directDraft.version,customer:'',fulfillment:'',sourceLine:''}));},[directDraft]);
@@ -345,14 +369,48 @@ export function CheckpointCommands({commands,onDocument,directDraft,send}:{comma
     } catch { setResult('نتیجه بازیابی نامشخص است.'); }
     finally { pendingRef.current=false;setPending(false); }
   }
-  return <section aria-label="فرمان‌های مسیر سفارش تا تحویل"><h2>مسیر سفارش تا تحویل</h2>
-    <p>تا اتصال هویت معتبر، مجوزها و سرویس‌های مالک، عملیات غیرفعال است. شماره و نسخه را از نتیجهٔ معتبر سرور وارد کنید.</p>
-    {fields.map(([name,label])=><label key={name}>فرمان · {label}<input dir="ltr" disabled={pending} value={values[name]} onChange={e=>setValues({...values,[name]:e.target.value})} /></label>)}
-    <button type="button" disabled={pending || uncertain || !values.reservationId || !values.reservedAmount} onClick={()=>setValues(current=>({...current,reservations:[...current.reservations,{id:current.reservationId,amount:current.reservedAmount}],reservationId:'',reservedAmount:''}))}>افزودن رزرو دیگر</button>
-    {values.reservations.length>0 && <ul>{values.reservations.map((entry,index)=><li key={`${entry.id}-${index}`}>{entry.id} · {entry.amount} <button type="button" disabled={pending || uncertain} onClick={()=>setValues(current=>({...current,reservations:current.reservations.filter((_,i)=>i!==index)}))}>حذف</button></li>)}</ul>}
-    {send && commands?.enabled('accept') && <WorkflowBlockers send={send} action="SAL-04" target={values.customer} proposal={null} />}
-    {send && commands?.enabled('commit') && <WorkflowBlockers send={send} action="SAL-10" target={values.sales} proposal={null} />}
-    <div>{actions.map(([action,label])=><button type="button" key={action} disabled={!commands?.enabled(action) || pending || uncertain || pendingBlocks(action)} onClick={()=>void run(action)}>{label}</button>)}</div>
+  function chooseAction(next:CheckpointAction) {
+    setAction(next);setReview(false);
+    if(!workflow || uncertainRef.current || pendingRef.current)return;
+    const current=workflow.current;
+    setValues(old=>{
+      if((next==='accept' || next==='derive') && current.customerId) return {...old,customer:current.customerId,version:current.customerVersion ?? ''};
+      if((next==='price' || next==='commit' || next==='plan') && current.salesId) return {...old,sales:current.salesId,version:current.salesVersion ?? ''};
+      if((next==='destination' || next==='depart' || next==='deliver') && current.fulfillmentId) return {...old,fulfillment:current.fulfillmentId,version:current.fulfillmentVersion ?? '',warehouse:current.warehouseId ?? old.warehouse,line:current.lineId ?? old.line,uom:current.uom ?? old.uom};
+      return old;
+    });
+  }
+  async function selectOrder(item:OrderReference) {
+    if(!send || !scope || pending || uncertain || review || lookupBusy)return;
+    setLookupBusy(true);setLookupError('');
+    try {
+      const client=new OrderReadClient(send,scope.companyId);
+      const response=item.objectType==='CustomerOrder'?await client.customer(item.objectId):await client.sales(item.objectId);
+      if(response.kind!=='success' || response.value.ref.id!==item.objectId || response.value.ref.companyId!==scope.companyId) {setLookupError('خواندن نسخه جاری سفارش مجاز یا در دسترس نیست؛ انتخاب انجام نشد.');return;}
+      const version=response.value.version;
+      if(item.objectType==='CustomerOrder'){setValues(old=>({...old,customer:item.objectId,version}));workflow?.update({customerId:item.objectId,customerVersion:version});}
+      else {const source='source' in response.value.facts ? response.value.facts.source?.id : undefined;setValues(old=>({...old,customer:source ?? '',sales:item.objectId,version}));workflow?.update({customerId:source,customerVersion:undefined,salesId:item.objectId,salesVersion:version});}
+    } catch {setLookupError('خواندن نسخه جاری سفارش ممکن نیست؛ انتخاب انجام نشد.');} finally {setLookupBusy(false);}
+  }
+  const actionLabel=actions.find(([id])=>id===action)![1];
+  return <section aria-label="فرمان‌های مسیر سفارش تا تحویل" className="journey-workspace"><h2>مسیر سفارش تا تحویل</h2>
+    <p className="journey-intro">یک اقدام را انتخاب کنید. اطلاعات واردشده هنگام جابه‌جایی میان اقدامات حفظ می‌شود؛ هر ثبت نیاز به تأیید جداگانه دارد.</p>
+    <div className="journey-context" aria-label="مراجع انتخاب‌شده"><strong>مراجع جاری</strong><span>سفارش مشتری: {workflow?.current.customerId ? <bdi>{workflow.current.customerId}</bdi> : 'انتخاب نشده'}</span><span>سفارش فروش: {workflow?.current.salesId ? <bdi>{workflow.current.salesId}</bdi> : 'انتخاب نشده'}</span><span>اجرا: {workflow?.current.fulfillmentId ? <bdi>{workflow.current.fulfillmentId}</bdi> : 'انتخاب نشده'}</span><span>سند تحویل: {workflow?.current.documentId ? <bdi>{workflow.current.documentId}</bdi> : 'ثبت نشده یا انتخاب نشده'}</span></div>
+    <div className="journey-action-picker"><label htmlFor="journey-action">انتخاب اقدام</label><select id="journey-action" value={action} disabled={pending || lookupBusy} onChange={e=>chooseAction(e.target.value as CheckpointAction)}>{actions.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select><p>{actionHelp[action]}</p>{action!=='create' && <button type="button" disabled={pending || lookupBusy || uncertain || review || !workflow} onClick={()=>chooseAction(action)}>استفاده از مرجع جاری</button>}</div>
+    <div className="journey-form"><h3>{actionLabel}</h3><p>اطلاعات این اقدام را بررسی کنید. نسخه و مرجع باید از نتیجهٔ معتبر سرور باشند.</p>
+    {send && !review && !uncertain && (action==='accept' || action==='derive') && lookupGrants.has('visibility-sales-attention') && <OrderReferenceSelector send={send} type="CustomerOrder" onSelect={item=>void selectOrder(item)} />}
+    {send && !review && !uncertain && (action==='price' || action==='commit' || action==='plan') && lookupGrants.has('visibility-sales-orders') && <OrderReferenceSelector send={send} type="SalesOrder" onSelect={item=>void selectOrder(item)} />}
+    {lookupBusy && <p role="status">در حال خواندن سفارش و نسخهٔ جاری…</p>}{lookupError && <p role="alert">{lookupError}</p>}
+    <div className="journey-fields">
+    {fields.filter(([name])=>actionFields[action].includes(name)).map(([name,label])=><label key={name}>فرمان · {label}<input dir={name==='address'||name==='locality'||name==='context'||name==='receiver'?'auto':'ltr'} disabled={pending || review} value={values[name]} onChange={e=>setValues(current=>({...current,[name]:e.target.value}))} /></label>)}
+    </div>
+    {action==='depart' && <><button type="button" disabled={pending || uncertain || review || !values.reservationId || !values.reservedAmount} onClick={()=>setValues(current=>({...current,reservations:[...current.reservations,{id:current.reservationId,amount:current.reservedAmount}],reservationId:'',reservedAmount:''}))}>افزودن رزرو دیگر</button>
+    {values.reservations.length>0 && <ul>{values.reservations.map((entry,index)=><li key={`${entry.id}-${index}`}><bdi>{entry.id} · {entry.amount}</bdi> <button type="button" disabled={pending || uncertain || review} onClick={()=>setValues(current=>({...current,reservations:current.reservations.filter((_,i)=>i!==index)}))}>حذف</button></li>)}</ul>}</>}
+    {send && action==='accept' && commands?.enabled('accept') && <WorkflowBlockers send={send} action="SAL-04" target={values.customer} proposal={null} />}
+    {send && action==='commit' && commands?.enabled('commit') && <WorkflowBlockers send={send} action="SAL-10" target={values.sales} proposal={null} />}
+    {!commands?.enabled(action) && <p role="status">این اقدام در دسترسی فعلی در دسترس نیست.</p>}
+    {!review ? <button type="button" className="button" disabled={!commands?.enabled(action) || pending || uncertain || pendingBlocks(action)} onClick={()=>{setReviewedValues(JSON.stringify(values));setReview(true);}}>بازبینی {actionLabel}</button> : <div className="journey-confirm" role="group" aria-label="بازبینی و تأیید اقدام"><strong>تأیید {actionLabel}</strong><p>پیش از ثبت، مقادیر بالا و مرجع انتخاب‌شده را بررسی کنید.</p><button type="button" className="button" disabled={pending || uncertain || pendingBlocks(action)} onClick={()=>{setReview(false);if(reviewedValues!==JSON.stringify(values)){setResult('اطلاعات تغییر کرده است؛ لطفاً دوباره بازبینی کنید.');return;}void run(action);}}>تأیید و {actionLabel}</button> <button type="button" disabled={pending} onClick={()=>setReview(false)}>بازگشت به ویرایش</button></div>}
+    </div>
     {uncertain && <p role="alert">نتیجهٔ فرمان نامشخص است؛ ابتدا نتیجهٔ اصلی را بازیابی کنید.</p>}
     {uncertain && (recoveryRequest.current || durableCreate.current) && recoveryAction.current==='create' && (commands?.recoverCreate || durableCreate.current) && <button id="checkpoint-recovery" type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی نتیجهٔ ایجاد سفارش مشتری</button>}
     {uncertain && (recoveryRequest.current || durableAccept.current) && recoveryAction.current==='accept' && (commands?.recoverAccept || durableAccept.current) && <button id="checkpoint-recovery" type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی نتیجهٔ پذیرش سفارش مشتری</button>}

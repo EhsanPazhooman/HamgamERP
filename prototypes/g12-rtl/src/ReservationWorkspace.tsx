@@ -89,7 +89,7 @@ export function ReservationWorkspace({send}:{send:Transport}) {
     if(!window.confirm('تغییر سیاست رزرو تأیید شود؟'))return;void execute(item);
   }
   const disabled=busy || uncertain || !!workflow?.uncertain; const canRead=permissions.has('reservation-read'); const canPolicy=permissions.has('reservation-policy');
-  return <section dir="rtl" aria-label="رزرو موجودی"><h2>رزرو موجودی</h2><p>رزرو موجودی فیزیکی را کاهش نمی‌دهد. مقدارها عین مقادیر ثبت‌شده نمایش داده می‌شوند.</p>
+  return <section className="card" dir="rtl" aria-label="رزرو موجودی"><h2>رزرو موجودی</h2><p>رزرو موجودی فیزیکی را کاهش نمی‌دهد. برای پر کردن اطلاعات اجرا و خط، ابتدا خط مورد نظر را در پیشرفت اجرا انتخاب کنید.</p>
     <fieldset disabled={disabled}><legend>اطلاعات رزرو</legend>
       {[['شناسه اجرا',fulfillment,setFulfillment],['شناسه خط اجرا',line,setLine],['شناسه انبار',warehouse,setWarehouse],['شناسه رزرو',id,setId],['نسخه اجرا',fulfillmentVersion,setFulfillmentVersion],['نسخه رزرو',version,setVersion],['مقدار',amount,setAmount],['واحد',uom,setUom],['کلید درخواست',key,setKey],['زمان وقوع ISO 8601',occurredAt,setOccurredAt]].map(([label,value,setter])=><label key={label as string}>{label as string}<input dir="ltr" value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}
       {permissions.has('reservation-create') && <button type="button" onClick={()=>submit('create')}>ایجاد رزرو</button>}
@@ -102,7 +102,7 @@ export function ReservationWorkspace({send}:{send:Transport}) {
     {uncertain && <div role="alert">نتیجه درخواست نامشخص است. <button id="reservation-recovery" type="button" disabled={busy || (!pending.current && !durable.current)} onClick={()=>durable.current?void executeReservation('recover'):pending.current && void execute(pending.current,true)}>بازیابی نتیجه</button></div>}
     {message && <p role="status">{message}</p>}
     {reservation && <ReservationDetails value={reservation} />}
-    {stock && <section><h3>موجودی انبار</h3><dl className="facts"><div><dt>موجودی فیزیکی</dt><dd>{quantity(stock.onHand)}</dd></div><div><dt>رزرو فعال</dt><dd>{quantity(stock.activeReserved)}</dd></div><div><dt>قابل رزرو</dt><dd>{quantity(stock.reservable)}</dd></div></dl>{stock.reservations.map(x=><ReservationDetails key={x.id} value={x} />)}</section>}
+    {stock && <section><h3>موجودی انبار</h3><dl className="facts"><div><dt>موجودی فیزیکی</dt><dd>{quantity(stock.onHand)}</dd></div><div><dt>رزرو فعال</dt><dd>{quantity(stock.activeReserved)}</dd></div><div><dt>قابل رزرو</dt><dd>{quantity(stock.reservable)}</dd></div></dl>{stock.reservations.length===0 && <p>رزروی برای این کالا و انبار نمایش داده نشده است.</p>}{stock.reservations.map(x=><div key={x.id}><ReservationDetails value={x} />{permissions.has('reservation-release') && x.companyId===scope?.companyId && <button type="button" disabled={disabled} onClick={()=>{showReservation(x);setFulfillment(x.fulfillmentId);setFulfillmentVersion('');setLine(x.lineId);setWarehouse(x.warehouseId);setGood(x.goodId);}}>انتخاب این رزرو برای آزادسازی</button>}</div>)}</section>}
     {policyView && <section><h3>سیاست کنونی: {policyName(policyView.policy)}</h3><p>نسخه: <bdi>{policyView.revision}</bdi></p><h4>تاریخچه سیاست</h4>{policyView.history.length===0?<p>سیاست پیش‌فرض اختیاری است.</p>:<ol>{policyView.history.map(event=><li key={event.revision}>نسخه {event.revision}: {policyName(event.policy)} · عامل: <bdi>{event.actorId}</bdi> · زمان: <BusinessTime value={event.occurredAt}/></li>)}</ol>}</section>}
   </section>;
 }

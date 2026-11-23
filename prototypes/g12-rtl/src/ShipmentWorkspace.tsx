@@ -94,7 +94,7 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
     finally {lock.current=false;setBusy(false);}
   }
   if(!grants.has('shipment-record') && !grants.has('shipment-read'))return null;
-  return <section dir="rtl" aria-label="ارسال اختیاری"><h2>ارسال اختیاری</h2><p>ارسال، تحویل موفق یا خروج کالا نیست و برای تحویل الزامی نیست.</p>
+  return <section className="card" dir="rtl" aria-label="ارسال اختیاری"><h2>ارسال اختیاری</h2><p>ارسال، تحویل موفق یا خروج کالا نیست و برای تحویل الزامی نیست. برای انتخاب اجرا می‌توانید از فهرست عملیات استفاده کنید.</p>
     {grants.has('shipment-read') && <fieldset disabled={busy || !scope}><legend>خواندن ارسال</legend><label>شناسه اجرای مورد بررسی<input dir="ltr" value={id} onChange={e=>setId(e.target.value)} /></label><button type="button" disabled={!id} onClick={()=>void run('read')}>مشاهده ارسال</button>{(uncertain || workflow?.uncertain) && <p>خواندن وضعیت، نتیجه نامشخص فرمان را به‌تنهایی تأیید نمی‌کند.</p>}</fieldset>}
     {grants.has('shipment-record') && <details><summary>ثبت ارسال اختیاری</summary><fieldset disabled={busy || uncertain || !!workflow?.uncertain || !scope}><legend>ثبت ارسال</legend>
     {([['شناسه اجرا',id,setId],['نسخه اجرا',version,setVersion],['کلید درخواست',key,setKey],['شرح حرکت واقعی',movement,setMovement],['حامل (اختیاری)',carrier,setCarrier],['رهگیری (اختیاری)',tracking,setTracking],['مسیر (اختیاری)',route,setRoute],['زمان وقوع ISO 8601 با منطقه زمانی',occurredAt,setOccurredAt]] as const).map(([label,value,setter],index)=><label key={label}>{label}<input dir={index===3 || index===4 || index===6?'auto':'ltr'} value={value} onChange={e=>setter(e.target.value)} /></label>)}
