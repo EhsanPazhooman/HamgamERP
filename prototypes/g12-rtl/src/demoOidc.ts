@@ -1,10 +1,11 @@
 // Optional public-client browser login for an explicitly configured demo realm.
 // OIDC uses PKCE; the opt-in loopback Development login sends credentials to
-// the local Host only. Tokens remain in memory, and the Host enforces grants.
+// the local Host only. Local demo tokens use tab-scoped sessionStorage; OIDC tokens stay in memory. The Host enforces grants.
 type Settings={authority:string;clientId:string};
 type Metadata={issuer:string;authorization_endpoint:string;token_endpoint:string};
 type Pending={state:string;verifier:string;authority:string;redirectUri:string};
 const pendingKey='hamgam.demo.oidc.pending.v1';
+const localSessionKey='hamgam.demo.local.session.v1';
 let accessToken:string|null=null;
 let expiresAt=0;
 let initialization:Promise<boolean>|null=null;
@@ -29,6 +30,7 @@ export async function demoPasswordLogin(username:string,password:string):Promise
   const token=await response.json() as {access_token?:unknown;token_type?:unknown;expires_in?:unknown};
   if(typeof token.access_token!=='string' || !token.access_token || typeof token.token_type!=='string' || token.token_type.toLowerCase()!=='bearer' || typeof token.expires_in!=='number' || !Number.isFinite(token.expires_in) || token.expires_in<=0)throw Error('Invalid identity response');
   accessToken=token.access_token;expiresAt=Date.now()+Math.max(0,token.expires_in-10)*1000;
+  try {sessionStorage.setItem(localSessionKey,JSON.stringify({accessToken,expiresAt}));} catch {/* A blocked browser store leaves the session in memory. */}
 }
 export async function beginDemoLogin():Promise<void> {
   const config=await settings();const metadata=await discovery(config);const verifier=random(48),state=random(32),redirectUri=`${location.origin}/`;
@@ -50,5 +52,10 @@ async function finishLogin():Promise<boolean> {
   accessToken=token.access_token;expiresAt=Date.now()+Math.max(0,token.expires_in-10)*1000;return Date.now()<expiresAt;
 }
 export function finishDemoLogin():Promise<boolean> {initialization ??=finishLogin();return initialization;}
-export async function getDemoAccessToken():Promise<string|null> {await finishDemoLogin();return accessToken && Date.now()<expiresAt?accessToken:null;}
-export function clearDemoAccessToken():void {accessToken=null;expiresAt=0;sessionStorage.removeItem(pendingKey);}
+export async function getDemoAccessToken():Promise<string|null> {
+  await finishDemoLogin();
+  if(!accessToken && await demoLoginMode()==='local')try {const raw=sessionStorage.getItem(localSessionKey);if(raw){const saved=JSON.parse(raw) as {accessToken?:unknown;expiresAt?:unknown};if(typeof saved.accessToken==='string' && saved.accessToken && typeof saved.expiresAt==='number' && Number.isFinite(saved.expiresAt) && saved.expiresAt>Date.now()){accessToken=saved.accessToken;expiresAt=saved.expiresAt;}else sessionStorage.removeItem(localSessionKey);}}catch{/* An unreadable store must not establish a session. */}
+  if(accessToken && Date.now()<expiresAt)return accessToken;
+  accessToken=null;expiresAt=0;try{sessionStorage.removeItem(localSessionKey);}catch{}return null;
+}
+export function clearDemoAccessToken():void {accessToken=null;expiresAt=0;initialization=null;try{sessionStorage.removeItem(pendingKey);sessionStorage.removeItem(localSessionKey);}catch{}}

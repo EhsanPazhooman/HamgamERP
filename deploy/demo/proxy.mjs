@@ -12,7 +12,7 @@ const localMode=process.env.HAMGAM_DEMO_AUTH_MODE==='local';
 let config=localMode?{mode:'local'}:null;
 if(!localMode && authority && clientId){const u=new URL(authority);if(u.username || u.password || u.hash || u.search || u.protocol!=='https:' || clientId!=='hamgam-web')throw Error('OIDC requires an HTTPS authority and the hamgam-web client');config={authority:authority.replace(/\/$/,''),clientId};}
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../prototypes/g12-rtl/dist');
-const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/app.css',['app.css','text/css; charset=utf-8']]]);
+const files=new Map([['/',['index.html','text/html; charset=utf-8']],['/login',['index.html','text/html; charset=utf-8']],['/app',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/app.css',['app.css','text/css; charset=utf-8']]]);
 http.createServer(async(req,res)=>{
   const host=req.headers.host?.toLowerCase();if(host!==`127.0.0.1:${port}` && host!==`localhost:${port}`){res.writeHead(400).end();return;}
   let url;try{url=new URL(req.url ?? '/',`http://127.0.0.1:${port}`);}catch{res.writeHead(400).end();return;}

@@ -9,6 +9,12 @@ afterEach(()=>{cleanup();localStorage.clear();});
 const ref=(objectType,id)=>({companyId:'c',objectType,id});
 const customer={ref:ref('CustomerOrder','co'),version:'co-v',facts:{businessNumber:'CO',state:'Accepted',relationship:ref('CustomerRelationship','r'),lines:[]}};
 const sales={ref:ref('SalesOrder','so'),version:'so-v',facts:{businessNumber:'SO',state:'Draft',source:ref('CustomerOrder','co'),relationship:ref('CustomerRelationship','r'),lines:[]}};
+test('navigation exposes only workspaces supported by current capabilities',()=>{
+  render(React.createElement(App,{orderReads:{capabilities:['customer-read'],async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');}}}));
+  assert.ok(screen.getByRole('button',{name:'خواندن اطلاعات'}));
+  assert.equal(screen.queryByRole('button',{name:'مدیریت'}),null);
+  assert.equal(screen.queryByRole('button',{name:'مسیر سفارش'}),null);
+});
 test('typed customer number search opens its owner detail',async()=>{
   const calls=[];
   render(React.createElement(App,{orderReads:{async customer(){return {kind:'success',value:customer};},async customerByNumber(number){calls.push(number);return {kind:'success',value:customer};},async sales(){throw Error('unexpected');}}}));
@@ -29,6 +35,18 @@ test('journey preserves form input across actions and requires explicit confirma
   action('accept');action('create');assert.equal(screen.getByLabelText('فرمان · رابطهٔ مشتری').value,'relationship');
   fireEvent.click(screen.getByRole('button',{name:'بازبینی ایجاد سفارش مشتری'}));assert.equal(calls,0);
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'تأیید و ایجاد سفارش مشتری'})));assert.equal(calls,1);
+});
+test('successful action offers a user-selected continuation without executing it',async()=>{
+  const calls=[];const commands={enabled:()=>true,async execute(name){calls.push(name);return {kind:'success',body:{id:'co',number:'CO-1',version:'v1'}};}};
+  render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands}}));journey();
+  await submitAction('ایجاد سفارش مشتری');assert.ok(screen.getByText('نتیجه ثبت شد'));assert.ok(screen.getByText('CO-1'));
+  fireEvent.click(screen.getByRole('button',{name:'بررسی پذیرش سفارش مشتری'}));assert.deepEqual(calls,['create']);assert.equal(screen.getByLabelText('انتخاب اقدام').value,'accept');
+});
+test('delivery list opens the selected fulfillment without submitting a command',async()=>{
+  const calls=[];const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async commandTransport(path,init){calls.push([path,init.method]);if(path==='/candidate/checkpoint/capabilities')return Response.json({companyId:'c',actorId:'a',actions:['visibility-delivery-attention','deliver']});if(path.startsWith('/candidate/visibility/delivery?'))return Response.json({items:[{objectId:'fulfillment',number:'FUL-1',version:'v1',state:'InProgress',warehouseId:'warehouse',destinationReady:true,physicalComplete:true,departureHistoryKnown:true,lines:[],shipmentVisibility:'Available',shipmentId:null,delivery:null,blockers:[]}],nextCursor:null,hasMore:false,scanned:1,asOf:'2026-01-01T00:00:00Z'});return new Response('',{status:404});}};
+  render(React.createElement(App,{orderReads:reads}));fireEvent.click(screen.getByRole('button',{name:'تحویل و سند'}));
+  fireEvent.click(await screen.findByRole('button',{name:'خواندن فهرست'}));await screen.findByText('FUL-1');fireEvent.click(screen.getByRole('button',{name:'انتخاب برای مسیر تحویل'}));
+  assert.equal(screen.getByLabelText('انتخاب اقدام').value,'create');assert.match(screen.getByLabelText('مراجع انتخاب‌شده').textContent,/fulfillment/);assert.equal(calls.some(([,method])=>method==='POST'),false);
 });
 test('checkpoint actions remain disabled without authorized runtime bindings',()=>{
   render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');}}}));

@@ -277,6 +277,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
     });
 #pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
     app.UseEndpoints(endpoints => {
+        G12MasterReferenceLookups.Map(endpoints);
         endpoints.MapGet("/candidate/checkpoint/capabilities",async (HttpContext http,KeycloakCustomerOrderSecurity security,CancellationToken ct) => {
             http.Response.Headers.CacheControl="no-store";
             try {
@@ -304,7 +305,9 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                     if(await party.IsAllowedAsync(context,PartyOperation.ReactivateRelationship,ct)) actions.Add("relationship-reactivate"); }
                 if(deriveEnabled && await http.RequestServices.GetRequiredService<IDerivedOrderAuthorizer>().CanDeriveAsync(context,ct)) actions.Add("derive");
                 if(priceEnabled && await http.RequestServices.GetRequiredService<ISalesDraftAuthorizer>().CanMaintainAsync(context,ct)) actions.Add("price");
+                if(orderReadEnabled && await security.CanReadCustomerOrdersAsync(context,ct)) actions.Add("customer-read");
                 if(orderReadEnabled && await http.RequestServices.GetRequiredService<ISalesDraftAuthorizer>().CanReadAsync(context,ct)) actions.Add("sales-read");
+                if(deliveryReadEnabled && await ((IDeliveryHistoryAuthorizer)security).CanReadAsync(context,ct)) actions.Add("document-read");
                 if(commitEnabled && await http.RequestServices.GetRequiredService<ICommitSalesOrderAuthorizer>().CanCommitAsync(context,ct)) actions.Add("commit");
                 if(planEnabled && await http.RequestServices.GetRequiredService<IPlanFulfillmentAuthorizer>().CanPlanAsync(context,ct)) actions.Add("plan");
                 if(planEnabled && await http.RequestServices.GetRequiredService<ISalesTerminationAuthorizer>().CanTerminateAsync(context,ct)) actions.Add("sales-terminate");

@@ -32,6 +32,8 @@ The local-demo switch creates only an in-process Development security mapping fo
 
 The default application URL is `http://127.0.0.1:4173/`; Host liveness is `http://127.0.0.1:5088/health/live` and readiness is `http://127.0.0.1:5088/health/ready`. `-ApiPort` and `-WebPort` choose different loopback ports; any Keycloak redirect URI must match the chosen browser origin. The scripts build before startup, run both processes hidden, and store local process identity and logs under the ignored `.runtime` directory. Stop only terminates processes whose recorded PID, executable name and start time match. If startup reports a failed process, inspect the local logs and run Stop before retrying.
 
+The public page is `/`, sign-in is `/login`, and the authenticated workspace is `/app`. The gateway serves each path directly for refresh and browser history. Local demo tokens are held in tab-scoped session storage until expiry or logout; they are accessible to scripts running in that origin. OIDC tokens remain in memory and a full page reload requires signing in again. Application logout clears the local token but does not revoke an upstream Keycloak or externally provided identity session.
+
 Liveness means only that the process responds. Readiness checks configured owner bindings and migration state but does not prove Keycloak login, business rules, data coverage or an end-to-end workflow.
 
 ## Database and demo records

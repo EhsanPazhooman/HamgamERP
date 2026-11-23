@@ -48,6 +48,14 @@ const actionHelp:Record<CheckpointAction,string>={
   destination:'مقصد اجرای انتخاب‌شده را ثبت کنید.',depart:'مقدار خروج و در صورت نیاز، رزروهای مصرف‌شده را مشخص کنید.',
   deliver:'پس از خروج کامل، دریافت‌کننده و زمان تحویل را ثبت کنید. ارسال جداگانه اختیاری است.'
 };
+const suggestedAction:Partial<Record<CheckpointAction,CheckpointAction>>={create:'accept',accept:'derive',derive:'price',price:'commit',commit:'plan',plan:'destination'};
+const actionErrors:Record<string,string>={InvalidInput:'اطلاعات واردشده معتبر نیست؛ فیلدها را بررسی کنید.',BusinessPrecondition:'شرایط لازم برای این اقدام برقرار نیست. موانع نمایش‌داده‌شده را بررسی کنید.',BusinessRuleViolation:'این درخواست با شرایط سفارش سازگار نیست.',Unauthorized:'مجوز این اقدام در دسترس نیست.',NotFound:'مرجع مورد نظر یافت نشد.',StaleConflict:'اطلاعات تغییر کرده است؛ نسخه جاری را دوباره بخوانید و درخواست را بررسی کنید.',IdempotencyConflict:'این درخواست نیازمند بررسی و بازیابی نتیجه قبلی است.',TechnicalFailure:'ارتباط با خدمت در دسترس نیست.',UnknownOutcome:'نتیجه درخواست مشخص نیست؛ ابتدا نتیجه اصلی را بازیابی کنید.'};
+function JourneyResult({value}:{value:string}) {
+  let data:Record<string,unknown>|null=null;
+  try {const parsed:unknown=JSON.parse(value);if(parsed && typeof parsed==='object' && !Array.isArray(parsed))data=parsed as Record<string,unknown>;}catch{/* Most results are already user-facing messages. */}
+  if(!data){const failure=value.match(/^عملیات انجام نشد یا نتیجه قابل تأیید نیست: (.+)$/);return <p role="status" className="journey-result-message">{failure?(actionErrors[failure[1]] ?? value):value}</p>;}
+  return <div role="status" className="journey-result"><strong>نتیجه ثبت شد</strong>{typeof data.number==='string' && <p>شماره: <bdi dir="ltr">{data.number}</bdi></p>}<details><summary>جزئیات مرجع و نتیجه</summary><pre dir="auto">{value}</pre></details></div>;
+}
 const initial={...Object.fromEntries(fields.map(([name])=>[name,''])),reservations:[]} as unknown as Fields;
 function validDerivation(value:Record<string,unknown>,customer:string):boolean {
   const lines=value.lines;
@@ -182,9 +190,9 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
   }
 }
 
-export function CheckpointCommands({commands,onDocument,directDraft,send}:{commands?:CheckpointCommandService;onDocument?:(id:string)=>void;directDraft?:{id:string;version:string}|null;send?:(path:string,init:RequestInit)=>Promise<Response>}) {
+export function CheckpointCommands({commands,onDocument,onOpenDocument,directDraft,send}:{commands?:CheckpointCommandService;onDocument?:(id:string)=>void;onOpenDocument?:(id:string)=>void;directDraft?:{id:string;version:string}|null;send?:(path:string,init:RequestInit)=>Promise<Response>}) {
   const workflow=useWorkflow();
-  const [action,setAction]=useState<CheckpointAction>('create'); const [review,setReview]=useState(false); const [reviewedValues,setReviewedValues]=useState('');
+  const [action,setAction]=useState<CheckpointAction>('create'); const [review,setReview]=useState(false); const [reviewedValues,setReviewedValues]=useState(''); const [suggested,setSuggested]=useState<CheckpointAction|null>(null);
   const [lookupGrants,setLookupGrants]=useState<Set<string>>(new Set()); const [lookupBusy,setLookupBusy]=useState(false); const [lookupError,setLookupError]=useState('');
   const [sourceLines,setSourceLines]=useState<{orderId:string;version:string;lines:ReadonlyArray<{lineId:string;productId:string;quantity:{amount:string;uom:string}}> }|null>(null);
   const [values,setValues]=useState<Fields>(initial); const [pending,setPending]=useState(false); const [result,setResult]=useState(''); const [uncertain,setUncertain]=useState(false);
@@ -220,7 +228,7 @@ export function CheckpointCommands({commands,onDocument,directDraft,send}:{comma
   }
   async function run(action:CheckpointAction) {
     if(!commands?.enabled(action) || pendingRef.current || uncertainRef.current || pendingBlocks(action)) return;
-    pendingRef.current=true;setPending(true);setResult('');
+    pendingRef.current=true;setPending(true);setResult('');setSuggested(null);
     recoveryAction.current=action==='create' || action==='accept' || action==='derive' || action==='price' || action==='commit' || action==='plan' || action==='destination' || action==='depart' || action==='deliver'?action:null;
     recoveryRequest.current=recoveryAction.current?{...values}:null;
     try {
@@ -236,11 +244,11 @@ export function CheckpointCommands({commands,onDocument,directDraft,send}:{comma
       const outcome=await commands.execute(action,values);
       if(outcome.kind==='success') {
         const body=outcome.body;
-        if(action==='price' && durablePrice.current){await finishPrice(durablePrice.current);return;}
+        if(action==='price' && durablePrice.current){await finishPrice(durablePrice.current);setSuggested(suggestedAction[action] ?? null);return;}
         if(action==='destination' && durableDestination.current){await finishDestination(durableDestination.current);return;}
         if(action==='deliver' && durableDelivery.current){await finishDelivery(durableDelivery.current);return;}
         if(action==='depart' && durableDeparture.current){await finishDeparture(durableDeparture.current);return;}
-        if(action==='plan' && durablePlan.current){await finishPlan(durablePlan.current);return;}
+        if(action==='plan' && durablePlan.current){await finishPlan(durablePlan.current);setSuggested(suggestedAction[action] ?? null);return;}
         if(action==='accept' && durableAccept.current && ((body.acceptance as {actorId?:unknown}|undefined)?.actorId!==durableAccept.current.actorId || body.id!==durableAccept.current.target)){uncertainRef.current=true;setUncertain(true);workflow?.setUncertain('checkpoint');setResult('نتیجه پذیرش قابل تأیید نیست.');return;}
         if(action==='commit' && durableCommit.current && ((body.commitment as {actorId?:unknown}|undefined)?.actorId!==durableCommit.current.actorId || body.id!==durableCommit.current.target)){uncertainRef.current=true;setUncertain(true);workflow?.setUncertain('checkpoint');setResult('نتیجه تعهد قابل تأیید نیست.');return;}
         if(typeof body.version!=='string' || !body.version.trim() || (['create','derive','plan'].includes(action) && (typeof body.id!=='string' || !body.id.trim())) || (action==='deliver' && (typeof body.documentId!=='string' || !body.documentId.trim()))) { uncertainRef.current=true;setUncertain(true);workflow?.setUncertain('checkpoint');setResult('نتیجه قابل تأیید نیست؛ بازیابی لازم است.');return; }
@@ -257,7 +265,7 @@ export function CheckpointCommands({commands,onDocument,directDraft,send}:{comma
         if(action==='derive' && durableDerive.current){resolvePending(durableDerive.current,durableDerive.current.recordId);clearResolved(durableDerive.current,durableDerive.current.recordId);durableDerive.current=null;workflow?.setUncertain(null);}
         if(action==='commit' && durableCommit.current){resolvePending(durableCommit.current,durableCommit.current.recordId);clearResolved(durableCommit.current,durableCommit.current.recordId);durableCommit.current=null;workflow?.setUncertain(null);}
         recoveryRequest.current=null;recoveryAction.current=null;
-        setResult(JSON.stringify(body));
+        setResult(JSON.stringify(body));setSuggested(suggestedAction[action] ?? null);
       }
       else { if(outcome.code==='UnknownOutcome' || outcome.code==='TechnicalFailure' || ((action==='create' && durableCreate.current || action==='accept' && durableAccept.current || action==='derive' && durableDerive.current || action==='commit' && durableCommit.current || action==='plan' && durablePlan.current || action==='depart' && durableDeparture.current || action==='deliver' && durableDelivery.current || action==='destination' && durableDestination.current || action==='price' && durablePrice.current) && (outcome.code==='IdempotencyConflict' || outcome.code==='LegacyRecoveryUnavailable' || outcome.code==='InProgress'))){uncertainRef.current=true;setUncertain(true);workflow?.setUncertain('checkpoint');} else if(action==='create' && durableCreate.current || action==='accept' && durableAccept.current || action==='derive' && durableDerive.current || action==='commit' && durableCommit.current || action==='plan' && durablePlan.current || action==='depart' && durableDeparture.current || action==='deliver' && durableDelivery.current || action==='destination' && durableDestination.current || action==='price' && durablePrice.current){const saved=durableCreate.current ?? durableAccept.current ?? durableDerive.current ?? durableCommit.current ?? durablePlan.current ?? durableDeparture.current ?? durableDelivery.current ?? durableDestination.current ?? durablePrice.current;if(saved){resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);}durableCreate.current=null;durableAccept.current=null;durableDerive.current=null;durableCommit.current=null;durablePlan.current=null;durableDeparture.current=null;durableDelivery.current=null;durableDestination.current=null;durablePrice.current=null;workflow?.setUncertain(null);} setResult(`عملیات انجام نشد یا نتیجه قابل تأیید نیست: ${outcome.code}`); }
     } catch { uncertainRef.current=true;setUncertain(true);workflow?.setUncertain('checkpoint');setResult('نتیجه نامشخص است؛ تا بازیابی نتیجه فرمان دیگری ارسال نکنید.'); } finally { pendingRef.current=false;setPending(false); }
@@ -372,7 +380,7 @@ export function CheckpointCommands({commands,onDocument,directDraft,send}:{comma
     finally { pendingRef.current=false;setPending(false); }
   }
   function chooseAction(next:CheckpointAction) {
-    setAction(next);setReview(false);
+    setAction(next);setReview(false);setSuggested(null);
     if(!workflow || uncertainRef.current || pendingRef.current)return;
     const current=workflow.current;
     setValues(old=>{
@@ -424,6 +432,8 @@ export function CheckpointCommands({commands,onDocument,directDraft,send}:{comma
     {uncertain && (recoveryRequest.current || durableDestination.current) && recoveryAction.current==='destination' && (commands?.recoverDestination || durableDestination.current) && <button id="checkpoint-recovery" type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی مقصد</button>}
     {uncertain && (recoveryRequest.current || durableDeparture.current) && recoveryAction.current==='depart' && (commands?.recoverDeparture || durableDeparture.current) && <button id="checkpoint-recovery" type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی خروج کالا</button>}
     {uncertain && (recoveryRequest.current || durableDelivery.current) && recoveryAction.current==='deliver' && (commands?.recoverDelivery || durableDelivery.current) && <button id="checkpoint-recovery" type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی تحویل</button>}
-    {result && <pre role="status" dir="auto">{result}</pre>}
+    {result && <JourneyResult value={result}/>}
+    {suggested && !uncertain && commands?.enabled(suggested) && <div className="journey-next"><div><strong>ادامهٔ مسیر</strong><p>در صورت نیاز، اطلاعات اقدام بعدی را بررسی کنید. هیچ عملی به‌صورت خودکار ثبت نمی‌شود.</p></div><button type="button" disabled={pending} onClick={()=>chooseAction(suggested)}>بررسی {actions.find(([id])=>id===suggested)?.[1]}</button></div>}
+    {workflow?.current.documentId && onOpenDocument && !uncertain && <div className="journey-next"><div><strong>سند تحویل مرتبط</strong><p>جزئیات سند ثبت‌شده را مشاهده کنید.</p></div><button type="button" onClick={()=>onOpenDocument(workflow.current.documentId!)}>مشاهده سند تحویل</button></div>}
   </section>;
 }

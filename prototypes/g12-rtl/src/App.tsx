@@ -13,8 +13,8 @@ const labels: Record<DemoState, string> = {ready:'نمایش عادی',loading:'
 const phase = {unplanned:'بدون برنامه',planned:'برنامه‌ریزی‌شده','in-progress':'در حال اجرا',completed:'تکمیل‌شده'};
 const code = (text: string) => <bdi className="code" dir="ltr">{text}</bdi>;
 
-export function App(props: {client?: OperationalClient; demoControls?: DemoControls; company?: string; createIdempotencyKey?: () => string; orderReads?: OrderReadService} = {}) {
-  return props.orderReads ? <OrderReadScreen reads={props.orderReads} /> : <OperationalApp {...props} />;
+export function App(props: {client?: OperationalClient; demoControls?: DemoControls; company?: string; createIdempotencyKey?: () => string; orderReads?: OrderReadService; onLogout?:()=>void} = {}) {
+  return props.orderReads ? <OrderReadScreen reads={props.orderReads} onLogout={props.onLogout} /> : <OperationalApp {...props} />;
 }
 function OperationalApp({client: suppliedClient, demoControls, company = 'COMP-01', createIdempotencyKey}: {client?: OperationalClient; demoControls?: DemoControls; company?: string; createIdempotencyKey?: () => string}) {
   const fixture = useMemo(() => createFixtureClient(), []); const client = suppliedClient ?? fixture.client;
