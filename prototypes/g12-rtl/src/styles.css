@@ -13,3 +13,24 @@
 @media(max-width:850px){.product-shell .sidebar{visibility:hidden}.product-shell .sidebar.mobile-open{visibility:visible}}
 .heading-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.logout-button{border:1px solid #dce7e5;border-radius:9px;background:#fff;color:#47615f;padding:10px 14px;font-size:12px;font-weight:700}.logout-button:hover{background:#f2f8f6}.product-shell .sidebar{overflow-y:auto}.product-shell .home-link:focus-visible,.logout-button:focus-visible{outline:3px solid #e9a13d;outline-offset:3px}.product-shell .card table{font-variant-numeric:tabular-nums}.product-shell .card input:focus,.product-shell .card select:focus,.product-shell .card textarea:focus{border-color:#298a7c}.product-shell .empty{border:1px dashed #d8e5e3;border-radius:12px;padding:24px;background:#f9fcfb}.product-shell .alert,.product-shell [role=alert]{overflow-wrap:anywhere}.product-shell .button,.product-shell .secondary{transition:background .15s,box-shadow .15s}.product-shell .button:hover:not(:disabled){background:#125e58;box-shadow:0 4px 10px #176f6925}
 @media(max-width:540px){.heading-actions{width:100%;justify-content:space-between}.product-shell .topbar{gap:8px}.product-shell .company-context strong{max-width:115px}}
+
+/* Dashboard hierarchy and reusable workspace refinements. */
+.product-shell{--accent:#187568;--line:#e4ecea;--canvas:#f5f8f7}
+.product-shell .sidebar{background:linear-gradient(180deg,#123d3d 0%,#102f36 100%);box-shadow:-8px 0 28px #163b3a0d}
+.product-shell .sidebar nav button[aria-current=page]{background:#2c786e;box-shadow:inset -3px 0 #a3dbc8}
+.product-shell .topbar{box-shadow:0 1px 0 #dfeae7}
+.product-shell .heading{padding-bottom:22px;border-bottom:1px solid #e4ecea}
+.product-shell .heading h1{font-size:26px;font-weight:800}
+.home-view .welcome-panel{position:relative;overflow:hidden;min-height:220px;padding:34px 38px;background:linear-gradient(115deg,#e1f3ec 0%,#edf8f4 56%,#d8eee7 100%);border-color:#cfe8df}
+.home-view .welcome-panel>div:first-child{position:relative;z-index:1;max-width:610px}
+.home-view .welcome-panel h2{font-size:27px;color:#173f39;margin:10px 0}
+.home-view .welcome-panel p:not(.eyebrow){font-size:14px;line-height:2;color:#587771}
+.home-view .welcome-panel .button{margin-top:22px;min-height:44px}
+.welcome-emblem{display:grid;place-items:center;width:160px;height:160px;border:1px solid #c5e4d9;border-radius:50%;background:#ffffff70;color:#2e8272;box-shadow:0 0 0 24px #ffffff35}
+.welcome-emblem span{font-size:70px;line-height:1;font-weight:800}.welcome-emblem small{font-size:9px;letter-spacing:.14em;margin-top:-36px}
+.dashboard-heading{margin:34px 0 16px}.dashboard-heading .section-title{margin:6px 0;font-size:18px;color:#203c3a}.dashboard-heading p:not(.eyebrow){font-size:12px;color:#82918f;margin:0}
+.home-links{gap:16px}.home-link{min-height:150px;align-items:flex-start;padding:22px;border-radius:15px;box-shadow:0 4px 18px #173c3608}.home-link:hover{box-shadow:0 12px 25px #173c3610}.home-link-icon{width:46px;height:46px;font-size:22px}.home-link strong{font-size:14px;color:#23413e}.home-link small{font-size:12px;min-height:43px}.home-link-action{display:block;font-size:11px;font-weight:700;color:#267b6e;margin-top:10px}
+.dashboard-guide{display:flex;align-items:center;gap:24px;background:#fff;border:1px solid var(--line);border-radius:15px;margin-top:20px;padding:24px}.dashboard-guide h2{font-size:15px;margin:6px 0}.dashboard-guide p:not(.eyebrow){font-size:11px;color:#82918f;margin:0}.dashboard-guide ol{display:flex;flex:1;justify-content:space-evenly;list-style:none;padding:0;margin:0;gap:12px}.dashboard-guide li{font-size:11px;color:#5b7772;white-space:nowrap}.dashboard-guide li:before{content:'•';color:#65af9b;margin-inline-end:6px}.dashboard-guide-link{border:0;background:transparent;color:#24796c;font-weight:700;font-size:12px;white-space:nowrap}
+.product-shell .card{box-shadow:0 7px 26px #2349420a}.product-shell .card th{background:#f2f7f5;color:#4e6f69;font-weight:700}.product-shell .card tbody tr:hover{background:#f8fbfa}.product-shell .card input:not([type=checkbox]),.product-shell .card select,.product-shell .card textarea{background:#fcfefd;border-color:#d5e3df}.product-shell .badge{background:#e6f5ef;color:#237660}
+@media(max-width:850px){.dashboard-guide{align-items:flex-start;flex-direction:column}.dashboard-guide ol{flex-wrap:wrap;justify-content:flex-start}.welcome-emblem{width:125px;height:125px;flex:none}.welcome-emblem span{font-size:56px}}
+@media(max-width:540px){.home-view .welcome-panel{padding:25px;min-height:0}.home-view .welcome-panel h2{font-size:21px}.welcome-emblem{display:none}.home-link{min-height:112px}.home-link small{min-height:0}.dashboard-guide{padding:20px}.dashboard-guide ol{display:grid;grid-template-columns:1fr 1fr;width:100%}.dashboard-guide li{white-space:normal}}
