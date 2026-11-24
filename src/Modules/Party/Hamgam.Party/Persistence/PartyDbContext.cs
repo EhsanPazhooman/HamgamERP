@@ -29,6 +29,7 @@ public sealed class PartyDbContext(DbContextOptions<PartyDbContext> options) : D
         base.OnModelCreating(modelBuilder);
         modelBuilder.HasDefaultSchema("party");
         var relationship = modelBuilder.Entity<RelationshipRow>();
+        relationship.Property(x => x.DisplayName).HasMaxLength(200);
         relationship.ToTable("CustomerRelationships");
         relationship.HasKey(x => x.Id);
         relationship.Property(x => x.Id).HasField("_id").UsePropertyAccessMode(PropertyAccessMode.Field).HasColumnType("varbinary(258)").HasMaxLength(258).ValueGeneratedNever();

@@ -10,11 +10,13 @@ public sealed record WarehouseId
 }
 public sealed class Warehouse
 {
-    public Warehouse(WarehouseId id, CompanyId company)
+    public Warehouse(WarehouseId id, CompanyId company, string? displayName = null)
     {
         ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(company);
-        Id = id; Company = company;
+        if (displayName?.Length > 200) throw new ArgumentException("Display name is too long.", nameof(displayName));
+        Id = id; Company = company; DisplayName = displayName;
     }
     public WarehouseId Id { get; }
     public CompanyId Company { get; }
+    public string? DisplayName { get; }
 }

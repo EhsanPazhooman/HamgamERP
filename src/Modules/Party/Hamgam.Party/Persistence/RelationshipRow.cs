@@ -13,10 +13,11 @@ public sealed class RelationshipRow
     private byte[] _partyKey = null!;
     private byte[] _version = null!;
     private RelationshipRow() { }
-    public RelationshipRow(CustomerRelationshipId id, CompanyId company, PartyReference party)
+    public RelationshipRow(CustomerRelationshipId id, CompanyId company, PartyReference party, string? displayName = null)
     {
         ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(party);
         _id = InternalIdentityKeyV1.Encode(id.Value); _companyKey = InternalIdentityKeyV1.Encode(company.Value);
+        DisplayName = displayName;
         (PartyKind, _partyKey) = party switch
         {
             PartyReference.Person p => ((byte)1, InternalIdentityKeyV1.Encode(p.Id.Value)),
@@ -29,6 +30,7 @@ public sealed class RelationshipRow
     public byte PartyKind { get; private set; }
     public byte[] PartyKey => (byte[])_partyKey.Clone();
     public CustomerRelationshipState State { get; private set; } = CustomerRelationshipState.Active;
+    public string? DisplayName { get; private set; }
     public byte[] Version => (byte[])_version.Clone();
     internal void ChangeState(CustomerRelationshipState next) => State = next;
 }

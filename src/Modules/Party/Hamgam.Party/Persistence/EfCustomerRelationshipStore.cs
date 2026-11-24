@@ -81,7 +81,7 @@ public sealed class EfCustomerRelationshipStore(PartyDbContext db) : ICustomerRe
     {
         ArgumentNullException.ThrowIfNull(relationship);
         if (relationship.State != CustomerRelationshipState.Active || relationship.History.Count != 0) throw new ArgumentException("Only a new active relationship can be created.", nameof(relationship));
-        var row = new RelationshipRow(relationship.Id, relationship.Company, relationship.Party);
+        var row = new RelationshipRow(relationship.Id, relationship.Company, relationship.Party, relationship.DisplayName);
         db.Add(row);
         try { await db.SaveChangesAsync(cancellationToken); return CreateRelationshipStoreResult.Created; }
         catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })

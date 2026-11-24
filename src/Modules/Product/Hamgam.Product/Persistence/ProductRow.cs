@@ -15,9 +15,11 @@ public sealed class ProductRow
         _id = InternalIdentityKeyV1.Encode(product.Id.Value);
         _companyKey = InternalIdentityKeyV1.Encode(product.Company.Value);
         Kind = product.Kind;
+        DisplayName = product.DisplayName;
     }
     public byte[] Id => (byte[])_id.Clone();
     public byte[] CompanyKey => (byte[])_companyKey.Clone();
     public ProductKind Kind { get; private set; }
-    public Domain.Product ToDomain() => new(new ProductId(InternalIdentityKeyV1.Decode(_id)), new CompanyId(InternalIdentityKeyV1.Decode(_companyKey)), Kind);
+    public string? DisplayName { get; private set; }
+    public Domain.Product ToDomain() => new(new ProductId(InternalIdentityKeyV1.Decode(_id)), new CompanyId(InternalIdentityKeyV1.Decode(_companyKey)), Kind, DisplayName);
 }

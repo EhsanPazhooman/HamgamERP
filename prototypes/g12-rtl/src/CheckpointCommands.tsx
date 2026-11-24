@@ -8,6 +8,7 @@ import {planFingerprint,type PlanEvidence} from './planRecoveryEvidence';
 import {OrderReferenceSelector,type OrderReference} from './OrderReferenceSelector';
 import {MasterReferenceSelector} from './MasterReferenceSelector';
 import {RelationshipSelector} from './RelationshipSelector';
+import {UnitReferenceSelector} from './UnitReferenceSelector';
 import './journey.css';
 
 export type CheckpointAction = 'create'|'accept'|'derive'|'price'|'commit'|'plan'|'destination'|'depart'|'deliver';
@@ -413,7 +414,7 @@ export function CheckpointCommands({commands,onDocument,onOpenDocument,directDra
     {send && !review && !uncertain && (action==='accept' || action==='derive') && lookupGrants.has('visibility-sales-attention') && <OrderReferenceSelector send={send} type="CustomerOrder" onSelect={item=>void selectOrder(item)} />}
     {send && !review && !uncertain && (action==='price' || action==='commit' || action==='plan') && lookupGrants.has('visibility-sales-orders') && <OrderReferenceSelector send={send} type="SalesOrder" onSelect={item=>void selectOrder(item)} />}
     {lookupBusy && <p role="status">در حال خواندن سفارش و نسخهٔ جاری…</p>}{lookupError && <p role="alert">{lookupError}</p>}
-    {send && scope && action==='create' && <><RelationshipSelector send={send} companyId={scope.companyId} value={values.relationship} disabled={pending || review || uncertain} onSelect={id=>setValues(old=>({...old,relationship:id}))}/><MasterReferenceSelector send={send} companyId={scope.companyId} type="Product" value={values.product} disabled={pending || review || uncertain} onSelect={id=>setValues(old=>({...old,product:id}))}/></>}
+    {send && scope && action==='create' && <><RelationshipSelector send={send} companyId={scope.companyId} value={values.relationship} disabled={pending || review || uncertain} onSelect={id=>setValues(old=>({...old,relationship:id}))}/><MasterReferenceSelector send={send} companyId={scope.companyId} type="Product" value={values.product} disabled={pending || review || uncertain} onSelect={id=>setValues(old=>({...old,product:id,...(id!==old.product?{uom:''}:{})}))}/><UnitReferenceSelector send={send} productId={values.product} value={values.uom} disabled={pending || review || uncertain} onSelect={uom=>setValues(old=>({...old,uom}))}/></>}
     {send && scope && action==='plan' && <MasterReferenceSelector send={send} companyId={scope.companyId} type="Warehouse" value={values.warehouse} disabled={pending || review || uncertain} onSelect={id=>setValues(old=>({...old,warehouse:id}))}/>}
     {(action==='price' || action==='plan') && sourceLines?.orderId===values.sales && sourceLines.version===values.version && sourceLines.lines.length>0 && <label>انتخاب خط سفارش فروش<select value={values.sourceLine} disabled={pending || review} onChange={e=>{const line=sourceLines.lines.find(x=>x.lineId===e.target.value);setValues(old=>({...old,sourceLine:e.target.value,...(action==='plan' && line?{uom:line.quantity.uom}:{})}));}}><option value="">انتخاب کنید</option>{sourceLines.lines.map(line=><option key={line.lineId} value={line.lineId}>{line.productId} · {line.quantity.amount} {line.quantity.uom} · {line.lineId}</option>)}</select></label>}
     <div className="journey-fields">

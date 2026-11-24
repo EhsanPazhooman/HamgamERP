@@ -96,6 +96,10 @@ namespace Hamgam.Party.Persistence.Migrations
                         .HasMaxLength(258)
                         .HasColumnType("varbinary(258)");
 
+                    b.Property<string>("DisplayName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<byte[]>("PartyKey")
                         .IsRequired()
                         .HasMaxLength(258)

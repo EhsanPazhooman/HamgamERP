@@ -21,6 +21,6 @@ public static class PartyRowMapper
         if (facts.Any(x => !x.RelationshipId.SequenceEqual(row.Id))) throw new InvalidOperationException("History belongs to another relationship.");
         return CustomerRelationship.Restore(new(InternalIdentityKeyV1.Decode(row.Id)), party,
             new(InternalIdentityKeyV1.Decode(row.CompanyKey)), row.State,
-            facts.Select(x => new LifecycleChange(x.State, new ActorId(x.Actor), x.At)).ToArray());
+            facts.Select(x => new LifecycleChange(x.State, new ActorId(x.Actor), x.At)).ToArray(), row.DisplayName);
     }
 }

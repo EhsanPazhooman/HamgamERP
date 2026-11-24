@@ -33,7 +33,7 @@ public static class G12RelationshipReferences
             return Results.Ok(new { items = rows.Take(count).Select(x => new {
                 reference = new ResourceRef(context.Company.Value, "CustomerRelationship", x.Id.Value),
                 party = x.Party switch { PartyReference.Person p => new { type = "Person", id = p.Id.Value }, PartyReference.Company c => new { type = "Company", id = c.Id.Value }, _ => throw new InvalidOperationException() },
-                state = x.State.ToString()
+                state = x.State.ToString(), displayName = x.DisplayName
             }), hasMore = rows.Count > count });
         } catch (OperationCanceledException) { throw; } catch (Exception) { return Results.StatusCode(503); }
     }

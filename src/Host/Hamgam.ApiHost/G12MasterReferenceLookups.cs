@@ -29,7 +29,7 @@ public static class G12MasterReferenceLookups
                 var reader = new ProductApplicationService(services.GetService<IEffectiveContextAccessor>(), services.GetService<IMasterDataAuthorizer>(), store, new ProductIdGenerator());
                 var result = await reader.PageAsync(limit ?? 25, cursor, ct);
                 if (result.Code != MasterResultCode.Success || result.Value is null) return Error(result.Code);
-                return Results.Ok(new { items = result.Value.Items.Select(p => new { reference = new ResourceRef(p.Company.Value, "Product", p.Id.Value), kind = p.Kind.ToString() }), nextCursor = result.Value.NextCursor });
+                return Results.Ok(new { items = result.Value.Items.Select(p => new { reference = new ResourceRef(p.Company.Value, "Product", p.Id.Value), kind = p.Kind.ToString(), displayName = p.DisplayName }), nextCursor = result.Value.NextCursor });
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { return Results.StatusCode(503); }
@@ -46,7 +46,7 @@ public static class G12MasterReferenceLookups
                 var reader = new WarehouseApplicationService(services.GetService<IEffectiveContextAccessor>(), services.GetService<IMasterDataAuthorizer>(), store, new WarehouseIdGenerator());
                 var result = await reader.PageAsync(limit ?? 25, cursor, ct);
                 if (result.Code != MasterResultCode.Success || result.Value is null) return Error(result.Code);
-                return Results.Ok(new { items = result.Value.Items.Select(w => new { reference = new ResourceRef(w.Company.Value, "Warehouse", w.Id.Value) }), nextCursor = result.Value.NextCursor });
+                return Results.Ok(new { items = result.Value.Items.Select(w => new { reference = new ResourceRef(w.Company.Value, "Warehouse", w.Id.Value), displayName = w.DisplayName }), nextCursor = result.Value.NextCursor });
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { return Results.StatusCode(503); }

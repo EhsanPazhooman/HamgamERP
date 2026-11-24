@@ -278,6 +278,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
 #pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
     app.UseEndpoints(endpoints => {
         G12MasterReferenceLookups.Map(endpoints);
+        if(uomConfigured) endpoints.MapGet("/candidate/reference/units", DevelopmentUnitReferences.ReadAsync);
         endpoints.MapGet("/candidate/reference/customer-relationships",G12RelationshipReferences.ReadAsync);
         endpoints.MapGet("/candidate/checkpoint/capabilities",async (HttpContext http,KeycloakCustomerOrderSecurity security,CancellationToken ct) => {
             http.Response.Headers.CacheControl="no-store";

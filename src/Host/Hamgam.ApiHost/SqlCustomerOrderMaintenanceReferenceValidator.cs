@@ -27,6 +27,10 @@ public sealed class DevelopmentCustomerOrderUnitValidator : ICustomerOrderUnitRe
     private readonly string product,uom;
     private DevelopmentCustomerOrderUnitValidator(CompanyId company,string product,string uom) => (this.company,this.product,this.uom)=(company,product,uom);
 
+    // Exposes only the already-approved tuple; this is not a general unit catalog.
+    public string? UnitFor(CompanyId requestedCompany,string requestedProduct) =>
+        requestedCompany==company && StringComparer.Ordinal.Equals(product,requestedProduct) ? uom : null;
+
     public static bool TryLoad(IConfiguration config,bool development,out DevelopmentCustomerOrderUnitValidator? validator,out string diagnostic)
     {
         validator=null; diagnostic="Development UoM binding is disabled.";

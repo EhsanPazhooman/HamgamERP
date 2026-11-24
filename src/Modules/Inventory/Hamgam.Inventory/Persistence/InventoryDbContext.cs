@@ -23,6 +23,7 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
         base.OnModelCreating(modelBuilder);
         modelBuilder.HasDefaultSchema("inventory");
         var row = modelBuilder.Entity<WarehouseRow>();
+        row.Property(x => x.DisplayName).HasMaxLength(200);
         row.ToTable("Warehouses");
         row.HasKey(x => x.Id);
         row.Property(x => x.Id).HasField("_id").UsePropertyAccessMode(PropertyAccessMode.Field).HasColumnType("varbinary(258)").HasMaxLength(258).ValueGeneratedNever();

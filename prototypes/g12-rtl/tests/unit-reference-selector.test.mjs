@@ -1,0 +1,7 @@
+import {test,afterEach} from 'node:test';
+import assert from 'node:assert/strict';
+import {JSDOM} from 'jsdom';
+const dom=new JSDOM('<!doctype html><html><body></body></html>',{url:'http://localhost'});globalThis.window=dom.window;globalThis.document=dom.window.document;Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});globalThis.HTMLElement=dom.window.HTMLElement;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
+const React=(await import('react')).default;const {render,screen,fireEvent,cleanup}=await import('@testing-library/react');const {UnitReferenceSelector}=await import('../.test-build/UnitReferenceSelector.mjs');afterEach(cleanup);
+test('selects only the product-scoped unit returned by the owner',async()=>{let path='';let selected='';render(React.createElement(UnitReferenceSelector,{productId:'p',value:'',onSelect:x=>selected=x,send:async p=>{path=p;return Response.json({items:[{code:'EA',label:'عدد'}]});}}));await screen.findByRole('option',{name:'عدد (EA)'});fireEvent.change(screen.getByLabelText('واحد کالا'),{target:{value:'EA'}});assert.equal(selected,'EA');assert.equal(path,'/candidate/reference/units?productId=p');});
+test('unavailable units do not fabricate a choice',async()=>{render(React.createElement(UnitReferenceSelector,{productId:'p',value:'',onSelect:()=>assert.fail(),send:async()=>new Response('',{status:403})}));assert.match((await screen.findByRole('alert')).textContent,/در دسترس نیست/);assert.equal(screen.getByLabelText('واحد کالا').disabled,true);});

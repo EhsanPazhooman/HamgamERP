@@ -17,6 +17,7 @@ public sealed class ProductDbContext(DbContextOptions<ProductDbContext> options)
         var row = modelBuilder.Entity<ProductRow>();
         row.ToTable("Products", t => t.HasCheckConstraint("CK_Products_Kind", "[Kind] IN (1, 2)"));
         row.HasKey(x => x.Id);
+        row.Property(x => x.DisplayName).HasMaxLength(200);
         row.Property(x => x.Id).HasField("_id").UsePropertyAccessMode(PropertyAccessMode.Field).HasColumnType("varbinary(258)").HasMaxLength(258).ValueGeneratedNever();
         row.Property(x => x.CompanyKey).HasField("_companyKey").UsePropertyAccessMode(PropertyAccessMode.Field).HasColumnType("varbinary(258)").HasMaxLength(258).IsRequired();
         var comparer = new ValueComparer<byte[]>((a, b) => a != null && b != null && a.SequenceEqual(b), a => a.Aggregate(17, (h, b) => unchecked(h * 31 + b)), a => (byte[])a.Clone());
