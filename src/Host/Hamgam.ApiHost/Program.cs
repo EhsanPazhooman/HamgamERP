@@ -195,7 +195,7 @@ if(configured && demoSecurity is not null)
     builder.Services.AddSingleton<IActorCompanyResolver>(demoSecurity);
     builder.Services.AddSingleton<ICustomerOrderCommandPolicy>(demoSecurity);
     builder.Services.AddKeycloakCustomerOrderSecurity(new(builder.Configuration["CheckpointA:DevelopmentSecurity:Authority"]!,builder.Configuration["CheckpointA:DevelopmentSecurity:Audience"]!));
-    if(demoIssuer is not null) {builder.Services.AddSingleton(demoIssuer);builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(KeycloakReadAuthentication.Scheme,demoIssuer.Configure);builder.Services.AddScoped<IFulfillmentProgressAuthorizer,DemoFulfillmentReadAuthorizer>();}
+    if(demoIssuer is not null) {builder.Services.AddSingleton(demoIssuer);builder.Services.PostConfigure<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(KeycloakReadAuthentication.Scheme,demoIssuer.Configure);builder.Services.AddScoped<IFulfillmentProgressAuthorizer,DemoFulfillmentReadAuthorizer>();builder.Services.AddScoped<Hamgam.Application.Foundation.IMasterDataAuthorizer,DevelopmentDemoMasterReadAuthorizer>();}
     bool Has(Type type)=>builder.Services.Any(x=>x.ServiceType==type);
     // These contracts must be explicitly supplied by their owners. A configured
     // identity or grant is never evidence that a business transaction is safe.
