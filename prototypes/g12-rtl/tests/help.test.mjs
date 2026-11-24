@@ -1,0 +1,20 @@
+import {test,afterEach} from 'node:test';
+import assert from 'node:assert/strict';
+import {JSDOM} from 'jsdom';
+const dom=new JSDOM('<!doctype html><html lang="fa" dir="rtl"><body></body></html>',{url:'http://localhost/app'});
+globalThis.window=dom.window;globalThis.document=dom.window.document;Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});globalThis.HTMLElement=dom.window.HTMLElement;globalThis.IS_REACT_ACT_ENVIRONMENT=true;globalThis.localStorage=dom.window.localStorage;
+const React=(await import('react')).default;
+const {render,screen,fireEvent,cleanup}=await import('@testing-library/react');
+const {App}=await import('../.test-build/App.mjs');
+afterEach(()=>{cleanup();window.history.replaceState(null,'','/app');});
+test('contextual help opens the relevant chapter, searches the manual and clears its URL on leaving',()=>{
+  render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');}}}));
+  fireEvent.click(screen.getByRole('button',{name:'انبار و رزرو'}));
+  fireEvent.click(screen.getByRole('button',{name:'؟ راهنمای این بخش'}));
+  assert.equal(window.location.hash,'#help');
+  assert.match(screen.getByRole('article').textContent,/موجودی فیزیکی/);
+  fireEvent.change(screen.getByLabelText('جست‌وجو در راهنما'),{target:{value:'گذرواژه'}});
+  assert.match(screen.getByRole('article').textContent,/گذرواژه/);
+  fireEvent.click(screen.getByRole('button',{name:'خواندن اطلاعات'}));
+  assert.equal(window.location.hash,'');
+});
