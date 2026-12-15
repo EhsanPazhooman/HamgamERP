@@ -15,9 +15,20 @@ using Microsoft.EntityFrameworkCore.Storage;
 public sealed class CoordinatedCustomerOrderCreator(SqlCustomerOrderCreator sales, SalesOrderPersistenceContext transactionContext, ICustomerOrderUnitReferenceValidator? units = null, bool checkpointGoodOnly = false,IEffectiveContextAccessor? contexts=null) : IAtomicCustomerOrderCreator
 {
     public bool CheckpointGoodOnly => checkpointGoodOnly;
+    // Bound per request; not registered or routed until protocol activation is reviewed.
+    public IAtomicCustomerOrderCreator ForGuard(CustomerCreateExecutionGuard guard) => new GuardedAdapter(this,guard);
+    private sealed class GuardedAdapter(CoordinatedCustomerOrderCreator owner,CustomerCreateExecutionGuard guard) : IAtomicCustomerOrderCreator
+    {
+        public Task<AtomicOrderCreateResult> CreateAsync(CompanyId company,CustomerOrderId orderId,CustomerRelationshipReference relationship,IReadOnlyList<CustomerOrderLine> lines,string key,Func<CancellationToken,Task<bool>> validateOwnerReferences,CancellationToken ct=default)
+            => owner.CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,guard,ct);
+    }
     public async Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId orderId,
         CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
         Func<CancellationToken, Task<bool>> validateOwnerReferences, CancellationToken ct = default)
+        => await CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,null,ct);
+    private async Task<AtomicOrderCreateResult> CreateCoreAsync(CompanyId company, CustomerOrderId orderId,
+        CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
+        Func<CancellationToken, Task<bool>> validateOwnerReferences,CustomerCreateExecutionGuard? guard,CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(validateOwnerReferences);
         ArgumentNullException.ThrowIfNull(lines);
@@ -25,11 +36,13 @@ public sealed class CoordinatedCustomerOrderCreator(SqlCustomerOrderCreator sale
         var context=contexts is null?null:await contexts.GetAsync(ct);
         if(context?.Actor is null || context.Company!=company)return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         var snapshot = lines.ToArray();
-        return await sales.CreateWithActorAsync(company, orderId, relationship, snapshot, key,
-            async token => await new SqlCustomerOrderMaintenanceReferenceValidator(units).ValidateReferencesAsync(
+        async Task<bool> Validate(CancellationToken token) => await new SqlCustomerOrderMaintenanceReferenceValidator(units).ValidateReferencesAsync(
                 transactionContext.Database.CurrentTransaction?.GetDbTransaction() ?? throw new InvalidOperationException("A Sales transaction is required."),
                 company, relationship, snapshot, token,requireActive:checkpointGoodOnly,requireGood:checkpointGoodOnly)
-                && await validateOwnerReferences(token), context.Actor,ct);
+                && await validateOwnerReferences(token);
+        return guard is null
+            ? await sales.CreateWithActorAsync(company,orderId,relationship,snapshot,key,Validate,context.Actor,ct)
+            : await sales.CreateGuardedWithActorAsync(company,orderId,relationship,snapshot,key,Validate,context.Actor,guard,ct);
     }
 
     public static async Task<bool> PartyExistsWithinTransactionAsync(SalesOrderPersistenceContext salesContext,

@@ -16,3 +16,44 @@
 **/appsettings.Local.json
 **/appsettings.*.Local.json
 **/secrets*.json
+
+# Frontend build and dependencies
+**/node_modules/
+**/dist/
+**/.vite/
+
+# Generated artifacts
+/artifacts/
+/G07-code-review-bundle.zip
+/G07-spike-review-bundle.zip
+
+# Local demo runtime
+/deploy/demo/.runtime/
+
+# Local development configuration
+/src/Host/Hamgam.ApiHost/appsettings.Development.json
+
+# Database backup files
+*.bak
+*.mdf
+*.ldf
+
+
+# Local release configuration
+/deploy/release/environment.env
+/deploy/release/keycloak-settings.json
+
+# Database export files
+*.bacpac
+
+# Certificates and private key material
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Generated release packages
+/deploy/release/package.zip
+
+# Test coverage
+**/coverage/

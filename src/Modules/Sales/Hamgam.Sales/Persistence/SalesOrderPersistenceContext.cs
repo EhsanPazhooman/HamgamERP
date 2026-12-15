@@ -13,6 +13,8 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
     internal DbSet<SalesOrderLine> Lines => Set<SalesOrderLine>();
     internal DbSet<SalesNumberCounter> Counters => Set<SalesNumberCounter>();
     internal DbSet<SalesCreateRequest> Requests => Set<SalesCreateRequest>();
+    internal DbSet<CustomerCreateIntentRow> CustomerCreateIntents => Set<CustomerCreateIntentRow>();
+    internal DbSet<CustomerCreateEnvironmentRow> CustomerCreateEnvironments => Set<CustomerCreateEnvironmentRow>();
     internal DbSet<SalesAcceptanceRequest> AcceptanceRequests => Set<SalesAcceptanceRequest>();
     internal DbSet<SalesMaterialRequest> MaterialRequests => Set<SalesMaterialRequest>();
     internal DbSet<SalesOrderFact> Facts => Set<SalesOrderFact>();
@@ -62,6 +64,24 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         r.Property(x => x.OrderId).HasColumnType("varbinary(258)").IsRequired();
         r.Property(x => x.OriginalVersion).HasColumnType("binary(8)"); r.Property(x=>x.Actor).HasColumnType("varbinary(258)");
         r.HasOne<SalesOrderHeader>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+        var intent = model.Entity<CustomerCreateIntentRow>();
+        intent.ToTable("CustomerCreateIntents", t => {
+            t.HasCheckConstraint("CK_CustomerCreateIntents_State", "[State] IN (0,1,2)");
+            t.HasCheckConstraint("CK_CustomerCreateIntents_Generation", "[Generation] >= 0");
+            t.HasCheckConstraint("CK_CustomerCreateIntents_Evidence", "([State] IN (0,1) AND [RequestBytes] IS NOT NULL AND [BindingVersion] IS NOT NULL) OR [State] = 2");
+        });
+        intent.HasKey(x => new { x.Company, x.KeyHash });
+        intent.Property(x => x.Company).HasColumnType("varbinary(258)");
+        intent.Property(x => x.KeyHash).HasColumnType("binary(32)");
+        intent.Property(x => x.KeyBytes).HasColumnType("varbinary(max)").IsRequired();
+        intent.Property(x => x.Actor).HasColumnType("varbinary(258)").IsRequired();
+        intent.Property(x => x.RequestBytes).HasColumnType("varbinary(max)");
+        intent.Property(x => x.ReconciledBy).HasColumnType("varbinary(258)");
+        var environment = model.Entity<CustomerCreateEnvironmentRow>();
+        environment.ToTable("CustomerCreateEnvironment", t => t.HasCheckConstraint("CK_CustomerCreateEnvironment_Singleton", "[Id] = 1"));
+        environment.HasKey(x => x.Id);
+        environment.Property(x => x.Id).ValueGeneratedNever();
+        environment.Property(x => x.UpdatedBy).HasColumnType("varbinary(258)").IsRequired();
         var ar = model.Entity<SalesAcceptanceRequest>();
         ar.ToTable("CustomerOrderAcceptanceRequests"); ar.HasKey(x => new { x.Company, x.KeyHash });
         ar.Property(x => x.Company).HasColumnType("varbinary(258)"); ar.Property(x => x.KeyHash).HasColumnType("binary(32)");
@@ -195,6 +215,9 @@ internal sealed class SalesOrderHeader { public byte[] Id { get; set; } = []; pu
 internal sealed class SalesOrderLine { public byte[] OrderId { get; set; } = []; public int Position { get; set; } public byte[] LineId { get; set; } = []; public byte[] Product { get; set; } = []; public byte[] Uom { get; set; } = []; public byte[] QuantityBits { get; set; } = []; }
 internal sealed class SalesNumberCounter { public byte[] Company { get; set; } = []; public long LastNumber { get; set; } }
 internal sealed class SalesCreateRequest { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] OrderId { get; set; } = []; public byte[]? OriginalVersion { get; set; } public byte[]? Actor { get; set; } public DateTimeOffset CommittedAt { get; set; } }
+// State 0=prepared, 1=committed, 2=fenced. Not active until all writers are guarded.
+internal sealed class CustomerCreateIntentRow { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] Actor { get; set; } = []; public byte[]? RequestBytes { get; set; } public int? BindingVersion { get; set; } public Guid EnvironmentId { get; set; } public long Generation { get; set; } public int State { get; set; } public DateTimeOffset CreatedAt { get; set; } public DateTimeOffset? ReconciledAt { get; set; } public byte[]? ReconciledBy { get; set; } }
+internal sealed class CustomerCreateEnvironmentRow { public int Id { get; set; } public Guid Generation { get; set; } public bool Active { get; set; } public DateTimeOffset UpdatedAt { get; set; } public byte[] UpdatedBy { get; set; } = []; }
 internal sealed class SalesAcceptanceRequest { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] OrderId { get; set; } = []; public byte[] ResultVersion { get; set; } = []; public DateTimeOffset CommittedAt { get; set; } }
 internal sealed class SalesMaterialRequest { public byte[] Company { get; set; } = []; public int Action { get; set; } public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] Outcome { get; set; } = []; public string ResultVersion { get; set; } = ""; public DateTimeOffset CommittedAt { get; set; } public byte[]? Actor { get; set; } }
 internal sealed class SalesOrderFact { public long Id { get; set; } public byte[] OrderId { get; set; } = []; public int State { get; set; } public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } public string? Reason { get; set; } }

@@ -33,7 +33,9 @@ builder.Services.AddScoped<ICustomerRelationshipStore,EfCustomerRelationshipStor
 builder.Services.AddScoped<IProductStore,EfProductStore>();
 builder.Services.AddScoped<IWarehouseStore,EfWarehouseStore>();
 // Concrete services are available for controlled composition only; no writer contract or route is bound.
+builder.Services.AddScoped<ICustomerCreateEnvironmentAuthority>(services => new SqlCustomerCreateEnvironmentAuthority(services.GetRequiredService<SalesOrderPersistenceContext>(),Environment.GetEnvironmentVariable("HAMGAM_CUSTOMER_CREATE_ENVIRONMENT")));
 builder.Services.AddScoped<SqlCustomerOrderCreator>();
+builder.Services.AddScoped(s=>new CustomerCreateReconciliation(s.GetService<IEffectiveContextAccessor>(),s.GetService<ICustomerCreateReconciliationAuthorizer>(),s.GetRequiredService<SqlCustomerOrderCreator>()));
 builder.Services.AddScoped(services => new CoordinatedCustomerOrderCreator(services.GetRequiredService<SqlCustomerOrderCreator>(),services.GetRequiredService<SalesOrderPersistenceContext>(),
     services.GetService<ICustomerOrderUnitReferenceValidator>(),checkpointGoodOnly:builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var requested) && requested,contexts:services.GetService<IEffectiveContextAccessor>()));
 builder.Services.AddSingleton<ICustomerOrderIdGenerator,CustomerOrderIdGenerator>();
@@ -224,6 +226,7 @@ if(args.Contains("--initialize-demo-data",StringComparer.Ordinal)) {
     Environment.ExitCode=await DevelopmentDemoDataBootstrap.RunAsync(builder.Configuration,builder.Environment);return;
 }
 var app = builder.Build();
+var customerCreateIntentTestEnabled=builder.Environment.IsDevelopment() && createEnabled && string.Equals(builder.Configuration["CheckpointA:CustomerCreateIntent:TestOnlyEnabled"],"true",StringComparison.OrdinalIgnoreCase);
 if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentUom:Enabled"],out var uomRequested) && uomRequested && !uomConfigured)
     app.Logger.LogWarning("{Diagnostic}",uomDiagnostic);
 if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var demoRequested) && demoRequested && (!configured || (!createEnabled && !acceptEnabled && !deriveEnabled && !priceEnabled && !commitEnabled && !planEnabled && !destinationEnabled && !deliveryEnabled)))
@@ -386,6 +389,12 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(orderReadEnabled) endpoints.MapGet("/candidate/sales-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.SalesAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
         if(orderReadEnabled) endpoints.MapGet("/candidate/checkpoint/sales-orders/{id}/finalization-readiness",async (HttpContext http,string id,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesFinalizationRead(id,ct)));
         if(orderReadEnabled && reservationEnabled && departureReadEnabled && deliveryReadEnabled) endpoints.MapGet("/candidate/checkpoint/sales-orders/{id}/fulfillment-progress",async (HttpContext http,string id,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.FulfillmentProgress(id,ct)));
+        if(customerCreateIntentTestEnabled) {
+            endpoints.MapGet("/candidate/checkpoint/customer-order-intents/capability",async (HttpContext http,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.CustomerCreateIntentCapability(ct)));
+            endpoints.MapPost("/candidate/checkpoint/customer-order-intents/prepare",async (HttpContext http,CustomerCreateIntentRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.PrepareCustomerCreate(request,ct)));
+            endpoints.MapPost("/candidate/checkpoint/customer-order-intents/execute",async (HttpContext http,CustomerCreateIntentRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.ExecuteCustomerCreate(request,ct)));
+            endpoints.MapPost("/candidate/checkpoint/customer-order-intents/recover",async (HttpContext http,CustomerCreateIntentRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverCustomerCreateIntent(request,ct)));
+        }
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create-key",async (HttpContext http,CustomerCreateKeyRecoveryRequest request,CancellationToken ct) =>

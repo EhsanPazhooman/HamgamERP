@@ -1,9 +1,12 @@
 import {test,afterEach} from 'node:test';
 import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
 import {JSDOM} from 'jsdom';
 const dom=new JSDOM('<!doctype html><html lang="fa" dir="rtl"><body></body></html>',{url:'http://localhost'});
 globalThis.window=dom.window;globalThis.document=dom.window.document;Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});globalThis.HTMLElement=dom.window.HTMLElement;globalThis.IS_REACT_ACT_ENVIRONMENT=true;
 globalThis.localStorage=dom.window.localStorage;
+globalThis.Event=dom.window.Event;
+Object.defineProperty(globalThis,'crypto',{value:webcrypto,configurable:true});
 const React=(await import('react')).default;const {render,screen,fireEvent,cleanup,act}=await import('@testing-library/react');const {App,CheckpointHttpCommands}=await import('../.test-build/App.mjs');
 afterEach(()=>{cleanup();localStorage.clear();});
 const ref=(objectType,id)=>({companyId:'c',objectType,id});
@@ -136,6 +139,26 @@ test('orders workspace connects only host-authorized G07 actions',async()=>{
   render(React.createElement(App,{orderReads:reads}));
   journey();await (await import('@testing-library/react')).waitFor(()=>assert.equal(screen.getByRole('button',{name:'بازبینی ایجاد سفارش مشتری'}).disabled,false));
   action('accept');assert.equal(screen.getByRole('button',{name:'بازبینی پذیرش سفارش مشتری'}).disabled,false);action('depart');assert.equal(screen.getByRole('button',{name:'بازبینی ثبت خروج کالا'}).disabled,true);
+});
+test('customer creation generates and persists its technical identity before submission',async()=>{
+  let submitted;
+  const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async commandTransport(path,init){
+    if(path==='/candidate/checkpoint/capabilities')return Response.json({actions:['create'],companyId:'c',actorId:'a'});
+    if(path==='/candidate/checkpoint/customer-orders'){
+      submitted=JSON.parse(init.body);
+      const registryKey=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).find(k=>k?.startsWith('hamgam.workflow.pending.v2.'));
+      assert.ok(registryKey);assert.equal(JSON.parse(localStorage.getItem(registryKey)).key,submitted.idempotencyKey);
+      return Response.json({code:'UnknownOutcome'},{status:503});
+    }
+    return Response.json({items:[]});
+  }};
+  render(React.createElement(App,{orderReads:reads}));journey();
+  await (await import('@testing-library/react')).waitFor(()=>assert.equal(screen.getByRole('button',{name:'بازبینی ایجاد سفارش مشتری'}).disabled,false));
+  assert.equal(screen.queryByLabelText('فرمان · کلید فرمان'),null);
+  for(const [label,value] of [['رابطهٔ مشتری','relationship'],['شناسهٔ خط','line'],['شناسهٔ کالا','product'],['مقدار','1'],['واحد','EA']])fireEvent.change(screen.getByLabelText(`فرمان · ${label}`),{target:{value}});
+  await submitAction('ایجاد سفارش مشتری');
+  assert.ok(submitted,document.body.textContent);assert.match(submitted.idempotencyKey,/^[0-9a-f-]{36}$/i);
+  assert.ok(screen.getByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'}));
 });
 test('checkpoint workflow blocks further commands after an unknown outcome',async()=>{
   let calls=0;const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands:{enabled:()=>true,async execute(){calls++;return {kind:'failure',code:'UnknownOutcome'};}}};

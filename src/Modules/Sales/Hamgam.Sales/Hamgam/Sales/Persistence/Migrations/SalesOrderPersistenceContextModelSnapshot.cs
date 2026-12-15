@@ -119,6 +119,84 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.ToTable("CheckpointReservationPolicyHistory", "configuration");
                 });
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.CustomerCreateEnvironmentRow", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("bit");
+
+                    b.Property<Guid>("Generation")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("UpdatedBy")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("CustomerCreateEnvironment", "sales", t =>
+                        {
+                            t.HasCheckConstraint("CK_CustomerCreateEnvironment_Singleton", "[Id] = 1");
+                        });
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.CustomerCreateIntentRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<byte[]>("Actor")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<int?>("BindingVersion")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("EnvironmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("Generation")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<DateTimeOffset?>("ReconciledAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("ReconciledBy")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("RequestBytes")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<int>("State")
+                        .HasColumnType("int");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.ToTable("CustomerCreateIntents", "sales", t =>
+                        {
+                            t.HasCheckConstraint("CK_CustomerCreateIntents_Evidence", "([State] IN (0,1) AND [RequestBytes] IS NOT NULL AND [BindingVersion] IS NOT NULL) OR [State] = 2");
+
+                            t.HasCheckConstraint("CK_CustomerCreateIntents_Generation", "[Generation] >= 0");
+
+                            t.HasCheckConstraint("CK_CustomerCreateIntents_State", "[State] IN (0,1,2)");
+                        });
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.SalesAcceptanceRequest", b =>
                 {
                     b.Property<byte[]>("Company")

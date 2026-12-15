@@ -23,6 +23,8 @@ namespace Hamgam.ApiHost.G12;
 
 public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,string Amount,string Uom);
 public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines);
+public sealed record CustomerCreateIntentRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines,Guid EnvironmentId,long Generation);
+public sealed record CustomerCreateIntentRecoveryRequest(string IdempotencyKey,Guid EnvironmentId);
 public sealed record CustomerCreateKeyRecoveryRequest(string IdempotencyKey);
 public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey);
 public sealed record CustomerRejectionRequest(string ExpectedVersion,string IdempotencyKey,string? Reason);
@@ -52,6 +54,62 @@ public sealed record DirectSalesMaintenanceRequest(string ExpectedVersion,string
 [NonController,ApiController,Route("candidate/checkpoint")]
 public sealed class G12CheckpointCommands(IServiceProvider services) : ControllerBase
 {
+    public async Task<IActionResult> CustomerCreateIntentCapability(CancellationToken ct)
+    {
+        var contexts=services.GetService<IEffectiveContextAccessor>();var authorizer=services.GetService<ISalesCreateAuthorizer>();var db=services.GetService<SalesOrderPersistenceContext>();var authority=services.GetService<ICustomerCreateEnvironmentAuthority>();
+        if(contexts is null || authorizer is null || db is null || authority is null)return Result("ContextUnavailable");
+        try {
+            var context=await contexts.GetAsync(ct);if(context?.Actor is null || context.Company is null)return Result("ContextUnavailable");
+            if(!await authorizer.CanCreateCustomerOrderAsync(context,ct))return Result("Unauthorized");
+            if(!Guid.TryParseExact(Environment.GetEnvironmentVariable("HAMGAM_CUSTOMER_CREATE_ENVIRONMENT"),"D",out var environment) || environment==Guid.Empty)return Result("TechnicalFailure");
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            if(!await authority.IsCurrentAsync(environment,ct))return Result("TechnicalFailure");
+            await tx.CommitAsync(ct);return Ok(new {available=true,environmentId=environment});
+        } catch(OperationCanceledException){throw;} catch(Exception){return Result("TechnicalFailure");}
+    }
+    // Candidate operations deliberately not mapped by the host until all rollout
+    // and reconciliation authorization gates are satisfied.
+    public async Task<IActionResult> PrepareCustomerCreate(CustomerCreateIntentRequest request,CancellationToken ct)
+    {
+        var contexts=services.GetService<IEffectiveContextAccessor>();var authorizer=services.GetService<ISalesCreateAuthorizer>();var writer=services.GetService<SqlCustomerOrderCreator>();
+        if(contexts is null || authorizer is null || writer is null)return Result("ContextUnavailable");
+        try {
+            var context=await contexts.GetAsync(ct);if(context?.Actor is null || context.Company is null)return Result("ContextUnavailable");
+            if(!await authorizer.CanCreateCustomerOrderAsync(context,ct))return Result("Unauthorized");
+            if(request is null || request.Lines is null || request.Generation!=0 || string.IsNullOrWhiteSpace(request.IdempotencyKey))return Result("InvalidInput");
+            var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
+            var outcome=await writer.PrepareGuardedAsync(context.Company,context.Actor,new(request.RelationshipId),lines,request.IdempotencyKey,request.EnvironmentId,ct);
+            if(outcome==AtomicOrderCreateStatus.Prepared)return Ok(new {state="Prepared",generation=0});
+            return Result(outcome==AtomicOrderCreateStatus.Conflict?"IdempotencyConflict":"UnknownOutcome");
+        } catch(OperationCanceledException){throw;} catch(Exception e) when(Invalid(e)){return Result("InvalidInput");} catch(Exception){return Result("UnknownOutcome");}
+    }
+    public async Task<IActionResult> ExecuteCustomerCreate(CustomerCreateIntentRequest request,CancellationToken ct)
+    {
+        if(!await HasContext(ct))return Result("ContextUnavailable");
+        var service=services.GetService<CreateEmptyCustomerOrder>();var coordinator=services.GetService<CoordinatedCustomerOrderCreator>();
+        if(service is null || coordinator is null || !coordinator.CheckpointGoodOnly)return Result("TechnicalFailure");
+        try {
+            if(request is null || request.Lines is null || request.Generation<0)return Result("InvalidInput");
+            var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
+            var result=await service.ExecuteAtomicAsync(new(request.RelationshipId),lines,request.IdempotencyKey,coordinator.ForGuard(new(request.EnvironmentId,request.Generation,1)),ct);
+            return Result(result.Code.ToString(),result.Order is null || result.Version is null?null:new {id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue});
+        } catch(OperationCanceledException){throw;} catch(Exception e) when(Invalid(e)){return Result("InvalidInput");} catch(Exception){return Result("UnknownOutcome");}
+    }
+    public async Task<IActionResult> RecoverCustomerCreateIntent(CustomerCreateIntentRecoveryRequest request,CancellationToken ct)
+    {
+        var contexts=services.GetService<IEffectiveContextAccessor>();var authorizer=services.GetService<ISalesCreateAuthorizer>();var writer=services.GetService<SqlCustomerOrderCreator>();
+        if(contexts is null || authorizer is null || writer is null)return Result("ContextUnavailable");
+        try {
+            var context=await contexts.GetAsync(ct);if(context?.Actor is null || context.Company is null)return Result("ContextUnavailable");
+            if(!await authorizer.CanCreateCustomerOrderAsync(context,ct))return Result("Unauthorized");
+            if(request is null || string.IsNullOrWhiteSpace(request.IdempotencyKey))return Result("InvalidInput");
+            var result=await writer.RecoverGuardedAsync(context.Company,context.Actor,request.IdempotencyKey,request.EnvironmentId,ct);
+            if(result.Status==AtomicOrderCreateStatus.Prepared)return Ok(new {state="Prepared"});
+            if(result.Status==AtomicOrderCreateStatus.Fenced)return Ok(new {state="Fenced"});
+            if(result.Status!=AtomicOrderCreateStatus.Replayed || result.Order is null || result.Version is null)return Result("UnknownOutcome");
+            return Ok(new {state="Committed",id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue,replayed=true});
+        } catch(OperationCanceledException){throw;} catch(Exception e) when(Invalid(e)){return Result("InvalidInput");} catch(Exception){return Result("UnknownOutcome");}
+    }
     public async Task<IActionResult> RecoverSalesOutcome(string id,SalesOutcomeRecoveryRequest request,bool termination,CancellationToken ct)
     {
         if(termination) {

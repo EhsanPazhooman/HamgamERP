@@ -1,4 +1,6 @@
 using Hamgam.Foundation.Contracts;
+using Hamgam.Application.Party;
+using Hamgam.Application.Security;
 using Hamgam.Sales.Domain;
 using Hamgam.Sales.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +10,11 @@ using Xunit;
 
 public sealed class CoordinatedCustomerOrderCreatorTests
 {
+    private sealed record Context(ActorId Actor, CompanyId Company) : IEffectiveContext;
+    private sealed class Access : IEffectiveContextAccessor
+    {
+        public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("actor"), new("company")));
+    }
     private sealed class FixtureUnit : ICustomerOrderUnitReferenceValidator
     {
         public Task<bool> ValidateAsync(DbTransaction tx, CompanyId company, CustomerOrderLine line, CancellationToken ct) => throw new InvalidOperationException("No unit lookup should occur before connection.");
@@ -42,7 +49,7 @@ public sealed class CoordinatedCustomerOrderCreatorTests
     {
         var options = new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer("Server=unused;Database=unused").AddInterceptors(new BlockConnection()).Options;
         await using var context = new SalesOrderPersistenceContext(options);
-        var coordinator = new CoordinatedCustomerOrderCreator(new SqlCustomerOrderCreator(context), context, new FixtureUnit());
+        var coordinator = new CoordinatedCustomerOrderCreator(new SqlCustomerOrderCreator(context), context, new FixtureUnit(), contexts: new Access());
         var line = new CustomerOrderLine(new("line"), new("product"), new Quantity(1, new UomId("unit")));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.CreateAsync(new("company"), new("order"), new("relationship"), [line], "key", _ => Task.FromResult(true), TestContext.Current.CancellationToken));
         Assert.Equal("blocked before SQL", error.Message); Assert.Equal(System.Data.ConnectionState.Closed, context.Database.GetDbConnection().State);

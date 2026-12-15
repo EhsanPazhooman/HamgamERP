@@ -14,10 +14,80 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Hamgam.Sales.Persistence;
 
+// This explicit token is not accepted by any host endpoint yet; the guarded
+// writer is inactive until the environment and all-writer gates are in place.
+public sealed record CustomerCreateExecutionGuard(Guid EnvironmentId,long Generation,int BindingVersion);
+
+// A deployment must provide a server-controlled source whose lifecycle is
+// coordinated with restore and clone procedures. Client input is not authority.
+public interface ICustomerCreateEnvironmentAuthority
+{
+    Task<bool> IsCurrentAsync(Guid environmentId,CancellationToken cancellationToken);
+}
+
 // Not registered by the host. Caller must provide trusted context and owner validation;
 // this candidate is not a substitute for commit-consistent owner contracts or SQL tests.
-public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : IAtomicCustomerOrderCreator
+public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICustomerCreateEnvironmentAuthority? environmentAuthority = null) : IAtomicCustomerOrderCreator
 {
+    // Candidate prepare contract. Caller must authenticate and authorize first.
+    public async Task<AtomicOrderCreateStatus> PrepareGuardedAsync(CompanyId company,ActorId actor,CustomerRelationshipReference relationship,IReadOnlyList<CustomerOrderLine> lines,string key,Guid environment,CancellationToken ct=default)
+    {
+        ArgumentNullException.ThrowIfNull(company);ArgumentNullException.ThrowIfNull(actor);ArgumentNullException.ThrowIfNull(relationship);ArgumentNullException.ThrowIfNull(lines);ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if(key.Length>200 || environment==Guid.Empty)return AtomicOrderCreateStatus.RecoveryUnavailable;
+        var snapshot=ValidateLines(lines);var companyKey=InternalIdentityKeyV1.Encode(company.Value);var keyBytes=EncodeStrings(key);
+        await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        if(environmentAuthority is null || !await environmentAuthority.IsCurrentAsync(environment,ct))return AtomicOrderCreateStatus.RecoveryUnavailable;
+        var intent=new CustomerCreateIntentRow {Company=companyKey,KeyHash=SHA256.HashData(keyBytes),KeyBytes=keyBytes,Actor=InternalIdentityKeyV1.Encode(actor.Value),RequestBytes=EncodeRequest(relationship,snapshot),BindingVersion=1,EnvironmentId=environment,Generation=0,State=0,CreatedAt=DateTimeOffset.UtcNow};
+        if(!await new CustomerCreateIntentStore(db).PrepareAsync(intent,ct))return AtomicOrderCreateStatus.Conflict;
+        await tx.CommitAsync(ct);return AtomicOrderCreateStatus.Prepared;
+    }
+    public async Task<AtomicOrderCreateResult> RecoverGuardedAsync(CompanyId company,ActorId actor,string key,Guid environment,CancellationToken ct=default)
+    {
+        ArgumentNullException.ThrowIfNull(company);ArgumentNullException.ThrowIfNull(actor);ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if(key.Length>200 || environment==Guid.Empty)return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        var owner=InternalIdentityKeyV1.Encode(company.Value);var bytes=EncodeStrings(key);var hash=SHA256.HashData(bytes);
+        await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        if(environmentAuthority is null || !await environmentAuthority.IsCurrentAsync(environment,ct))return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        var intent=await new CustomerCreateIntentStore(db).LockAsync(owner,hash,ct);
+        if(intent is null || intent.EnvironmentId!=environment || !intent.KeyBytes.SequenceEqual(bytes) || !intent.Actor.SequenceEqual(InternalIdentityKeyV1.Encode(actor.Value)))return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        if(intent.State==0)return new(AtomicOrderCreateStatus.Prepared);
+        if(intent.State==2)return new(AtomicOrderCreateStatus.Fenced);
+        if(intent.State!=1 || intent.RequestBytes is null)return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        var prior=await db.Requests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
+        if(prior is null || prior.Actor is null || !prior.Actor.SequenceEqual(intent.Actor) || !prior.KeyBytes.SequenceEqual(bytes) || !prior.RequestBytes.SequenceEqual(intent.RequestBytes) || prior.OriginalVersion is not {Length:8})return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        try {
+            var (relationship,lines)=DecodeRequest(prior.RequestBytes);
+            if(!EncodeRequest(relationship,lines).SequenceEqual(prior.RequestBytes))return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+            var header=await db.Headers.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Id==prior.OrderId,ct);
+            if(header is null || header.NumberSequence<1)return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+            var original=Construct(InternalIdentityKeyV1.Decode(header.Id),company,relationship,header.NumberSequence,lines);
+            await tx.CommitAsync(ct);return new(AtomicOrderCreateStatus.Replayed,original,new(Convert.ToBase64String(prior.OriginalVersion)));
+        } catch(Exception e) when(e is ArgumentException or EndOfStreamException or IOException or OverflowException){return new(AtomicOrderCreateStatus.RecoveryUnavailable);}
+    }
+    // Internal candidate only; no host route grants reconciliation permission.
+    // Missing identities remain unknown until all-writer and administration
+    // controls establish that the negative-identity procedure is safe.
+    internal async Task<AtomicOrderCreateStatus> FencePreparedGuardedAsync(CompanyId company,ActorId actor,string key,Guid environment,CancellationToken ct=default)
+    {
+        ArgumentNullException.ThrowIfNull(company);ArgumentNullException.ThrowIfNull(actor);ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if(key.Length>200 || environment==Guid.Empty)return AtomicOrderCreateStatus.RecoveryUnavailable;
+        var owner=InternalIdentityKeyV1.Encode(company.Value);var bytes=EncodeStrings(key);
+        await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        if(environmentAuthority is null || !await environmentAuthority.IsCurrentAsync(environment,ct))return AtomicOrderCreateStatus.RecoveryUnavailable;
+        var hash=SHA256.HashData(bytes);var actorBytes=InternalIdentityKeyV1.Encode(actor.Value);var store=new CustomerCreateIntentStore(db);
+        if(!await store.FencePreparedAsync(owner,hash,bytes,actorBytes,environment,ct))
+        {
+            var existing=await store.LockAsync(owner,hash,ct);
+            if(existing is null || existing.State!=1 || existing.EnvironmentId!=environment || !existing.KeyBytes.SequenceEqual(bytes) || !existing.Actor.SequenceEqual(actorBytes) || existing.RequestBytes is null)return AtomicOrderCreateStatus.RecoveryUnavailable;
+            var receipt=await db.Requests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
+            if(receipt is null || receipt.Actor is null || !receipt.Actor.SequenceEqual(actorBytes) || !receipt.KeyBytes.SequenceEqual(bytes) || !receipt.RequestBytes.SequenceEqual(existing.RequestBytes) || receipt.OriginalVersion is not {Length:8})return AtomicOrderCreateStatus.RecoveryUnavailable;
+            try {var (relationship,lines)=DecodeRequest(receipt.RequestBytes);if(!EncodeRequest(relationship,lines).SequenceEqual(receipt.RequestBytes))return AtomicOrderCreateStatus.RecoveryUnavailable;}
+            catch(Exception e) when(e is ArgumentException or EndOfStreamException or IOException or OverflowException){return AtomicOrderCreateStatus.RecoveryUnavailable;}
+            if(!await db.Headers.AsNoTracking().AnyAsync(x=>x.Company==owner && x.Id==receipt.OrderId,ct))return AtomicOrderCreateStatus.RecoveryUnavailable;
+            await tx.CommitAsync(ct);return AtomicOrderCreateStatus.Replayed;
+        }
+        await tx.CommitAsync(ct);return AtomicOrderCreateStatus.Fenced;
+    }
     // Read-only recovery: missing evidence is not proof of failure and never triggers creation.
     // Caller must establish and authorize the Company and Actor before calling this method.
     public async Task<AtomicOrderCreateResult> RecoverEmptyAsync(CompanyId company,
@@ -103,6 +173,16 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
     public async Task<AtomicOrderCreateResult> CreateWithActorAsync(CompanyId company, CustomerOrderId orderId,
         CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
         Func<CancellationToken, Task<bool>> validateOwnerReferences,ActorId? actor,CancellationToken ct = default)
+        => await CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,actor,null,ct);
+
+    public async Task<AtomicOrderCreateResult> CreateGuardedWithActorAsync(CompanyId company, CustomerOrderId orderId,
+        CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
+        Func<CancellationToken, Task<bool>> validateOwnerReferences,ActorId actor,CustomerCreateExecutionGuard guard,CancellationToken ct = default)
+        => await CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,actor,guard,ct);
+
+    private async Task<AtomicOrderCreateResult> CreateCoreAsync(CompanyId company, CustomerOrderId orderId,
+        CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
+        Func<CancellationToken, Task<bool>> validateOwnerReferences,ActorId? actor,CustomerCreateExecutionGuard? guard,CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(orderId);
         ArgumentNullException.ThrowIfNull(relationship); ArgumentNullException.ThrowIfNull(lines);
@@ -118,10 +198,34 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
         var underlying = transaction.GetDbTransaction();
         if (underlying.Connection != db.Database.GetDbConnection() || underlying.Connection.State != ConnectionState.Open || underlying.IsolationLevel != IsolationLevel.Serializable)
             throw new InvalidOperationException("An open serializable transaction on the Sales connection is required.");
+        // Legacy requests have no generation proof. Once an environment marker
+        // exists, fail closed rather than permit an unscoped writer through a
+        // retirement or generation transition. The key-range lock also prevents
+        // initial provisioning from racing an already-running legacy write.
+        if (guard is null && await db.CustomerCreateEnvironments.FromSqlRaw("SELECT * FROM [sales].[CustomerCreateEnvironment] WITH (HOLDLOCK) WHERE [Id]=1").AsNoTracking().AnyAsync(ct))
+            return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        // The environment marker is acquired before the intent lock. Retirement
+        // updates that marker and waits for all guarded executions to finish.
+        if (guard is not null && (actor is null || guard.EnvironmentId == Guid.Empty || guard.BindingVersion != 1 || environmentAuthority is null || !await environmentAuthority.IsCurrentAsync(guard.EnvironmentId,ct)))
+            return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        // Every supported SQL creation path must acquire the same key-range
+        // lock, including legacy calls. An existing intent cannot be executed
+        // through an older endpoint that does not carry the guard.
+        CustomerCreateIntentRow? guardedIntent = await new CustomerCreateIntentStore(db).LockAsync(companyKey,hash,ct);
+        if (guard is null && guardedIntent is not null) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        if (guard is not null)
+        {
+            if (actor is null) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+            if (guardedIntent is null || guardedIntent.State is not (0 or 1) || guardedIntent.EnvironmentId != guard.EnvironmentId || guardedIntent.Generation != guard.Generation ||
+                guardedIntent.BindingVersion != guard.BindingVersion || guardedIntent.RequestBytes is null || !guardedIntent.RequestBytes.SequenceEqual(requestBytes) ||
+                !guardedIntent.KeyBytes.SequenceEqual(keyBytes) || !guardedIntent.Actor.SequenceEqual(InternalIdentityKeyV1.Encode(actor.Value)))
+                return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        }
         var counter = await db.Counters.SingleOrDefaultAsync(x => x.Company == companyKey, ct);
         var previous = await db.Requests.SingleOrDefaultAsync(x => x.Company == companyKey && x.KeyHash == hash, ct);
         if (previous is not null)
         {
+            if (guardedIntent is not null && guardedIntent.State != 1) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
             if(actor is not null && previous.Actor is null)return new(AtomicOrderCreateStatus.LegacyRecoveryUnavailable);
             if(actor is not null && !previous.Actor!.SequenceEqual(InternalIdentityKeyV1.Encode(actor.Value)))return new(AtomicOrderCreateStatus.RecoveryUnavailable);
             if (!previous.KeyBytes.SequenceEqual(keyBytes) || !previous.RequestBytes.SequenceEqual(requestBytes))
@@ -134,6 +238,7 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
             catch(OperationCanceledException) { return new(AtomicOrderCreateStatus.PendingCommit); }
             return new(AtomicOrderCreateStatus.Replayed, replay,new(Convert.ToBase64String(previous.OriginalVersion)));
         }
+        if (guardedIntent is not null && guardedIntent.State != 0) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         if (!await validateOwnerReferences(ct)) return new(AtomicOrderCreateStatus.ReferenceUnavailable);
         if (counter?.LastNumber == long.MaxValue) return new(AtomicOrderCreateStatus.NumberExhausted);
         var number = (counter?.LastNumber ?? 0) + 1;
@@ -160,6 +265,10 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
         if(newHeader.Version is not {Length:8}) throw new InvalidOperationException("Customer Order version is unavailable.");
         var originalVersion=newHeader.Version.ToArray();
         db.Requests.Add(new SalesCreateRequest { Company=companyKey,KeyHash=hash,KeyBytes=keyBytes,RequestBytes=requestBytes,OrderId=idBytes,OriginalVersion=originalVersion,Actor=actor is null?null:InternalIdentityKeyV1.Encode(actor.Value),CommittedAt=DateTimeOffset.UtcNow });
+        if (guard is not null)
+        {
+            guardedIntent!.State = 1;
+        }
         await db.SaveChangesAsync(ct);
         if (owned is null) return new(AtomicOrderCreateStatus.PendingCommit);
         // Cancellation during Commit cannot distinguish a rollback from a commit
@@ -184,7 +293,7 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db) : I
         return snapshot;
     }
 
-    private static byte[] EncodeRequest(CustomerRelationshipReference relationship, CustomerOrderLine[] lines)
+    internal static byte[] EncodeRequest(CustomerRelationshipReference relationship, CustomerOrderLine[] lines)
     {
         using var stream = new MemoryStream(); using var writer = new BinaryWriter(stream);
         writer.Write((byte)1); WriteString(writer, relationship.Value); writer.Write(lines.Length);
