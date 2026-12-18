@@ -10,3 +10,50 @@
 .journey-workspace pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:14px;background:#f1f7f6;border-radius:10px;font-family:inherit;font-size:12px}
 .journey-result,.journey-result-message{margin:20px 0 0;padding:16px;border:1px solid #cde5dc;border-radius:12px;background:#f1faf6;color:#28594b;font-size:13px}.journey-result p{margin:6px 0}.journey-result details{margin-top:10px}.journey-result summary{cursor:pointer;font-size:12px}.journey-next{margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 18px;border:1px solid #dbeae7;border-radius:12px;background:#f8fcfb}.journey-next strong{color:#214b48}.journey-next p{margin:4px 0 0;color:#637988;font-size:12px}.journey-next button{flex:none}@media(max-width:600px){.journey-next{align-items:flex-start;flex-direction:column}}
 @media(max-width:600px){.journey-fields{grid-template-columns:1fr}.journey-context{align-items:flex-start;flex-direction:column;gap:6px}}
+.journey-context[hidden],.order-create[hidden],.order-reference-panel[hidden]{display:none}
+.order-create{display:grid;gap:14px;margin:12px 0 18px;max-inline-size:640px}
+.order-create fieldset{min-inline-size:0;margin:0;padding:12px 16px 16px;border:1px solid #dceae7;border-radius:10px}
+.order-create legend{padding-inline:6px;font-weight:700;color:#244b49}
+.order-create-quantity{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-block-start:12px}
+.order-reference-label,.order-create-quantity label{display:block;color:#3f5965;font-weight:700}
+.order-create-quantity input,.order-create-quantity select,.order-reference-panel input{display:block;inline-size:100%;margin-block-start:5px}
+.order-reference-picker{position:relative}
+.order-reference-controls{display:flex;gap:8px;margin-block-start:5px}
+.order-reference-controls>button:first-child{display:flex;flex:1;align-items:center;justify-content:space-between;gap:12px;text-align:start}
+.order-reference-controls button:focus-visible,.order-reference-panel :focus-visible{outline:2px solid #256d64;outline-offset:2px}
+.order-reference-panel{position:absolute;inset-inline:0;inset-block-start:100%;z-index:4;padding:10px;background:#fff;border:1px solid #a9c6c1;border-radius:8px;box-shadow:0 6px 20px #163a3426}
+.order-reference-results{list-style:none;margin:6px 0 0;padding:0;max-block-size:12rem;overflow:auto;overscroll-behavior:contain}
+.order-reference-results li{padding:7px 10px;overflow-wrap:anywhere;cursor:pointer;border-radius:4px}
+.order-reference-results li:hover,.order-reference-results li.active{background:#dceee9;color:#163d36}
+.order-reference-results [aria-selected=true]{font-weight:700}
+.order-reference-pagination{display:flex;gap:8px;padding-block-start:6px}
+.order-create-summary{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px}
+.order-create-summary dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:480px){.order-create-quantity{grid-template-columns:1fr}}
+.acceptance-form{display:grid;gap:12px;margin:12px 0 18px;max-inline-size:760px}
+.fulfillment-planning{max-inline-size:960px}
+.fulfillment-planning[hidden]{display:none}
+.fulfillment-planning fieldset{margin-block:12px;padding:12px;border:1px solid #dceae7;border-radius:8px}
+.fulfillment-planning fieldset label:has(input[type=checkbox]){display:flex;align-items:center;gap:8px}
+.fulfillment-planning .order-create-quantity{align-items:end;margin-block:8px}
+.fulfillment-planning .acceptance-lines td{white-space:nowrap}
+.acceptance-form>section{min-inline-size:0;padding:12px 16px;border:1px solid #dceae7;border-radius:10px}
+.acceptance-form h4,.acceptance-form h5{margin:0 0 8px;color:#244b49}
+.acceptance-form .order-reference-picker{margin-block:8px 12px}
+.fulfillment-destination .order-create-summary>div,.physical-departure .order-create-summary>div{display:contents}
+.fulfillment-destination>button,.physical-departure>button{justify-self:start}
+.destination-fields{display:grid;gap:12px;min-inline-size:0;border:1px solid #dceae7;border-radius:10px;padding:12px 16px}
+.destination-fields label{display:grid;gap:5px;max-inline-size:36rem}
+.destination-fields input,.destination-fields textarea{font:inherit;min-inline-size:0;padding:8px;border:1px solid #a8c0bb;border-radius:6px}
+.destination-fields textarea{resize:vertical}
+.destination-fields button{justify-self:start}
+.destination-address{white-space:pre-wrap}
+.fulfillment-destination caption,.physical-departure caption{text-align:start;color:#244b49;font-weight:600;padding-block:6px}
+.acceptance-conditions,.acceptance-approval ul{padding-inline-start:20px}
+.acceptance-approval{margin-block-start:12px;padding-block-start:12px;border-block-start:1px solid #e6edef}
+.acceptance-lines{max-inline-size:100%;overflow-x:auto}
+.acceptance-lines table{inline-size:100%;border-collapse:collapse}
+.acceptance-lines th,.acceptance-lines td{padding:7px 9px;border-block-end:1px solid #e6edef;text-align:start}
+.order-reference-help{margin:5px 0;color:#52666c;font-size:12px}
+.pricing-editor{border:0;margin:0;padding:0;min-inline-size:0}
+.pricing-editor>label{display:flex;align-items:center;gap:8px}

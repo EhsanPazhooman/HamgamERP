@@ -29,11 +29,16 @@ public sealed class SqlCheckpointTerminationCoverageReader : ISalesTerminationCo
     private const string CustomerActorEvidenceMigration="20261122080204_AddCustomerCreateActorEvidence";
     // Adds nullable request Actor evidence only; termination and finalization facts are unchanged.
     private const string SalesMaterialActorEvidenceMigration="20261122110000_AddSalesMaterialActorEvidence";
+    // Both migrations create isolated Customer Order command tables.
+    private const string CustomerCreateIntentMigration="20261129183635_AddCustomerCreateIntentModel";
+    private const string CustomerCreateEnvironmentMigration="20261129192628_AddCustomerCreateEnvironment";
+    private static bool IsIndependentMigration(string id) => id is WorkflowMigration or ApprovalPrerequisitesMigration
+        or CustomerActorEvidenceMigration or SalesMaterialActorEvidenceMigration or CustomerCreateIntentMigration or CustomerCreateEnvironmentMigration;
     public async Task<bool> IsFinalizationAvailableAsync(DbTransaction transaction,CancellationToken ct)
     {
         if(transaction.Connection is not SqlConnection connection || connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable)return false;
         await using var db=new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection,sql=>sql.MigrationsHistoryTable("__EFMigrationsHistory","sales")).Options);await db.Database.UseTransactionAsync(transaction,ct);
-        var applied=(await db.Database.GetAppliedMigrationsAsync(ct)).Order(StringComparer.Ordinal).ToArray();var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,FinalizationMigration)<=0 || ((x==WorkflowMigration || x==ApprovalPrerequisitesMigration || x==CustomerActorEvidenceMigration || x==SalesMaterialActorEvidenceMigration) && applied.Contains(x,StringComparer.Ordinal))).Order(StringComparer.Ordinal).ToArray();return applied.Contains(FinalizationMigration,StringComparer.Ordinal) && applied.SequenceEqual(expected,StringComparer.Ordinal);
+        var applied=(await db.Database.GetAppliedMigrationsAsync(ct)).Order(StringComparer.Ordinal).ToArray();var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,FinalizationMigration)<=0 || (IsIndependentMigration(x) && applied.Contains(x,StringComparer.Ordinal))).Order(StringComparer.Ordinal).ToArray();return applied.Contains(FinalizationMigration,StringComparer.Ordinal) && applied.SequenceEqual(expected,StringComparer.Ordinal);
     }
     public async Task<IReadOnlyList<SalesTerminationView>?> ReadHistoryAsync(DbTransaction transaction,SalesOrderDraft order,CancellationToken ct)
     {
@@ -53,23 +58,23 @@ public sealed class SqlCheckpointTerminationCoverageReader : ISalesTerminationCo
         var applied=(await db.Database.GetAppliedMigrationsAsync(ct)).ToArray();
         var hasTermination=applied.Contains(TerminationMigration,StringComparer.Ordinal);var hasFinalization=applied.Contains(FinalizationMigration,StringComparer.Ordinal);
         var last=hasFinalization?FinalizationMigration:hasTermination?TerminationMigration:LastCoveredMigration;
-        var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,last)<=0 || ((x==WorkflowMigration || x==ApprovalPrerequisitesMigration || x==CustomerActorEvidenceMigration || x==SalesMaterialActorEvidenceMigration) && applied.Contains(x,StringComparer.Ordinal))).ToArray();
+        var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,last)<=0 || (IsIndependentMigration(x) && applied.Contains(x,StringComparer.Ordinal))).ToArray();
         if(!applied.Order(StringComparer.Ordinal).SequenceEqual(expected.Order(StringComparer.Ordinal),StringComparer.Ordinal) || !applied.Contains(last,StringComparer.Ordinal)) return null;
         var id=InternalIdentityKeyV1.Encode(order.Id.Value); var company=InternalIdentityKeyV1.Encode(order.Company.Value);
         var header=await db.DraftHeaders.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id && x.Company==company && (x.State==1 || x.State==2 || x.State==3),ct);
         var certificate=await db.CheckpointCoverage.AsNoTracking().SingleOrDefaultAsync(x=>x.OrderId==id,ct);
         if(header is null || certificate is null || header.Version is not {Length:8} || certificate.Version is not {Length:8} ||
            certificate.SnapshotHash is not {Length:32} || !CryptographicOperations.FixedTimeEquals(certificate.SnapshotHash,SHA256.HashData(SqlSalesMaterialReplayStore.CaptureSnapshot(order))) ||
-           order.Commitment.Lines.Count==0 || order.Commitment.Lines.Any(x=>x.ProductKind!=CommittedProductKind.Good)) return null;
-        var totals=order.Commitment.Lines.ToDictionary(x=>x.Id.Value,x=>new Quantity(0,x.Quantity.Uom),StringComparer.Ordinal);
+           order.Commitment.Lines.Count==0) return null;
+        var goods=order.Commitment.Lines.Where(x=>x.ProductKind==CommittedProductKind.Good).ToDictionary(x=>x.Id.Value,StringComparer.Ordinal);
+        var totals=goods.ToDictionary(x=>x.Key,x=>new Quantity(0,x.Value.Quantity.Uom),StringComparer.Ordinal);
         var previous=certificate.Version;
         if(hasTermination) {
             var rows=await db.Terminations.AsNoTracking().Where(x=>x.OrderId==id).OrderBy(x=>x.Sequence).ToArrayAsync(ct);
             for(var i=0;i<rows.Length;i++) {
                 var row=rows[i]; if(!row.Company.SequenceEqual(company) || row.Sequence!=i+1 || row.PreviousVersion is not {Length:8} || row.ResultVersion is not {Length:8} || !row.PreviousVersion.SequenceEqual(previous) || row.ResultVersion.SequenceEqual(previous) || row.AmountBits is not {Length:16} || row.SourceAction is not ("SAL-13" or "SAL-14") || string.IsNullOrWhiteSpace(row.Reason) || row.At==default) return null;
                 string lineId; try { lineId=InternalIdentityKeyV1.Decode(row.LineId); _=InternalIdentityKeyV1.Decode(row.Actor); _=InternalIdentityKeyV1.Decode(row.Id); } catch(ArgumentException) {return null;}
-                var line=order.Commitment.Lines.SingleOrDefault(x=>x.Id.Value==lineId);
-                if(line is null || !row.Product.SequenceEqual(InternalIdentityKeyV1.Encode(line.Product.Value)) || !row.Uom.SequenceEqual(InternalIdentityKeyV1.Encode(line.Quantity.Uom.Value))) return null;
+                if(!goods.TryGetValue(lineId,out var line) || !row.Product.SequenceEqual(InternalIdentityKeyV1.Encode(line.Product.Value)) || !row.Uom.SequenceEqual(InternalIdentityKeyV1.Encode(line.Quantity.Uom.Value))) return null;
                 decimal amount; try {using var reader=new BinaryReader(new MemoryStream(row.AmountBits));amount=new decimal([reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32()]);} catch(ArgumentException) {return null;}
                 if(amount<=0) return null;var total=checked(totals[lineId].Amount+amount); if(total>line.Quantity.Amount) return null;totals[lineId]=new(total,line.Quantity.Uom);previous=row.ResultVersion;
             }

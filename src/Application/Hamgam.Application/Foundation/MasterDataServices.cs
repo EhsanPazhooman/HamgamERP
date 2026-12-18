@@ -20,16 +20,16 @@ public sealed record MasterResult<T>(MasterResultCode Code, T? Value = default);
 public sealed record MasterPage<T>(IReadOnlyList<T> Items, string? NextCursor);
 
 // Opaque transport token, not an authorization credential or a snapshot.
-internal static class MasterCursor
+public static class MasterCursor
 {
-    internal static string Encode(byte kind, CompanyId company, string id)
+    public static string Encode(byte kind, CompanyId company, string id)
     {
         var c = InternalIdentityKeyV1.Encode(company.Value); var i = InternalIdentityKeyV1.Encode(id);
         var bytes = new byte[1 + c.Length + i.Length]; bytes[0] = kind;
         Buffer.BlockCopy(c, 0, bytes, 1, c.Length); Buffer.BlockCopy(i, 0, bytes, 1 + c.Length, i.Length);
         return Convert.ToBase64String(bytes);
     }
-    internal static bool TryDecode(string? cursor, byte kind, CompanyId company, out string? id)
+    public static bool TryDecode(string? cursor, byte kind, CompanyId company, out string? id)
     {
         id = null;
         if (cursor is null) return true;
@@ -85,12 +85,16 @@ public sealed class ProductApplicationService(IEffectiveContextAccessor? context
         var page = await PageAsync(limit, null, ct);
         return new(page.Code, page.Value?.Items);
     }
-    public async ValueTask<MasterResult<MasterPage<Product.Domain.Product>>> PageAsync(int limit, string? cursor = null, CancellationToken ct = default)
+    public async ValueTask<MasterResult<MasterPage<Product.Domain.Product>>> PageAsync(int limit, string? cursor = null, CancellationToken ct = default, string? displayName = null)
     {
         var (context, error) = await MasterAccess.Check(contexts, authorizer, MasterOperation.ReadProduct, ct);
         if (context is null) return new(error);
-        if (limit < 1 || limit > MaximumPageSize || !MasterCursor.TryDecode(cursor, 1, context.Company, out var after)) return new(MasterResultCode.InvalidQuery);
-        var rows = await store.ListAsync(context.Company, after is null ? null : new ProductId(after), limit + 1, ct);
+        var name = displayName?.Trim();
+        if (limit < 1 || limit > MaximumPageSize || name?.Length > 100 || !MasterCursor.TryDecode(cursor, 1, context.Company, out var after)) return new(MasterResultCode.InvalidQuery);
+        var afterId = after is null ? null : new ProductId(after);
+        var rows = string.IsNullOrEmpty(name)
+            ? await store.ListAsync(context.Company, afterId, limit + 1, ct)
+            : await store.SearchByDisplayNameAsync(context.Company, name, afterId, limit + 1, ct);
         var ordered = rows.ToArray();
         if (ordered.Length > limit + 1 || ordered.Any(x => x.Company != context.Company || (after is not null && StringComparer.Ordinal.Compare(x.Id.Value, after) <= 0)) || ordered.Zip(ordered.Skip(1), (left, right) => StringComparer.Ordinal.Compare(left.Id.Value, right.Id.Value)).Any(c => c >= 0)) throw new InvalidOperationException("Product store violated page contract.");
         var page = ordered.Take(limit).ToArray();
@@ -120,12 +124,16 @@ public sealed class WarehouseApplicationService(IEffectiveContextAccessor? conte
         var page = await PageAsync(limit, null, ct);
         return new(page.Code, page.Value?.Items);
     }
-    public async ValueTask<MasterResult<MasterPage<Warehouse>>> PageAsync(int limit, string? cursor = null, CancellationToken ct = default)
+    public async ValueTask<MasterResult<MasterPage<Warehouse>>> PageAsync(int limit, string? cursor = null, CancellationToken ct = default, string? displayName = null)
     {
         var (context, error) = await MasterAccess.Check(contexts, authorizer, MasterOperation.ReadWarehouse, ct);
         if (context is null) return new(error);
-        if (limit < 1 || limit > MaximumPageSize || !MasterCursor.TryDecode(cursor, 2, context.Company, out var after)) return new(MasterResultCode.InvalidQuery);
-        var rows = await store.ListAsync(context.Company, after is null ? null : new WarehouseId(after), limit + 1, ct);
+        var name = displayName?.Trim();
+        if (limit < 1 || limit > MaximumPageSize || name?.Length > 100 || !MasterCursor.TryDecode(cursor, 2, context.Company, out var after)) return new(MasterResultCode.InvalidQuery);
+        var afterId = after is null ? null : new WarehouseId(after);
+        var rows = string.IsNullOrEmpty(name)
+            ? await store.ListAsync(context.Company, afterId, limit + 1, ct)
+            : await store.SearchByDisplayNameAsync(context.Company, name, afterId, limit + 1, ct);
         var ordered = rows.ToArray();
         if (ordered.Length > limit + 1 || ordered.Any(x => x.Company != context.Company || (after is not null && StringComparer.Ordinal.Compare(x.Id.Value, after) <= 0)) || ordered.Zip(ordered.Skip(1), (left, right) => StringComparer.Ordinal.Compare(left.Id.Value, right.Id.Value)).Any(c => c >= 0)) throw new InvalidOperationException("Warehouse store violated page contract.");
         var page = ordered.Take(limit).ToArray();

@@ -15,6 +15,8 @@
 
 ## 1. Executive Decision
 
+برای ادامهٔ UX-007، قابلیت بازیابی و بستن درخواست بی‌نتیجهٔ برنامه‌ریزی به‌صورت افزایشی پیاده شده است. وضعیت UAT عملی پس از اجرای مسیر توسط مالک محصول ثبت می‌شود. تعمیم الگو به سایر فرمان‌ها به شواهد و بازبینی تراکنش مالک آن‌ها وابسته است. [تصمیم و شواهد](../decisions/BUG-002-B-Fulfillment-Command-Recovery.md)
+
 **[Proposal] توسعه می‌تواند به‌صورت کنترل‌شده آغاز شود.** ابتدا Engineering Foundation و اولین Slice را به‌اندازه لازم مشخص می‌کنیم؛ سپس یک End-to-End قابل اجرا می‌سازیم و بعد قابلیت‌های تکمیلی و سناریوهای منفی MVP را تکمیل می‌کنیم. انجام تمام Detailed Designها پیش از اولین کدنویسی لازم نیست؛ هیچ Slice بدون Specification و Acceptance Criteria کافی وارد Implementation نمی‌شود.
 
 **اولین خروجی اجرایی هدف:** مسیر Good-only با یک Customer Relationship فعال، Customer Order معتبر، Acceptance مستقل، Sales Order Draft مشتق‌شده، Commit مستقل، یک Fulfillment، Stock Departure معتبر، Successful Delivery و Delivery Document متناظر؛ در مسیر اولیه با CP-01 = Optional و بدون Shipment. این مسیر تنها **اولین checkpoint** است، نه تعریف کامل MVP.

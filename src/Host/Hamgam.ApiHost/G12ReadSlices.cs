@@ -94,6 +94,23 @@ public sealed class G12OrderReads(IG12TrustedIdentityProvider? identities, IG12R
                 new(o.BusinessNumber.Value,Ref(o.Company,"CustomerRelationship",o.Relationship.Value),o.State.ToString(),o.Lines.Select(l=>new CustomerLineView(l.Id.Value,l.Product.Value,Quantity(l.Quantity))).ToArray())));
         } catch (OperationCanceledException) { throw; } catch (Exception) { return Error(503,"TechnicalFailure"); }
     }
+    public async ValueTask<Outcome> SalesByNumberAsync(string? number, Hamgam.Sales.Persistence.SqlSalesDraftStore? store,
+        Hamgam.Sales.Persistence.ISalesDraftNumberPolicy? policy, CancellationToken ct)
+    {
+        var (identity, failure) = await Authenticate(G12ReadResource.SalesOrder, ct);
+        if (failure is not null) return failure;
+        if (store is null || policy is null) return Error(503, "TechnicalFailure");
+        if (string.IsNullOrWhiteSpace(number) || number.Length > 256) return Error(400, "InvalidInput");
+        try
+        {
+            var id = await store.FindIdByNumberAsync(identity!.Company, new(number), policy, ct);
+            return id is null ? Error(404, "NotFound") : await SalesAsync(id.Value, ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (ArgumentException) { return Error(400, "InvalidInput"); }
+        catch (Exception) { return Error(503, "TechnicalFailure"); }
+    }
+
     public async ValueTask<Outcome> SalesAsync(string id, CancellationToken ct)
     {
         var (identity,failure) = await Authenticate(G12ReadResource.SalesOrder,ct); if (failure is not null) return failure;

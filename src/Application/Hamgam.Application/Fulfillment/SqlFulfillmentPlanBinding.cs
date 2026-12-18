@@ -117,8 +117,29 @@ public sealed class ChangeFulfillmentDestination(IEffectiveContextAccessor? cont
 
 // Public application read applies the same trusted Company and read authorization
 // as the other Fulfillment visibility operations.
-public sealed class ReadFulfillmentPlan(IEffectiveContextAccessor? contexts, IFulfillmentProgressAuthorizer? authorizer, IFulfillmentPlanReader? reader)
+public sealed record FulfillmentDestinationPage(string Code, CompanyId? Company = null, FulfillmentDestinationOption[]? Items = null, string? NextCursor = null);
+
+public sealed class ReadFulfillmentPlan(IEffectiveContextAccessor? contexts, IFulfillmentProgressAuthorizer? authorizer, IFulfillmentPlanReader? reader,
+    SqlFulfillmentPlanStore? catalog = null)
 {
+    public async Task<FulfillmentDestinationPage> ListDestinationCandidatesAsync(string? prefix, string? cursor, int limit, CancellationToken ct, bool includeInProgress = false, bool includeCompleted = false)
+    {
+        if (limit is < 1 or > 25 || prefix?.Length > 100 || cursor?.Length > 128) return new("InvalidInput");
+        try
+        {
+            var context = contexts is null ? null : await contexts.GetAsync(ct);
+            if (context?.Company is null || context.Actor is null) return new("ContextUnavailable");
+            if (authorizer is null || !await authorizer.CanReadAsync(context, ct)) return new("Unauthorized");
+            if (catalog is null) return new("TechnicalFailure");
+            var rows = await catalog.ListPlannedAsync(context.Company, prefix?.Trim(), cursor, limit + 1, ct, includeInProgress, includeCompleted);
+            return rows.Length > limit
+                ? new("Success", context.Company, rows[..limit], rows[limit - 1].Number)
+                : new("Success", context.Company, rows);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception) { return new("TechnicalFailure"); }
+    }
+
     public async ValueTask<PlanFulfillmentResult> ExecuteAsync(FulfillmentId? id, CancellationToken ct = default)
     {
         if (contexts is null) return new(PlanFulfillmentCode.ContextUnavailable);
@@ -262,6 +283,7 @@ public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFul
         SqlPlanStatus.Success when result.Plan is not null && !string.IsNullOrWhiteSpace(result.Version)=>new(PlanFulfillmentCode.Success,result.Plan,new(result.Version),result.State switch { FulfillmentStoredState.Planned=>FulfillmentProgressState.Planned,FulfillmentStoredState.InProgress=>FulfillmentProgressState.InProgress,FulfillmentStoredState.Completed=>FulfillmentProgressState.Completed,FulfillmentStoredState.Cancelled=>FulfillmentProgressState.Cancelled,_=>null },result.Replayed),
         SqlPlanStatus.NotFound=>new(PlanFulfillmentCode.NotFound), SqlPlanStatus.Stale=>new(PlanFulfillmentCode.StaleConflict),
         SqlPlanStatus.Rejected=>rejected??new(PlanFulfillmentCode.BusinessPrecondition), SqlPlanStatus.CorrelationConflict=>new(PlanFulfillmentCode.CorrelationConflict), SqlPlanStatus.TechnicalFailure=>new(PlanFulfillmentCode.TechnicalFailure),
+        SqlPlanStatus.InProgress=>new(PlanFulfillmentCode.InProgress), SqlPlanStatus.NotApplied=>new(PlanFulfillmentCode.NotApplied),
         _=>new(PlanFulfillmentCode.UnknownOutcome)
     };
 }

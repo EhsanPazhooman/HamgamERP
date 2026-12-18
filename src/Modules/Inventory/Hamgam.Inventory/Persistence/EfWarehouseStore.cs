@@ -52,4 +52,20 @@ public sealed class EfWarehouseStore(InventoryDbContext db) : IWarehouseStore
         var rows = await ListQuery(company, after, limit).ToListAsync(ct);
         return rows.Select(x => x.ToDomain()).ToArray();
     }
+    public async ValueTask<IReadOnlyList<Warehouse>> SearchByDisplayNameAsync(CompanyId company, string name, WarehouseId? after, int limit, CancellationToken ct)
+    {
+        if (limit is < 1 or > 101) throw new ArgumentOutOfRangeException(nameof(limit));
+        var owner = InternalIdentityKeyV1.Encode(company.Value);
+        var firstPage = after is null;
+        var key = after is null ? Array.Empty<byte>() : InternalIdentityKeyV1.Encode(after.Value).AsSpan(2).ToArray();
+        var length = key.Length + 2;
+        var rows = await db.Set<WarehouseRow>().FromSqlInterpolated($"""
+            SELECT TOP ({limit}) * FROM [inventory].[Warehouses]
+            WHERE [CompanyKey] = {owner} AND CHARINDEX({name}, [DisplayName]) > 0
+              AND ({firstPage} = 1 OR SUBSTRING([Id], 3, 256) > {key}
+                OR (SUBSTRING([Id], 3, 256) = {key} AND DATALENGTH([Id]) > {length}))
+            ORDER BY SUBSTRING([Id], 3, 256), DATALENGTH([Id]), [Id]
+            """).AsNoTracking().ToListAsync(ct);
+        return rows.Select(row => row.ToDomain()).ToArray();
+    }
 }

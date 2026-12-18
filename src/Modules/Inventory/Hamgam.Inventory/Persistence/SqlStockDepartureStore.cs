@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -10,10 +11,12 @@ using Hamgam.Foundation.Contracts;
 using Hamgam.Inventory.Domain;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
 
 namespace Hamgam.Inventory.Persistence;
 
-public enum SqlDepartureStatus { Success, NotFound, Rejected, Conflict, TechnicalFailure, UnknownOutcome }
+public enum SqlDepartureStatus { Success, NotFound, Rejected, Conflict, TechnicalFailure, UnknownOutcome, ReservationConflict }
 public sealed record SqlDepartureResult(SqlDepartureStatus Status,StockDeparture? Departure=null);
 public sealed record InventoryDepartureDecision(StockDeparture Departure,Quantity Allocated);
 public sealed record VersionedOnHand(Quantity Quantity,string Version);
@@ -29,7 +32,7 @@ public sealed record InventoryReservationView(string Id,CompanyId Company,string
 
 // Not registered: replay, reservation consumption and Fulfillment lifecycle must
 // be coordinated by their owners in the supplied transaction before activation.
-public sealed class SqlStockDepartureStore(InventoryDbContext db)
+public sealed class SqlStockDepartureStore(InventoryDbContext db, ILogger<SqlStockDepartureStore>? logger = null)
 {
     public async Task<SqlDepartureResult> ExecuteAsync(CompanyId company,string warehouse,string fulfillment,string line,
         Func<DbTransaction,CancellationToken,Task<bool>> begin,
@@ -39,10 +42,13 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
     {
         if(db.Database.CurrentTransaction is not null || db.ChangeTracker.Entries().Any()) throw new InvalidOperationException("An empty Inventory context is required.");
         var committing=false;
+        var stage="OpenTransaction";
         try
         {
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct); var sql=tx.GetDbTransaction();
+            stage="CheckCommandKey";
             if(!await begin(sql,ct)) return new(SqlDepartureStatus.Rejected);
+            stage="LoadOwnerFacts";
             var good=await resolveGood(sql,ct);
             if(string.IsNullOrWhiteSpace(good)) return new(SqlDepartureStatus.NotFound);
             var owner=Key(company.Value); var wh=Key(warehouse); var product=Key(good); var fulfillmentKey=Key(fulfillment); var lineKey=Key(line);
@@ -71,19 +77,19 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
             var fact=outcome.Departure;
             if(fact.Company!=company || fact.FulfillmentId!=fulfillment || fact.LineId!=line || fact.GoodId!=good || fact.WarehouseId!=warehouse) throw new InvalidOperationException("Invalid departure scope.");
             var amounts=DepartureAmounts.Calculate(outcome.Allocated,departed,onHand,fact.Quantity);
-            var consumed=0m;
+            var consumed=fact.Consumption.Sum(x=>x.Quantity.Amount);
+            if(active.Sum(x=>x.Remaining)-consumed>amounts.RemainingOnHand.Amount ||
+                applicable.Sum(x=>x.Remaining.Amount)-consumed>amounts.RemainingUndeparted.Amount)
+                return new(SqlDepartureStatus.ReservationConflict);
+            stage="SaveDepartureAndReceipt";
             foreach(var mapping in fact.Consumption)
             {
                 var selected=active.SingleOrDefault(x=>StringComparer.Ordinal.Equals(Unkey(x.Row.Id),mapping.ReservationId));
                 if(selected.Row is null || !selected.Row.Fulfillment.SequenceEqual(fulfillmentKey) || !selected.Row.Line.SequenceEqual(lineKey) || mapping.Quantity.Uom!=unit || mapping.Quantity.Amount>selected.Remaining)
                     throw new InvalidOperationException("Reservation consumption is invalid.");
-                consumed+=mapping.Quantity.Amount;
                 selected.Row.Revision=checked(selected.Row.Revision+1);
                 db.ReservationFacts.Add(new() { ReservationId=selected.Row.Id,Sequence=selected.Next,Kind=1,DepartureId=Key(fact.Id.Value),AmountBits=Bytes(mapping.Quantity.Amount),Actor=Key(fact.Actor.Value),At=fact.OccurredAt });
             }
-            if(active.Sum(x=>x.Remaining)-consumed>amounts.RemainingOnHand.Amount) throw new InvalidOperationException("Departure would leave reservations above on-hand.");
-            if(active.Where(x=>x.Row.Fulfillment.SequenceEqual(fulfillmentKey) && x.Row.Line.SequenceEqual(lineKey)).Sum(x=>x.Remaining)-consumed>amounts.RemainingUndeparted.Amount)
-                throw new InvalidOperationException("Departure would leave reservations above the undeparted line quantity.");
             stock.AmountBits=Bytes(amounts.RemainingOnHand.Amount);
             var id=Key(fact.Id.Value);
             db.Departures.Add(new() { Id=id,Company=owner,Fulfillment=fulfillmentKey,Line=lineKey,Good=product,Warehouse=wh,Uom=Key(fact.Quantity.Uom.Value),AmountBits=Bytes(fact.Quantity.Amount),Actor=Key(fact.Actor.Value),OccurredAt=fact.OccurredAt });
@@ -92,11 +98,16 @@ public sealed class SqlStockDepartureStore(InventoryDbContext db)
             var saved=await ReadInsideAsync(company,fact.Id,ct);
             if(!Same(fact,saved)) throw new InvalidOperationException("Inconsistent departure readback.");
             await complete(sql,saved!,ct); await db.SaveChangesAsync(ct);
-            committing=true; await tx.CommitAsync(ct); return new(SqlDepartureStatus.Success,saved);
+            committing=true; stage="Commit"; await tx.CommitAsync(ct); return new(SqlDepartureStatus.Success,saved);
         }
         catch(DbUpdateConcurrencyException) when(!committing) { return new(SqlDepartureStatus.Conflict); }
         catch(OperationCanceledException) when(!committing) { throw; }
-        catch(Exception) { return new(committing?SqlDepartureStatus.UnknownOutcome:SqlDepartureStatus.TechnicalFailure); }
+        catch(Exception error)
+        {
+            logger?.LogWarning("Stock departure unavailable at {Stage}; TraceId={TraceId}, ExceptionType={ExceptionType}, SqlErrorNumber={SqlErrorNumber}",
+                stage, Activity.Current?.TraceId.ToString(), error.GetType().Name, (error as SqlException ?? error.InnerException as SqlException)?.Number);
+            return new(committing?SqlDepartureStatus.UnknownOutcome:SqlDepartureStatus.TechnicalFailure);
+        }
         finally { db.ChangeTracker.Clear(); }
     }
     public async Task<StockDeparture?> FindAsync(CompanyId company,StockDepartureId id,CancellationToken ct=default)

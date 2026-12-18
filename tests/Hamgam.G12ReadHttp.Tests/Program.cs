@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc;
 using System.Text.Json.Serialization;
+using System.Text.Json;
 using System.Security.Claims;
 using Hamgam.ApiHost.G12.SecurityPersistence;
 using Microsoft.EntityFrameworkCore;
@@ -35,14 +36,65 @@ if (args.Length == 1 && args[0] == "--verify-command-guard")
     var commands=new G12CheckpointCommands(provider); var ct=CancellationToken.None;
     var versioned=new VersionedCommand("v","key"); var line=new CheckpointLine("line","source","1","kg");
     var results=new[] { await commands.Create(new("relationship","key",[line]),ct),await commands.RecoverCreate(new("relationship","key",[line]),ct),await commands.Accept("co",versioned,ct),await commands.RecoverAcceptance("co",versioned,ct),
-        await commands.Derive("co",versioned,ct),await commands.RecoverDerivation("co",versioned,ct),await commands.SetPrice("so",new("v","line","1","IRR"),ct),await commands.Commit("so",versioned,ct),await commands.Plan(new("so","v","warehouse",[line]),ct),
-        await commands.Destination("f",new("v","context","locality","address"),ct),await commands.Depart("f",new("v","key","line","warehouse","1","kg",DateTimeOffset.UnixEpoch),ct),
+        await commands.Derive("co",versioned,ct),await commands.RecoverDerivation("co",versioned,ct),await commands.SetPrice("so",new("v","line","1","IRR","key"),ct),await commands.Commit("so",versioned,ct),await commands.Plan(new("so","v","warehouse",[line]),ct),
+        await commands.Destination("f",new("v","context","locality","address","key"),ct),await commands.Depart("f",new("v","key","line","warehouse","1","kg",DateTimeOffset.UnixEpoch),ct),
         await commands.Deliver("f",new("v","key","receiver",DateTimeOffset.UnixEpoch),ct) };
     if(results.Any(x=>x is not ObjectResult { StatusCode:503 })) Environment.ExitCode=1;
     using var authorizedContext=new ServiceCollection().AddSingleton<IEffectiveContextAccessor,TestCommandContext>()
         .AddSingleton(new RecordSuccessfulDelivery(new TestCommandContext(),null,null,null)).BuildServiceProvider();
     var denied=await new G12CheckpointCommands(authorizedContext).Deliver("f",new("v","key","receiver",DateTimeOffset.UnixEpoch),ct);
     if(denied is not ObjectResult { StatusCode:403 }) Environment.ExitCode=1;
+    return;
+}
+if (args.Length == 1 && args[0] == "--verify-departure-contract")
+{
+    var reviewJson = """{"expectedVersion":"v","lineId":"line","warehouseId":"wh","amount":"2","uom":"EA","occurredAt":"2026-03-01T10:00:00+03:30"}""";
+    var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    if (JsonSerializer.Deserialize<DepartureReviewRequest>(reviewJson,jsonOptions)?.OccurredAt.ToUniversalTime() !=
+        new DateTimeOffset(2026,3,1,6,30,0,TimeSpan.Zero)) Environment.ExitCode=1;
+    try
+    {
+        JsonSerializer.Deserialize<DepartureReviewRequest>(reviewJson.Replace("+03:30","",StringComparison.Ordinal),jsonOptions);
+        Environment.ExitCode=1;
+    }
+    catch (JsonException) { }
+    using var host = WebApplication.CreateBuilder().Build();
+    var commands = new G12CheckpointCommands(host.Services);
+    var ct = CancellationToken.None;
+    var key = new CustomerCreateKeyRecoveryRequest("key");
+    var responses = new[]
+    {
+        await commands.DepartureWorkspace("f",ct),
+        await commands.DepartureReadiness("f",new("v","line","warehouse","1","EA",DateTimeOffset.UnixEpoch),ct),
+        await commands.RecoverDepartureByKey("f",key,ct),
+        await commands.RecoverDepartureByKey("f",key,ct,true)
+    };
+    if(responses.Any(x=>x is not ObjectResult { StatusCode:503 })) Environment.ExitCode=1;
+    return;
+}
+if (args.Length == 1 && args[0] == "--verify-delivery-contract")
+{
+    const string json = """{"expectedVersion":"v","receiver":"Receiver","occurredAt":"2026-03-01T10:00:00+03:30"}""";
+    const string command = """{"expectedVersion":"v","idempotencyKey":"key","receiver":"Receiver","occurredAt":"2026-03-01T10:00:00+03:30"}""";
+    var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    var at = new DateTimeOffset(2026,3,1,6,30,0,TimeSpan.Zero);
+    if (JsonSerializer.Deserialize<DeliveryRequest>(command,options)?.OccurredAt.ToUniversalTime()!=at ||
+        JsonSerializer.Deserialize<DeliveryReviewRequest>(json,options)?.OccurredAt.ToUniversalTime()!=at) Environment.ExitCode=1;
+    try { JsonSerializer.Deserialize<DeliveryReviewRequest>(json.Replace("+03:30","",StringComparison.Ordinal),options); Environment.ExitCode=1; }
+    catch (JsonException) { }
+    try { JsonSerializer.Deserialize<DeliveryRequest>(command.Replace("+03:30","",StringComparison.Ordinal),options); Environment.ExitCode=1; }
+    catch (JsonException) { }
+    using var host = WebApplication.CreateBuilder().Build();
+    var controller = new G12CheckpointCommands(host.Services);
+    var ct = CancellationToken.None;
+    var unavailable = new[]
+    {
+        await controller.DeliveryWorkspace("f",null,ct),
+        await controller.DeliveryWorkspace("f",new("v","Receiver",at),ct),
+        await controller.RecoverDeliveryByKey("f",new("key"),ct),
+        await controller.RecoverDeliveryByKey("f",new("key"),ct,true)
+    };
+    if (unavailable.Any(x=>x is not ObjectResult {StatusCode:503})) Environment.ExitCode=1;
     return;
 }
 if (args.Length == 1 && args[0] == "--verify-command-security")

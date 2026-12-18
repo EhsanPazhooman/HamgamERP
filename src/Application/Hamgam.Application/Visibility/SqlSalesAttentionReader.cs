@@ -25,6 +25,65 @@ public sealed record SalesAttentionItem(string Situation,string ObjectType,strin
 // One serializable Sales-owner read; conditions are derived, never persisted.
 public sealed class SqlSalesAttentionReader(SalesOrderPersistenceContext db,IEffectiveContextAccessor? contexts,IVisibilityAuthorizer? visibility,ISalesDraftAuthorizer? salesRead,ICustomerOrderReader customers,TimeProvider clock,ISalesOrderActionAuthorizer? actionAuthorization=null,ICustomerRelationshipStore? relationships=null,IProductStore? products=null,SqlCheckpointApprovalPolicy? approval=null)
 {
+    public async Task<VisibilityResult> DerivationLinkAsync(string id, CancellationToken ct)
+    {
+        var context = contexts is null ? null : await contexts.GetAsync(ct);
+        if (context?.Actor is null || context.Company is null || visibility is null) return new("ContextUnavailable");
+        if (!await visibility.CanReadCustomerOrdersAsync(context, ct)) return new("Unauthorized");
+        try
+        {
+            var orderId = new CustomerOrderId(id);
+            var company = InternalIdentityKeyV1.Encode(context.Company.Value);
+            var source = InternalIdentityKeyV1.Encode(orderId.Value);
+            var canReadSales = salesRead is not null && await salesRead.CanReadAsync(context, ct);
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var version = await db.Headers.AsNoTracking().Where(x => x.Company == company && x.Id == source)
+                .Select(x => x.Version).SingleOrDefaultAsync(ct);
+            if (version is null) return new("NotFound");
+            // The source link is retained for every sales lifecycle state.
+            var linked = await db.DraftHeaders.AsNoTracking().Where(x => x.Company == company && x.SourceOrder == source)
+                .Select(x => new { x.Id, x.Number }).SingleOrDefaultAsync(ct);
+            await tx.CommitAsync(ct);
+            return new("Success", new
+            {
+                companyId = context.Company.Value,
+                sourceOrderId = orderId.Value,
+                version = Convert.ToBase64String(version),
+                exists = linked is not null,
+                salesOrder = linked is not null && canReadSales
+                    ? new { id = InternalIdentityKeyV1.Decode(linked.Id), number = linked.Number }
+                    : null
+            });
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (ArgumentException) { return new("InvalidInput"); }
+        catch (Exception) { return new("TechnicalFailure"); }
+    }
+
+    public async Task<VisibilityResult> CustomerReadinessAsync(string id, CancellationToken ct)
+    {
+        if (contexts is null || visibility is null) return new("ContextUnavailable");
+        var context = await contexts.GetAsync(ct);
+        if (context?.Actor is null || context.Company is null) return new("ContextUnavailable");
+        if (!await visibility.CanReadSalesAttentionAsync(context, ct) || !await visibility.CanReadCustomerOrdersAsync(context, ct))
+            return new("Unauthorized");
+        try
+        {
+            var orderId = new CustomerOrderId(id);
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var material = await new SqlCustomerOrderReader(db).FindAsync(context.Company, orderId, ct);
+            if (material is null) return new("NotFound");
+            var order = CustomerOrderReadMaterialMapper.Restore(material).Order;
+            var readiness = await SalesActionReadiness.CustomerAsync(context, order, tx.GetDbTransaction(),
+                actionAuthorization, relationships, products, approval, clock, ct);
+            await tx.CommitAsync(ct);
+            return new("Success", new { companyId = context.Company.Value, version = material.Version.OpaqueValue, readiness });
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (ArgumentException) { return new("InvalidInput"); }
+        catch (Exception) { return new("TechnicalFailure"); }
+    }
+
     public async Task<VisibilityResult> ReadAsync(string kind,int limit,string? cursor,CancellationToken ct=default)
     {
         if(contexts is null || visibility is null)return new("ContextUnavailable");

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-const dll=fileURLToPath(new URL('../../../tests/Hamgam.G12ReadHttp.Tests/bin/Debug/net10.0/Hamgam.G12ReadHttp.Tests.dll',import.meta.url));
+const dll=process.env.HAMGAM_G12_HTTP_TEST_DLL ?? fileURLToPath(new URL('../../../tests/Hamgam.G12ReadHttp.Tests/bin/Debug/net10.0/Hamgam.G12ReadHttp.Tests.dll',import.meta.url));
 async function host(t,mode) {
   for(let i=0;i<5;i++) {
     const child=spawn('dotnet',[dll,'--isolated-read-tests'],{env:{...process.env,G12_READ_TEST_MODE:mode},stdio:['ignore','pipe','pipe']});t.after(()=>child.kill());

@@ -12,5 +12,7 @@ public interface IWarehouseStore
     ValueTask<bool> TryCreateAsync(Warehouse warehouse, CancellationToken ct);
     ValueTask<Warehouse?> FindAsync(CompanyId company, WarehouseId id, CancellationToken ct);
     ValueTask<IReadOnlyList<Warehouse>> ListAsync(CompanyId company, WarehouseId? after, int limit, CancellationToken ct);
+    ValueTask<IReadOnlyList<Warehouse>> SearchByDisplayNameAsync(CompanyId company, string name, WarehouseId? after, int limit, CancellationToken ct)
+        => throw new System.NotSupportedException("Warehouse name search is unavailable.");
 }
 public interface IWarehouseIdGenerator { WarehouseId NewId(); }

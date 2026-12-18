@@ -10,6 +10,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
 {
     internal DbSet<FulfillmentPlanRow> Plans => Set<FulfillmentPlanRow>();
     internal DbSet<FulfillmentCreateRequestRow> CreateRequests => Set<FulfillmentCreateRequestRow>();
+    internal DbSet<ClosedFulfillmentCreateKeyRow> ClosedCreateKeys => Set<ClosedFulfillmentCreateKeyRow>();
     internal DbSet<FulfillmentPlanLineRow> PlanLines => Set<FulfillmentPlanLineRow>();
     internal DbSet<FulfillmentSourceLockRow> SourceLocks => Set<FulfillmentSourceLockRow>();
     internal DbSet<FulfillmentNumberCounterRow> NumberCounters => Set<FulfillmentNumberCounterRow>();
@@ -20,6 +21,7 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
     internal DbSet<FulfillmentCancellationRow> Cancellations => Set<FulfillmentCancellationRow>();
     internal DbSet<FulfillmentDeliveryRow> Deliveries => Set<FulfillmentDeliveryRow>();
     internal DbSet<FulfillmentDeliveryRequestRow> DeliveryRequests => Set<FulfillmentDeliveryRequestRow>();
+    internal DbSet<ClosedDeliveryKeyRow> ClosedDeliveryKeys => Set<ClosedDeliveryKeyRow>();
     internal DbSet<FulfillmentDeliveryLineRow> DeliveryLines => Set<FulfillmentDeliveryLineRow>();
     internal DbSet<FulfillmentShipmentRow> Shipments => Set<FulfillmentShipmentRow>();
     internal DbSet<FulfillmentShipmentRequestRow> ShipmentRequests => Set<FulfillmentShipmentRequestRow>();
@@ -42,6 +44,13 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         request.Property(x=>x.ResultVersion).HasColumnType("binary(8)").IsRequired();
         request.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)").IsRequired();
         request.HasOne<FulfillmentPlanRow>().WithMany().HasForeignKey(x=>x.FulfillmentId).OnDelete(DeleteBehavior.Restrict);
+        var closed = modelBuilder.Entity<ClosedFulfillmentCreateKeyRow>();
+        closed.ToTable("ClosedFulfillmentCreateKeys");
+        closed.HasKey(x => new { x.Company, x.KeyHash });
+        closed.Property(x => x.Company).HasColumnType("varbinary(258)");
+        closed.Property(x => x.KeyHash).HasColumnType("binary(32)");
+        closed.Property(x => x.KeyBytes).IsRequired();
+        closed.Property(x => x.SalesOrderId).HasColumnType("varbinary(258)").IsRequired();
         var l=modelBuilder.Entity<FulfillmentPlanLineRow>(); l.ToTable("FulfillmentLines"); l.HasKey(x=>new { x.FulfillmentId,x.Id });
         l.Property(x=>x.FulfillmentId).HasColumnType("varbinary(258)"); l.Property(x=>x.Id).HasColumnType("varbinary(258)");
         l.Property(x=>x.SalesLineId).HasColumnType("varbinary(258)").IsRequired(); l.Property(x=>x.Uom).HasColumnType("varbinary(258)").IsRequired();
@@ -87,6 +96,13 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
         deliveryRequest.HasKey(x=>new { x.Company,x.KeyHash }); deliveryRequest.Property(x=>x.Company).HasColumnType("varbinary(258)"); deliveryRequest.Property(x=>x.KeyHash).HasColumnType("binary(32)");
         deliveryRequest.Property(x=>x.KeyBytes).IsRequired(); deliveryRequest.Property(x=>x.RequestBytes).IsRequired(); deliveryRequest.Property(x=>x.DeliveryId).HasColumnType("varbinary(258)").IsRequired();
         deliveryRequest.Property(x=>x.ResultVersion).HasColumnType("binary(8)").IsRequired(); deliveryRequest.HasOne<FulfillmentDeliveryRow>().WithMany().HasForeignKey(x=>x.DeliveryId).OnDelete(DeleteBehavior.Restrict);
+        var closedDelivery = modelBuilder.Entity<ClosedDeliveryKeyRow>();
+        closedDelivery.ToTable("ClosedDeliveryKeys");
+        closedDelivery.HasKey(x => new { x.Company, x.KeyHash });
+        closedDelivery.Property(x => x.Company).HasColumnType("varbinary(258)");
+        closedDelivery.Property(x => x.KeyHash).HasColumnType("binary(32)");
+        closedDelivery.Property(x => x.KeyBytes).IsRequired();
+        closedDelivery.Property(x => x.FulfillmentId).HasColumnType("varbinary(258)").IsRequired();
         var delivered=modelBuilder.Entity<FulfillmentDeliveryLineRow>(); delivered.ToTable("DeliveryLineFacts");
         delivered.HasKey(x=>new { x.DeliveryId,x.LineId }); delivered.Property(x=>x.DeliveryId).HasColumnType("varbinary(258)");
         delivered.Property(x=>x.LineId).HasColumnType("varbinary(258)"); delivered.Property(x=>x.SalesLineId).HasColumnType("varbinary(258)").IsRequired();
@@ -114,6 +130,9 @@ public sealed class FulfillmentDbContext(DbContextOptions<FulfillmentDbContext> 
             throw new InvalidOperationException("Fulfillment line provenance is immutable.");
         if(ChangeTracker.Entries<FulfillmentSourceLockRow>().Any(e=>e.State==EntityState.Deleted)) throw new InvalidOperationException("Planning source locks cannot be deleted.");
         if(ChangeTracker.Entries<FulfillmentCreateRequestRow>().Any(e=>e.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Fulfillment creation outcomes are immutable.");
+        if (ChangeTracker.Entries<ClosedFulfillmentCreateKeyRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted) ||
+            ChangeTracker.Entries<ClosedDeliveryKeyRow>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
+            throw new InvalidOperationException("Closed Fulfillment creation keys are immutable.");
         if(ChangeTracker.Entries<FulfillmentNumberCounterRow>().Any(e=>e.State==EntityState.Deleted || (e.State==EntityState.Modified && e.Property(x=>x.LastNumber).CurrentValue<=e.Property(x=>x.LastNumber).OriginalValue)))
             throw new InvalidOperationException("Fulfillment number counters cannot decrease or be deleted.");
         if(ChangeTracker.Entries<DeliveryDocumentNumberCounterRow>().Any(e=>e.State==EntityState.Deleted || (e.State==EntityState.Modified && e.Property(x=>x.LastNumber).CurrentValue<=e.Property(x=>x.LastNumber).OriginalValue)))

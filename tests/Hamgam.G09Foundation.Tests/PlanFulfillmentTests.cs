@@ -10,6 +10,7 @@ using Hamgam.Sales.Domain;
 using Xunit;
 using Hamgam.Fulfillment.Persistence;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 public class PlanFulfillmentTests
 {
@@ -156,6 +157,64 @@ public class PlanFulfillmentTests
         Assert.Equal((byte)2,Assert.Single(result.Fulfillment!.Destination!.Address));
         Assert.Equal("actor",Assert.Single(result.Fulfillment.DestinationHistory).Actor.Value);
     }
+    [Fact]
+    public async Task Correlated_planning_normalizes_decimals_and_preserves_line_order_and_identity()
+    {
+        var transaction = new CaptureCorrelation();
+        var service = new PlanFulfillment(new Access(), new Auth(true), new Warehouses(false), transaction);
+        FulfillmentAllocation[] lines =
+        [
+            new(new("line-b"), "source-b", new(50.000m, new("EA"))),
+            new(new("line-a"), "source-a", new(0.0000000000000000000000000001m, new("EA")))
+        ];
+        var ct = TestContext.Current.CancellationToken;
+        await service.ExecuteWithDestinationAsync(new("so"), new("version"), new("wh"), lines, null, ct, "fixture-command");
+        var submitted = transaction.Correlation!;
+        await service.ExecuteWithDestinationAsync(new("so"), new("version"), new("wh"),
+            [lines[0] with { Quantity = new(50m, new("EA")) }, lines[1]], null, ct, "fixture-command", recoverOnly: true);
+        Assert.Equal(submitted.KeyBytes, transaction.Correlation!.KeyBytes);
+        Assert.Equal(submitted.RequestBytes, transaction.Correlation.RequestBytes);
+        Assert.Equal(new[] { "actor", "fixture-command" }, JsonSerializer.Deserialize<string[]>(submitted.KeyBytes));
+        using var request = JsonDocument.Parse(submitted.RequestBytes);
+        var body = request.RootElement;
+        Assert.Equal("so", body.GetProperty("source").GetString());
+        Assert.Equal("version", body.GetProperty("version").GetString());
+        Assert.Equal("wh", body.GetProperty("warehouse").GetString());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("destinationContext").ValueKind);
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("destinationAddress").ValueKind);
+        Assert.Collection(body.GetProperty("lines").EnumerateArray(),
+            line => Assert.Equal(("line-b", "source-b", "50", "EA"), ReadLine(line)),
+            line => Assert.Equal(("line-a", "source-a", "1E-28", "EA"), ReadLine(line)));
+
+        static (string?, string?, string?, string?) ReadLine(JsonElement line) =>
+            (line.GetProperty("id").GetString(), line.GetProperty("source").GetString(),
+                line.GetProperty("amount").GetString(), line.GetProperty("uom").GetString());
+    }
+
+    private sealed class CaptureCorrelation : IPlanFulfillmentTransaction, ICorrelatedPlanFulfillmentTransaction
+    {
+        public FulfillmentCreateCorrelation? Correlation { get; private set; }
+
+        public ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId company, ActorId actor, SalesOrderId source,
+            SalesOrderVersion version, Func<SalesOrderDraft, PlanAllocation, CancellationToken, ValueTask<PlanFulfillmentResult>> decide, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public ValueTask<PlanFulfillmentResult> ExecuteCorrelatedAsync(CompanyId company, ActorId actor, SalesOrderId source,
+            SalesOrderVersion version, FulfillmentCreateCorrelation correlation,
+            Func<SalesOrderDraft, PlanAllocation, CancellationToken, ValueTask<PlanFulfillmentResult>> decide, CancellationToken ct)
+        {
+            Assert.Equal(new ActorId("actor"), actor);
+            return RecoverAsync(company, correlation, ct);
+        }
+
+        public ValueTask<PlanFulfillmentResult> RecoverAsync(CompanyId company, FulfillmentCreateCorrelation correlation, CancellationToken ct)
+        {
+            Assert.Equal(new CompanyId("company"), company);
+            Correlation = correlation;
+            return ValueTask.FromResult(new PlanFulfillmentResult(PlanFulfillmentCode.UnknownOutcome));
+        }
+    }
+
     [Fact] public async Task Rejects_capacity_ineligible_sources_and_missing_or_foreign_dependencies()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -13,5 +13,7 @@ public interface IProductStore
     ValueTask<bool> TryCreateAsync(Domain.Product product, CancellationToken ct);
     ValueTask<Domain.Product?> FindAsync(CompanyId company, ProductId id, CancellationToken ct);
     ValueTask<IReadOnlyList<Domain.Product>> ListAsync(CompanyId company, ProductId? after, int limit, CancellationToken ct);
+    ValueTask<IReadOnlyList<Domain.Product>> SearchByDisplayNameAsync(CompanyId company, string name, ProductId? after, int limit, CancellationToken ct)
+        => throw new System.NotSupportedException("Product name search is unavailable.");
 }
 public interface IProductIdGenerator { ProductId NewId(); }

@@ -948,6 +948,8 @@ Actor Accepted Customer Order را بررسی می‌کند.
 ### Domain: FUL
 
 #### FSPEC-FUL-001 — Plan Physical Fulfillment from Effective Commitment
+
+If the submission response is lost, the actor can read the original result. When the original payload is retained, the actor can explicitly confirm a retry of the same request. The actor can also explicitly close an unused request. An in-progress command is kept pending. A confirmed closure permits a new review against current capacity. It has no Fulfillment lifecycle or allocation effect. [Recovery decision](../decisions/BUG-002-B-Fulfillment-Command-Recovery.md)
 **Status:** Confirmed for v0.1  
 **Domain:** Fulfillment  
 **Primary Actor(s):** Fulfillment / Operations Actor  
@@ -1389,6 +1391,8 @@ Warehouse Actor departure quantity را برای Fulfillment Line ثبت می‌
 - Given first valid departure When recorded Then fulfillment In Progress.
 - Given failed prerequisite Then no successful partial departure fact created.
 
+The G12 workspace can calculate an advisory maximum from authorized remaining allocation, physical stock, current policy and active reservations on the same product and warehouse. Review displays expected stock, allocation and reservation changes. Confirmation revalidates all prerequisites in the material transaction. The occurrence must carry an explicit offset and be at or before server time when newly recorded. A lost response can be reconciled by replaying the original outcome or explicitly closing an unused key. [Candidate workspace decision](../decisions/INV-04-Physical-Departure-Workspace.md)
+
 #### FSPEC-INV-004 — Physical Departure Progress and Historical Visibility
 **Status:** Confirmed for v0.1  
 **Domain:** Inventory / Visibility  
@@ -1534,6 +1538,8 @@ Fulfillment full departed برای مرحله delivery بررسی می‌شود.
 ### Domain: DEL
 
 #### FSPEC-DEL-001 — Record Successful Physical Delivery
+
+**Checkpoint workspace binding.** The actor reviews current departure and destination facts and provides the actual receiver and local occurrence. Documentary material derives from the protected destination and the authoritative Delivery fact. Review performs no write. The submitted command revalidates under the existing owner transaction. [FUL-10 Successful Delivery Workspace](../decisions/FUL-10-Successful-Delivery-Workspace.md)
 **Status:** Confirmed for v0.1  
 **Domain:** Delivery  
 **Primary Actor(s):** Delivery-related Actor  
@@ -1585,6 +1591,8 @@ Delivery-related Actor successful delivery را ثبت می‌کند.
 - Given Delivery already exists When second requested Then reject.
 
 #### FSPEC-DEL-002 — Delivery Outcome and Fulfilled Quantity Visibility
+
+**Checkpoint workspace binding.** Completed Fulfillment reads expose recorded Delivery, actual quantities, current Sales commitment effects and the typed Delivery Document reference. Preview quantities are labeled as predictions. [FUL-10 Successful Delivery Workspace](../decisions/FUL-10-Successful-Delivery-Workspace.md)
 **Status:** Confirmed for v0.1  
 **Domain:** Delivery / Sales Visibility  
 **Primary Actor(s):** Sales Actor; Operations; Delivery Actor; Manager/Supervisor  
@@ -1916,6 +1924,8 @@ Actor object را reference/search/trace می‌کند.
 - Given Cancelled object Then number still traceable.
 
 #### FSPEC-DOC-002 — Create and Trace Delivery Document with Successful Delivery
+
+The checkpoint creates the document from the same historical receiver, occurrence, actor, destination and line facts as Successful Delivery. The Fulfillment owner issues its Business Number inside the same transaction. [FUL-10 workspace decision](../decisions/FUL-10-Successful-Delivery-Workspace.md)
 **Status:** Confirmed for v0.1  
 **Domain:** Documents / Delivery  
 **Primary Actor(s):** Delivery-related Actor  

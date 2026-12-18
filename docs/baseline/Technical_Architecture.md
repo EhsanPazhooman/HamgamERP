@@ -657,6 +657,10 @@ Business semantics یک Document متعلق به Domain مرتبط است.
 
 Successful Delivery ↔ Delivery Document
 
+The FUL-10 workspace composes inventory departures, the protected destination, Sales commitment effects and Fulfillment history as an advisory read. The Fulfillment owner remains responsible for the atomic material result and actor-scoped replay and closure evidence. [FUL-10 Successful Delivery Workspace](../decisions/FUL-10-Successful-Delivery-Workspace.md)
+
+The FUL-10 workspace composes inventory departures, the protected destination, Sales commitment effects and Fulfillment history as an advisory read. The Fulfillment owner remains responsible for the atomic material result and actor-scoped replay and closure evidence. [FUL-10 Successful Delivery Workspace](../decisions/FUL-10-Successful-Delivery-Workspace.md)
+
 است.
 
 Document Foundation فقط common infrastructure و contracts را ارائه می‌دهد.
@@ -1054,7 +1058,7 @@ Technical constraints قطعی فعلی:
 | Security             | Auth technology / RBAC / Permission Matrix  |
 | Identification       | ID generator                                |
 | Business Number      | format / sequence / reset                   |
-| Localization         | calendar/locale technology                  |
+| Localization         | Persian calendar and date/time UI selected for current business frontend under [UI-017](../decisions/UI-017-Shared-Persian-Date-Time-Picker.md); wider localization technology remains open |
 | Deployment           | SaaS / self-hosted / on-prem / hybrid       |
 | Infrastructure       | cloud / container orchestration             |
 | Performance          | latency/throughput targets                  |
@@ -1116,6 +1120,8 @@ Technical constraints قطعی فعلی:
 - **D018:** Action-time revalidation
 - **D019:** Durable post-commit publication
 - **D020:** Pre/post-commit failure distinction
+  - Fulfillment planning serializes a scoped command key within its owner SQL transaction. Original success commits with the business facts. Explicit closure of an unused key creates immutable technical evidence and excludes future execution with that key. A missing receipt is inconclusive. Apply the same pattern to other commands only after reviewing their owner transaction and recovery contract. [Decision and rollout](../decisions/BUG-002-B-Fulfillment-Command-Recovery.md)
+  - Physical Departure uses the same recovery pattern at the Inventory owner boundary. The Inventory execution, receipt lookup and unused-key closure share a transaction-owned lock. The cross-module read projection computes advisory departure constraints. The write transaction remains authoritative for stock, reservation consumption, immutable departure facts and the Fulfillment transition. [Physical Departure decision](../decisions/INV-04-Physical-Departure-Workspace.md)
 
 **Foundation**
 

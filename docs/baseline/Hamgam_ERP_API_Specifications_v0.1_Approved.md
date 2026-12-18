@@ -342,6 +342,8 @@ These are **shape examples**: the final transport binding must specify canonical
 - `FUL-10` validates full departure + receiver + valid documentary outcome; its success atomically creates Successful Delivery, related Delivery Document, delivered quantities and Completed Fulfillment. Client does **not** supply a partial delivery quantity within this Fulfillment.
 - Retry `FUL-10` with same key and request returns original Delivery/Document outcome, not a duplicate; a different key attempting a second Delivery still violates the Business Rule.
 
+The checkpoint workspace adds scoped selection, a FUL-11 workspace read, advisory FUL-10 preview, and explicit unused-key closure. Closure shares the writer's command lock and establishes `NotApplied` only after a durable Fulfillment-owned record. A committed result always takes precedence. [Endpoint and migration details](../decisions/FUL-10-Successful-Delivery-Workspace.md)
+
 ### 9.4 Termination, Cancellation and Closure
 
 - `SAL-13` can terminate only currently **terminable** Good quantity not bound to open Fulfillments; reason required. Does not release Stock, deliver or auto-close.
@@ -770,6 +772,20 @@ All seven items are **refinement or follow-on design gates**, not permission to 
 - **Deferred Implications:** field path format.
 
 #### API-D024 — Retry & Uncertain Outcome
+
+**FUL-01 checkpoint binding (BUG-002-B).** Both `POST /candidate/checkpoint/sales-orders/{id}/recover-fulfillment-key` and `POST /candidate/checkpoint/sales-orders/{id}/close-unused-fulfillment-key` take `{"idempotencyKey":"..."}`. The latter requires explicit confirmation, an owned Sales Order and planning authorization. Neither endpoint can create a Fulfillment.
+
+| HTTP | Result |
+|---|---|
+| 200 | `{plan, originalRequest, replayed:true}` for original success, or `{code:"NotApplied"}` for a committed closure |
+| 409 | `InProgress` during active execution or reconciliation, or `CorrelationConflict` for an incompatible identity |
+| 503 | `UnknownOutcome` when evidence is unavailable or inconclusive, or `RecoveryUnavailable` for a technical dependency failure |
+
+Authorization and input failures retain their separate HTTP categories. Submission with a closed key returns `409 NotApplied`. A same-key retry uses the original payload and requires explicit user confirmation. A closed key requires a new review and a new command identity. All checkpoint command responses include `X-Correlation-ID` when the request reaches the authenticated command wrapper. [Decision](../decisions/BUG-002-B-Fulfillment-Command-Recovery.md)
+
+**FUL-06 checkpoint binding.** `GET /candidate/checkpoint/destination-fulfillments?q=…&cursor=…&limit=…` returns company-scoped planned Fulfillment references and numbers, with maximum page size 25. `GET /candidate/checkpoint/fulfillments/{id}/destination-workspace` returns the current snapshot, Fulfillment version, allocations, stage and action grants. The existing `destination-correlated` and `recover-destination-key` endpoints retain the immutable outcome and include the immutable Fulfillment business number. Recovery returns `409 InProgress` on a busy key, `503 RecoveryUnavailable` on a technical dependency failure, or `503 UnknownOutcome` when the original result cannot be established. [Workspace and recovery decision](../decisions/FUL-06-Destination-Workspace.md)
+
+**INV-04/05 checkpoint binding.** The `departure-fulfillments` and `fulfillments/{id}/departure-workspace` queries return scoped business references and current execution facts. The `departure-readiness` preview shares these owner facts and always revalidates during the material command. Occurrence includes an explicit UTC offset. Key lookup and closure replay a committed receipt first. An unused key can produce a terminal `NotApplied` only after a durable Inventory-owned closure. A late submission with that key is rejected. [Workspace endpoints, status codes and rollout](../decisions/INV-04-Physical-Departure-Workspace.md)
 
 - **Status:** Approved (user-selected).
 - **Context:** pre/post commit و network uncertainty متفاوتند.

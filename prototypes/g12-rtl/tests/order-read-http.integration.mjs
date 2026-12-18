@@ -4,11 +4,19 @@ import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {OrderReadClient} from '../.test-build/order-read-client.mjs';
-const dll=fileURLToPath(new URL('../../../tests/Hamgam.G12ReadHttp.Tests/bin/Debug/net10.0/Hamgam.G12ReadHttp.Tests.dll',import.meta.url));
+const dll=process.env.HAMGAM_G12_HTTP_TEST_DLL ?? fileURLToPath(new URL('../../../tests/Hamgam.G12ReadHttp.Tests/bin/Debug/net10.0/Hamgam.G12ReadHttp.Tests.dll',import.meta.url));
 const openapi=JSON.parse(await readFile(new URL('../contract/candidate.openapi.json',import.meta.url),'utf8'));
 test('both Application read adapters propagate cancellation',()=>{const p=spawnSync('dotnet',[dll,'--verify-cancellation'],{encoding:'utf8',timeout:10000});assert.equal(p.status,0,p.stderr);});
 test('default MVC discovery does not expose these controllers',()=>{const p=spawnSync('dotnet',[dll,'--verify-disabled'],{encoding:'utf8',timeout:10000});assert.equal(p.status,0,p.stderr);});
 test('checkpoint commands fail closed without trusted context',()=>{const p=spawnSync('dotnet',[dll,'--verify-command-guard'],{encoding:'utf8',timeout:10000});assert.equal(p.status,0,p.stderr);});
+test('departure requests require an explicit occurrence offset and unavailable bindings fail closed',()=>{
+  const result=spawnSync('dotnet',[dll,'--verify-departure-contract'],{encoding:'utf8',timeout:10000});
+  assert.equal(result.status,0,result.stderr);
+});
+test('delivery checkpoint request bindings require an explicit occurrence offset and absent services fail closed',()=>{
+  const result=spawnSync('dotnet',[dll,'--verify-delivery-contract'],{encoding:'utf8',timeout:10000});
+  assert.equal(result.status,0,result.stderr);
+});
 test('command security binds validated identity to explicit per-action policy',()=>{const p=spawnSync('dotnet',[dll,'--verify-command-security'],{encoding:'utf8',timeout:10000});assert.equal(p.status,0,p.stderr);});
 test('development identity mapping rejects ambiguous, foreign and production use',()=>{const p=spawnSync('dotnet',[dll,'--verify-dev-mapping'],{encoding:'utf8',timeout:10000});assert.equal(p.status,0,p.stderr);});
 test('security and instance EF metadata and cancellation require no database',()=>{const p=spawnSync('dotnet',[dll,'--verify-security-models'],{encoding:'utf8',timeout:10000});assert.equal(p.status,0,p.stderr);});

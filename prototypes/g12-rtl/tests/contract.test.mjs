@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { fromCandidateRef, fromCandidateError, fromCandidateCommand, quantityFromPresentation } from '../.test-build/candidate-mapping.mjs';
 import SwaggerParser from '@apidevtools/swagger-parser';
 import { exerciseCandidate } from '../contract/harness.mjs';
@@ -10,6 +11,23 @@ const operations=Object.entries(spec.paths).flatMap(([path,methods])=>Object.ent
 const resolve=name=>schemas[name];
 test('candidate passes independent OpenAPI structural validation',async()=>{
   const validated=await SwaggerParser.validate(structuredClone(spec)); assert.equal(validated.openapi,'3.0.3');
+});
+test('checkpoint delivery OpenAPI describes the implemented routes and distinguishes review, replay and closure',async()=>{
+  const file=new URL(spec.externalDocs.url, new URL('../contract/candidate.openapi.json',import.meta.url));
+  const checkpoint=await SwaggerParser.validate(fileURLToPath(file));
+  const host=await readFile(new URL('../../../src/Host/Hamgam.ApiHost/Program.cs',import.meta.url),'utf8');
+  for(const [path,pathItem] of Object.entries(checkpoint.paths)) {
+    const method=pathItem.get?'Get':'Post';
+    assert.ok(host.includes(`Map${method}("${path}"`),path);
+  }
+  const operations=checkpoint.paths;
+  const base='/candidate/checkpoint/fulfillments/{id}';
+  assert.equal(Object.keys(operations).length,8);
+  assert.deepEqual(operations[base+'/delivery-review'].post.requestBody.content['application/json'].schema.required,
+    ['expectedVersion','receiver','occurredAt']);
+  const resolved=operations[base+'/close-delivery-key'].post.responses['200'].content['application/json'].schema.oneOf;
+  assert.deepEqual(resolved[1].properties.code.enum,['NotApplied']);
+  assert.ok(resolved[0].allOf[1].required.includes('originalRequest'));
 });
 function valid(schema,value){
   if(schema.$ref) return valid(resolve(schema.$ref.split('/').at(-1)),value);

@@ -4,4 +4,4 @@ import {App} from './App';
 import {OrderReadClient} from './order-read-client';
 import './styles.css';
 const reads=new OrderReadClient((path,init)=>fetch(path,init),'company-a');
-createRoot(document.getElementById('root')!).render(<App orderReads={reads} />);
+createRoot(document.getElementById('root')!).render(<><p className="prototype-banner">TEST-ONLY · محیط خواندن آزمایشی</p><App orderReads={reads} /></>);

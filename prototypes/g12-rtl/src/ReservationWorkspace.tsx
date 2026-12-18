@@ -4,6 +4,8 @@ import {listPending,registerPending,resolvePending,clearResolved} from './Pendin
 import {usePendingSelection} from './usePendingSelection';
 import {BusinessQuantity} from './BusinessQuantity';
 import {BusinessTime} from './BusinessTime';
+import {PersianDateTimePicker} from './PersianDateTimePicker';
+import {validatePickerDraft} from './persian-date-time';
 
 type Transport=(path:string,init:RequestInit)=>Promise<Response>;
 type Pending={path:string;recovery:string;body:string;kind:'reservation'|'policy'};
@@ -11,7 +13,6 @@ type Amount={amount:string;uom:string};
 type Event={kind:string;departureId:string|null;quantity:Amount;actorId:string;at:string};
 type Reservation={id:string;companyId:string;fulfillmentId:string;lineId:string;warehouseId:string;goodId:string;original:Amount;consumed:Amount;released:Amount;remaining:Amount;createdBy:string;createdAt:string;version:string;history:Event[]};
 type ReservationEvidence={Action:'create'|'release';Target:string;Line:string|null;Version:string;Warehouse:string|null;amount:string;uom:string;occurredAt:string};
-function inputInstant(value:string):string|null {if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/i.test(value))return null;const d=new Date(value);return Number.isFinite(d.getTime())?d.toISOString():null;}
 async function reservationFingerprint(x:ReservationEvidence):Promise<string>{const amount=typeof x?.amount==='string'?recoveryDecimal(x.amount):null;const date=new Date(x?.occurredAt);if(!x || !['create','release'].includes(x.Action) || !x.Target || !x.Version || !x.uom || !amount || !Number.isFinite(date.getTime()) || (x.Line!==null && typeof x.Line!=='string') || (x.Warehouse!==null && typeof x.Warehouse!=='string'))throw Error('Invalid reservation evidence');return recoveryFingerprint([x.Action,x.Target,x.Line,x.Version,x.Warehouse,amount,x.uom,date.toISOString()]);}
 type Stock={onHand:Amount;activeReserved:Amount;reservable:Amount;reservations:Reservation[]};
 type Policy={revision:number;policy:string;history:{revision:number;policy:string;actorId:string;occurredAt:string}[]};
@@ -67,11 +68,11 @@ export function ReservationWorkspace({send}:{send:Transport}) {
     try {
       let saved=durable.current;
       if(action!=='recover') {
-        const target=action==='create'?fulfillment:id;const expectedVersion=action==='create'?fulfillmentVersion:version;const time=inputInstant(occurredAt);if(!target || !expectedVersion || !key || key.length>200 || !time)throw Error('InvalidInput');
+        const target=action==='create'?fulfillment:id;const expectedVersion=action==='create'?fulfillmentVersion:version;const time=validatePickerDraft(occurredAt,'datetime',{required:true}).value;if(!target || !expectedVersion || !key || key.length>200 || !time)throw Error('InvalidInput');
         const evidence:ReservationEvidence={Action:action,Target:target,Line:line,Version:expectedVersion,Warehouse:warehouse,amount,uom,occurredAt:time};
         saved=registerPending({...scope,operation:action==='create'?'ReservationCreate':'ReservationRelease',target,key,expectedVersion,contextIdentity:await reservationFingerprint(evidence),submittedAt:new Date().toISOString()});durable.current=saved;workflow?.setUncertain('reservation');
         const path=action==='create'?`/candidate/checkpoint/fulfillments/${encodeURIComponent(target)}/reservations`:`/candidate/checkpoint/reservations/${encodeURIComponent(target)}/release`;
-        const response=await send(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion,idempotencyKey:key,lineId:line,warehouseId:warehouse,amount,uom,occurredAt})});const result=await response.json().catch(()=>null);
+        const response=await send(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion,idempotencyKey:key,lineId:line,warehouseId:warehouse,amount,uom,occurredAt:time})});const result=await response.json().catch(()=>null);
         if(!response.ok){const code=typeof result?.code==='string'?result.code:'UnknownOutcome';if(['InvalidInput','BusinessPrecondition','Unauthorized','StaleConflict','NotFound'].includes(code)){resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);durable.current=null;workflow?.setUncertain(null);setMessage(messages[code] ?? code);return;}throw Error(code);}
       }
       if(!saved || saved.companyId!==scope.companyId || saved.actorId!==scope.actorId || !saved.expectedVersion)throw Error('UnknownOutcome');
@@ -85,15 +86,19 @@ export function ReservationWorkspace({send}:{send:Transport}) {
   }
   function submit(action:'create'|'release'|'policy') {
     if(action!=='policy'){void executeReservation(action);return;}
-    const base='/candidate/checkpoint';const item:Pending={path:`${base}/reservation-policy`,recovery:`${base}/reservation-policy/recover`,body:JSON.stringify({idempotencyKey:key,expectedRevision:Number(revision),policy,occurredAt}),kind:'policy'};
+    const time=validatePickerDraft(occurredAt,'datetime',{required:true}).value;
+    if(!time){setMessage('تاریخ و ساعت معتبر وارد کنید.');return;}
+    const base='/candidate/checkpoint';const item:Pending={path:`${base}/reservation-policy`,recovery:`${base}/reservation-policy/recover`,body:JSON.stringify({idempotencyKey:key,expectedRevision:Number(revision),policy,occurredAt:time}),kind:'policy'};
     if(!window.confirm('تغییر سیاست رزرو تأیید شود؟'))return;void execute(item);
   }
   const disabled=busy || uncertain || !!workflow?.uncertain; const canRead=permissions.has('reservation-read'); const canPolicy=permissions.has('reservation-policy');
+  const validTime=!!validatePickerDraft(occurredAt,'datetime',{required:true}).value;
   return <section className="card" dir="rtl" aria-label="رزرو موجودی"><h2>رزرو موجودی</h2><p>رزرو موجودی فیزیکی را کاهش نمی‌دهد. برای پر کردن اطلاعات اجرا و خط، ابتدا خط مورد نظر را در پیشرفت اجرا انتخاب کنید.</p>
     <fieldset disabled={disabled}><legend>اطلاعات رزرو</legend>
-      {[['شناسه اجرا',fulfillment,setFulfillment],['شناسه خط اجرا',line,setLine],['شناسه انبار',warehouse,setWarehouse],['شناسه رزرو',id,setId],['نسخه اجرا',fulfillmentVersion,setFulfillmentVersion],['نسخه رزرو',version,setVersion],['مقدار',amount,setAmount],['واحد',uom,setUom],['کلید درخواست',key,setKey],['زمان وقوع ISO 8601',occurredAt,setOccurredAt]].map(([label,value,setter])=><label key={label as string}>{label as string}<input dir="ltr" value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}
-      {permissions.has('reservation-create') && <button type="button" onClick={()=>submit('create')}>ایجاد رزرو</button>}
-      {permissions.has('reservation-release') && <><button type="button" onClick={()=>submit('release')}>آزادسازی مقدار واردشده</button>{reservation && <button type="button" onClick={()=>setAmount(reservation.remaining.amount)}>انتخاب کل باقیمانده</button>}</>}
+      {[['شناسه اجرا',fulfillment,setFulfillment],['شناسه خط اجرا',line,setLine],['شناسه انبار',warehouse,setWarehouse],['شناسه رزرو',id,setId],['نسخه اجرا',fulfillmentVersion,setFulfillmentVersion],['نسخه رزرو',version,setVersion],['مقدار',amount,setAmount],['واحد',uom,setUom],['کلید درخواست',key,setKey]].map(([label,value,setter])=><label key={label as string}>{label as string}<input dir="ltr" value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}
+      <PersianDateTimePicker label="زمان وقوع رزرو یا تغییر سیاست" value={occurredAt} onChange={setOccurredAt} required/>
+      {permissions.has('reservation-create') && <button type="button" disabled={!validTime} onClick={()=>submit('create')}>ایجاد رزرو</button>}
+      {permissions.has('reservation-release') && <><button type="button" disabled={!validTime} onClick={()=>submit('release')}>آزادسازی مقدار واردشده</button>{reservation && <button type="button" onClick={()=>setAmount(reservation.remaining.amount)}>انتخاب کل باقیمانده</button>}</>}
       {canRead && <><button type="button" onClick={()=>void read(`/candidate/checkpoint/reservations/${encodeURIComponent(id)}`,'reservation')}>مشاهده رزرو</button><label>شناسه کالا<input dir="ltr" value={good} onChange={e=>setGood(e.target.value)} /></label><button type="button" onClick={()=>void read(`/candidate/checkpoint/warehouses/${encodeURIComponent(warehouse)}/goods/${encodeURIComponent(good)}/reservations`,'stock')}>مشاهده موجودی و رزروها</button></>}
     </fieldset>
     {(canRead || canPolicy) && <details><summary>سیاست رزرو و تاریخچه</summary><fieldset disabled={disabled}><legend>سیاست رزرو</legend><button type="button" onClick={()=>void read('/candidate/checkpoint/reservation-policy','policy')}>مشاهده سیاست و تاریخچه</button>

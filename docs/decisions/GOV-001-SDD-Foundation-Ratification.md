@@ -5,6 +5,8 @@
 **Approving authority:** Hamgam ERP Project Owner  
 **Approval provenance:** Explicit Project Owner authorization in the project conversation dated 2026-10-18, transcribed here. This is a repository record of that approval; it is not a cryptographic signature or an external issue approval.
 
+The Product Owner later authorized routine technical evolution and corresponding updates to living specifications. [GOV-002](GOV-002-Evolutionary-Development.md)
+
 ## Decision
 
 ### 1. Controlled sources and authority classification

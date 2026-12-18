@@ -3,6 +3,7 @@ using System.Data;
 using System.Data.Common;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Foundation.Contracts;
@@ -31,6 +32,16 @@ public interface ISalesDraftReferenceValidator
 // Not registered: a trusted caller must authorize Company and Actor before entry.
 public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDraftReferenceValidator validator)
 {
+    public async Task<SalesOrderId?> FindIdByNumberAsync(CompanyId company, SalesOrderBusinessNumber number, ISalesDraftNumberPolicy policy, CancellationToken ct)
+    {
+        var companyKey = Key(company.Value);
+        var equalityKey = policy.EqualityKey(number);
+        var hash = SHA256.HashData(equalityKey);
+        var row = await db.DraftHeaders.AsNoTracking().Where(x => x.Company == companyKey && x.NumberKeyHash == hash)
+            .Select(x => new { x.Id, x.Number }).SingleOrDefaultAsync(ct);
+        return row is not null && policy.EqualityKey(new(row.Number)).AsSpan().SequenceEqual(equalityKey) ? new(Unkey(row.Id)) : null;
+    }
+
     // Material commands reuse the same Party, Product and UoM owner validation
     // as Draft maintenance, under their existing Sales transaction.
     public Task<bool> ValidateReferencesAsync(DbTransaction transaction,SalesOrderDraft order,CancellationToken ct)

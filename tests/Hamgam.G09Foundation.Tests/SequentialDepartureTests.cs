@@ -174,7 +174,7 @@ public class SequentialDepartureTests
         var first = await service.ExecuteAsync(new("f"), new("l"), new("v1"), "first", "wh", Q(4), time, [], ct);
         Assert.Equal(DepartureCode.Success, first.Code); Assert.Equal("v2", first.Version!.OpaqueValue); Assert.Equal(4, tx.Departed); Assert.Equal(8, tx.OnHand);
         Assert.Equal(DepartureCode.StaleConflict, (await service.ExecuteAsync(new("f"), new("l"), new("v1"), "second", "wh", Q(6), time, [], ct)).Code);
-        Assert.Equal(DepartureCode.BusinessPrecondition, (await service.ExecuteAsync(new("f"), new("l"), new("v2"), "second", "wh", Q(7), time, [], ct)).Code);
+        Assert.Equal(DepartureCode.OverDeparture, (await service.ExecuteAsync(new("f"), new("l"), new("v2"), "second", "wh", Q(7), time, [], ct)).Code);
         var second = await service.ExecuteAsync(new("f"), new("l"), new("v2"), "second", "wh", Q(6), time, [], ct);
         Assert.Equal(DepartureCode.Success, second.Code); Assert.True(second.InProgress); Assert.Equal("v3", second.Version!.OpaqueValue); Assert.Equal(10, tx.Departed); Assert.Equal(2, tx.OnHand);
         Assert.True((await service.ExecuteAsync(new("f"), new("l"), new("v1"), "first", "wh", Q(4), time, [], ct)).Replayed);

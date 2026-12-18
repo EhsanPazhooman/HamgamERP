@@ -19,10 +19,14 @@ namespace Hamgam.Application.Fulfillment;
 
 public sealed class SqlDeliveryOwnerCoordinator(FulfillmentDbContext db,IFulfillmentInventoryReservationAuthority coverage,ISalesTerminationCoverageReader salesCoverage,ISalesDraftReferenceValidator references) : IFulfillmentDeliveryCoordinator
 {
+    internal static byte[] KeyBytes(ActorId actor, string key) => JsonSerializer.SerializeToUtf8Bytes(new[] { actor.Value, key });
+    internal static Task<bool> LockKeyAsync(DbTransaction tx, CompanyId company, byte[] key, CancellationToken ct) =>
+        SqlFulfillmentPlanStore.AcquireCommandKeyAsync(tx, "SuccessfulDelivery", company, key, ct);
+
     private static (byte[] Key,byte[] Request) Canonical(ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key); ArgumentException.ThrowIfNullOrWhiteSpace(receiver);
-        return (JsonSerializer.SerializeToUtf8Bytes(new[] { actor.Value,key }),JsonSerializer.SerializeToUtf8Bytes(new { fulfillment=id.Value,version=version.OpaqueValue,receiver,occurrence=occurrence.ToUniversalTime().ToString("O",System.Globalization.CultureInfo.InvariantCulture) }));
+        return (KeyBytes(actor,key),JsonSerializer.SerializeToUtf8Bytes(new { fulfillment=id.Value,version=version.OpaqueValue,receiver,occurrence=occurrence.ToUniversalTime().ToString("O",System.Globalization.CultureInfo.InvariantCulture) }));
     }
     private void Enlisted(DbTransaction tx)
     {
@@ -31,9 +35,31 @@ public sealed class SqlDeliveryOwnerCoordinator(FulfillmentDbContext db,IFulfill
     public async Task<DeliveryResult?> BeginAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId id,FulfillmentVersion version,string key,string receiver,DateTimeOffset occurrence,CancellationToken ct)
     {
         Enlisted(tx); var canonical=Canonical(actor,id,version,key,receiver,occurrence); var owner=InternalIdentityKeyV1.Encode(company.Value); var hash=SHA256.HashData(canonical.Key);
+        if (!await LockKeyAsync(tx, company, canonical.Key, ct)) return new(DeliveryCode.InProgress);
         var row=await db.DeliveryRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
-        if(row is null) return null;
-        if(!row.KeyBytes.SequenceEqual(canonical.Key) || !row.RequestBytes.SequenceEqual(canonical.Request)) return new(DeliveryCode.IdempotencyConflict);
+        if(row is null) return await ReadClosedAsync(owner,hash,canonical.Key,id,ct);
+        return await ReplayAsync(tx,company,actor,id,receiver,occurrence,row,canonical.Key,canonical.Request,ct);
+    }
+
+    internal async Task<DeliveryResult?> ReadClosedAsync(byte[] company, byte[] hash, byte[] key, FulfillmentId id, CancellationToken ct)
+    {
+        var row = await db.ClosedDeliveryKeys.AsNoTracking().SingleOrDefaultAsync(x => x.Company == company && x.KeyHash == hash, ct);
+        if (row is null) return null;
+        return new(row.KeyBytes.SequenceEqual(key) && row.FulfillmentId.SequenceEqual(InternalIdentityKeyV1.Encode(id.Value))
+            ? DeliveryCode.NotApplied : DeliveryCode.IdempotencyConflict);
+    }
+
+    internal Task<DeliveryResult> ReplayAsync(DbTransaction tx, CompanyId company, ActorId actor, FulfillmentId id, FulfillmentVersion version,
+        string key, string receiver, DateTimeOffset occurrence, FulfillmentDeliveryRequestRow row, CancellationToken ct)
+    {
+        var canonical = Canonical(actor,id,version,key,receiver,occurrence);
+        return ReplayAsync(tx,company,actor,id,receiver,occurrence,row,canonical.Key,canonical.Request,ct);
+    }
+
+    private async Task<DeliveryResult> ReplayAsync(DbTransaction tx, CompanyId company, ActorId actor, FulfillmentId id, string receiver,
+        DateTimeOffset occurrence, FulfillmentDeliveryRequestRow row, byte[] key, byte[] request, CancellationToken ct)
+    {
+        if(!row.KeyBytes.SequenceEqual(key) || !row.RequestBytes.SequenceEqual(request)) return new(DeliveryCode.IdempotencyConflict);
         if(row.ResultVersion is not {Length:8}) return new(DeliveryCode.UnknownOutcome);
         var material=await new SqlFulfillmentPlanStore(db).ReadDeliveryInTransactionAsync(tx,company,new DeliveryId(InternalIdentityKeyV1.Decode(row.DeliveryId)),ct);
         if(material is null || material.Delivery.Fulfillment!=id || material.Delivery.Actor!=actor || material.Delivery.Receiver!=receiver || material.Delivery.Occurrence!=occurrence) return new(DeliveryCode.UnknownOutcome);

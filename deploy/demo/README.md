@@ -13,6 +13,12 @@ A local issuer, when implemented and enabled by the Host, is a separate Developm
 
 ## Start and stop
 
+For BUG-002-B, preserve the current demo database and browser profile. Stop existing planning writers, take and verify a local backup, and apply the additive Fulfillment migration before starting with `Start-Demo.ps1 -LocalDemo`. Apply only the reviewed Fulfillment migration when other work is pending in the workspace. An existing pending plan can be looked up and explicitly closed from the planning screen. [Recovery and rollout](../../docs/decisions/BUG-002-B-Fulfillment-Command-Recovery.md)
+
+For Physical Departure acceptance, use the existing-data restart procedure. It takes and verifies a copy-only backup, applies only the new Inventory closure migration and starts with the existing data and browser profile. [Exact restart commands and manual acceptance](../../docs/decisions/INV-04-Physical-Departure-Workspace.md#restart-the-existing-local-demo)
+
+For UI-017 Persian date/time presentation, restart with `Stop-Demo.ps1` followed by `Start-Demo.ps1 -LocalDemo`. This frontend-only change requires no migration, initialization or reseeding. Preserve the existing browser profile and verify the current records using authenticated GET requests. [UI-017 verification](../../docs/decisions/UI-017-Shared-Persian-Date-Time-Picker.md)
+
 From the repository root, after completing the prerequisites and verifying the local Development target:
 
 ```powershell

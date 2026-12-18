@@ -23,6 +23,30 @@ namespace Hamgam.Inventory.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Hamgam.Inventory.Persistence.ClosedStockDepartureKeyRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<DateTimeOffset>("ClosedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("Fulfillment")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.ToTable("ClosedStockDepartureKeys", "inventory");
+                });
+
             modelBuilder.Entity("Hamgam.Inventory.Persistence.InventoryConsumptionRow", b =>
                 {
                     b.Property<byte[]>("DepartureId")

@@ -18,9 +18,13 @@ namespace Hamgam.Application.Inventory;
 public sealed class SqlInventoryReservationCoverage : IFulfillmentInventoryReservationAuthority
 {
     private const string LastCoveredMigration="20261120202319_AddReservationRequestOutcomes";
+    // These migrations add display metadata or command-key evidence without changing reservation provenance.
+    private static readonly string[] NonMaterialMigrations =
+        ["20261124135610_AddWarehouseDisplayName", "20261217104721_CloseUnusedStockDepartureKeys"];
     private static async Task<bool> SchemaIsCoveredAsync(InventoryDbContext db,CancellationToken ct)
     {
-        var applied=(await db.Database.GetAppliedMigrationsAsync(ct)).Order(StringComparer.Ordinal).ToArray();
+        var applied=(await db.Database.GetAppliedMigrationsAsync(ct))
+            .Where(x=>!NonMaterialMigrations.Contains(x,StringComparer.Ordinal)).Order(StringComparer.Ordinal).ToArray();
         var expected=db.Database.GetMigrations().Where(x=>StringComparer.Ordinal.Compare(x,LastCoveredMigration)<=0).Order(StringComparer.Ordinal).ToArray();
         return applied.Contains(LastCoveredMigration,StringComparer.Ordinal) && applied.SequenceEqual(expected,StringComparer.Ordinal);
     }

@@ -37,14 +37,52 @@ public sealed class SqlStockDepartureReplay(InventoryDbContext db)
     public async Task<DepartureResult?> BeginAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId fulfillment,FulfillmentLineId line,FulfillmentVersion version,string key,string warehouse,Quantity quantity,DateTimeOffset occurrence,IReadOnlyList<ReservationConsumption> mapping,CancellationToken ct)
     {
         Enlisted(tx); var canonical=Canonical(actor,fulfillment,line,version,key,warehouse,quantity,occurrence,mapping);
+        if (!await AcquireKeyAsync(tx, company, canonical.Key, ct)) return new(DepartureCode.InProgress);
         var owner=InternalIdentityKeyV1.Encode(company.Value); var hash=SHA256.HashData(canonical.Key);
         var row=await db.DepartureRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
-        if(row is null) return null;
+        if(row is null)
+        {
+            var closed = await ReadClosureAsync(company, canonical.Key, fulfillment.Value, ct);
+            return closed is null ? null : new(closed.Value);
+        }
         if(!row.KeyBytes.SequenceEqual(canonical.Key) || !row.RequestBytes.SequenceEqual(canonical.Request)) return new(DepartureCode.IdempotencyConflict);
         if(row.ResultVersion is not {Length:8}) return new(DepartureCode.UnknownOutcome);
         var departure=await new SqlStockDepartureStore(db).ReadInsideAsync(company,new StockDepartureId(InternalIdentityKeyV1.Decode(row.DepartureId)),ct);
         if(departure is null || departure.Actor!=actor || departure.FulfillmentId!=fulfillment.Value || departure.LineId!=line.Value || departure.WarehouseId!=warehouse || departure.Quantity!=quantity || departure.OccurredAt!=occurrence || !departure.Consumption.SequenceEqual(mapping)) return new(DepartureCode.UnknownOutcome);
         return new(DepartureCode.Success,departure,new(Convert.ToBase64String(row.ResultVersion)),InProgress:true,Replayed:true);
+    }
+
+    internal async Task<DepartureCode?> ReadClosureAsync(CompanyId company, byte[] key, string fulfillment, CancellationToken ct)
+    {
+        var owner = InternalIdentityKeyV1.Encode(company.Value);
+        var hash = SHA256.HashData(key);
+        var row = await db.ClosedDepartureKeys.AsNoTracking().SingleOrDefaultAsync(x => x.Company == owner && x.KeyHash == hash, ct);
+        if (row is null) return null;
+        return row.KeyBytes.SequenceEqual(key) && row.Fulfillment.SequenceEqual(InternalIdentityKeyV1.Encode(fulfillment))
+            ? DepartureCode.NotApplied : DepartureCode.IdempotencyConflict;
+    }
+
+    internal async Task<bool> AcquireKeyAsync(DbTransaction tx, CompanyId company, byte[] key, CancellationToken ct)
+    {
+        Enlisted(tx);
+        var hash = SHA256.HashData([.. InternalIdentityKeyV1.Encode(company.Value), .. key]);
+        await using var command = tx.Connection!.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = """
+            DECLARE @result int;
+            EXEC @result = sys.sp_getapplock @Resource = @resource, @LockMode = 'Exclusive',
+                @LockOwner = 'Transaction', @LockTimeout = 0;
+            SELECT @result;
+            """;
+        var resource = command.CreateParameter();
+        resource.ParameterName = "@resource";
+        resource.Value = "StockDeparture:" + Convert.ToHexString(hash);
+        command.Parameters.Add(resource);
+        var result = (int)(await command.ExecuteScalarAsync(ct) ?? -999);
+        if (result >= 0) return true;
+        if (result == -1) return false;
+        ct.ThrowIfCancellationRequested();
+        throw new InvalidOperationException("The stock departure command lock could not be acquired.");
     }
     public Task CompleteAsync(DbTransaction tx,CompanyId company,ActorId actor,FulfillmentId fulfillment,FulfillmentLineId line,FulfillmentVersion version,string key,string warehouse,Quantity quantity,DateTimeOffset occurrence,IReadOnlyList<ReservationConsumption> mapping,StockDeparture departure,FulfillmentVersion resultVersion,CancellationToken ct)
     {

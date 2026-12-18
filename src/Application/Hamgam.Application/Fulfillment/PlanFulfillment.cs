@@ -16,7 +16,7 @@ using Hamgam.Sales.Domain;
 
 namespace Hamgam.Application.Fulfillment;
 
-public enum PlanFulfillmentCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, StaleConflict, TechnicalFailure, UnknownOutcome, CorrelationConflict }
+public enum PlanFulfillmentCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, StaleConflict, TechnicalFailure, UnknownOutcome, CorrelationConflict, InProgress, NotApplied }
 public sealed record FulfillmentVersion(string OpaqueValue);
 public sealed record PlanFulfillmentResult(PlanFulfillmentCode Code, PlannedFulfillment? Fulfillment = null, FulfillmentVersion? Version = null, FulfillmentProgressState? State = null, bool Replayed=false);
 public interface IPlanFulfillmentAuthorizer { ValueTask<bool> CanPlanAsync(IEffectiveContext context, CancellationToken ct); }
@@ -63,7 +63,7 @@ public sealed class PlanFulfillment(IEffectiveContextAccessor? contexts, IPlanFu
             Hamgam.Fulfillment.Persistence.FulfillmentCreateCorrelation? correlation=null;
             if(requestKey is not null)
             {
-                if(string.IsNullOrWhiteSpace(requestKey) || requested.Any(x=>x is null || x.Id is null || x.Quantity is null)) return new(PlanFulfillmentCode.InvalidInput);
+                if(string.IsNullOrWhiteSpace(requestKey) || requestKey.Length > 200 || requested.Any(x=>x is null || x.Id is null || x.Quantity is null)) return new(PlanFulfillmentCode.InvalidInput);
                 correlation=new(JsonSerializer.SerializeToUtf8Bytes(new[] { context.Actor.Value,requestKey }),JsonSerializer.SerializeToUtf8Bytes(new {
                     source=source.Value,version=expectedSourceVersion.OpaqueValue,warehouse=warehouse.Value,
                     lines=requested.Select(x=>new { id=x.Id.Value,source=x.SalesOrderLineId,amount=x.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value }).ToArray(),

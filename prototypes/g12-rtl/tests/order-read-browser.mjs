@@ -22,8 +22,13 @@ try {
   const wait=async expression=>{for(let i=0;i<100;i++){if(await evaluate(expression))return;await new Promise(r=>setTimeout(r,50));}throw new Error(`Not found: ${expression}`);};
   const input=async(selector,value)=>{await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);await call('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});await call('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});await call('Input.insertText',{text:value});};
   const submit=async selector=>{await evaluate(`document.querySelector(${JSON.stringify(selector)}).closest('form').requestSubmit()`);};
+  const openLookup=async()=>{
+    await wait(`!!document.querySelector('button[title="خواندن اطلاعات"]')`);
+    await evaluate(`document.querySelector('button[title="خواندن اطلاعات"]').click()`);
+    await wait(`!!document.querySelector('#read-customer-id')?.getClientRects().length`);
+  };
   await call('Network.enable');
-  const valid=await host('valid');await call('Page.navigate',{url:`${valid}/_test/read-ui`});await wait(`!!document.querySelector('#read-customer-id')`);
+  const valid=await host('valid');await call('Page.navigate',{url:`${valid}/_test/read-ui`});await openLookup();
   assert.equal(await evaluate(`document.body.textContent.includes('TEST-ONLY')`),true);
   await input('#read-customer-id','co');await submit('#read-customer-id');await wait(`document.querySelector('[aria-label="نتیجهٔ سفارش مشتری"]')?.textContent.includes('co-version')`);
   await input('#read-sales-id','so');await submit('#read-sales-id');await wait(`document.querySelector('[aria-label="نتیجهٔ سفارش فروش"]')?.textContent.includes('so-version')`);
@@ -31,7 +36,7 @@ try {
   assert.equal(await evaluate(`document.querySelector('[aria-label="نتیجهٔ سفارش فروش"]').textContent.includes('co')`),true);
   await input('#read-customer-id','missing');await submit('#read-customer-id');await wait(`document.querySelector('[role=alert]')?.textContent.includes('یافت نشد')`);
   for(const [mode,phrase] of [['invalid-identity','هویت معتبر نیست'],['denied','مجاز نیست'],['missing-reader','در دسترس نیست'],['bad-version','در دسترس نیست'],['foreign','یافت نشد']]) {
-    const base=await host(mode);await call('Page.navigate',{url:`${base}/_test/read-ui`});await wait(`!!document.querySelector('#read-customer-id')`);await input('#read-customer-id','co');await submit('#read-customer-id');await wait(`document.querySelector('[role=alert]')?.textContent.includes(${JSON.stringify(phrase)})`);
+    const base=await host(mode);await call('Page.navigate',{url:`${base}/_test/read-ui`});await openLookup();await input('#read-customer-id','co');await submit('#read-customer-id');await wait(`document.querySelector('[role=alert]')?.textContent.includes(${JSON.stringify(phrase)})`);
   }
   const business=requests.filter(r=>r.url.includes('/candidate/'));
   assert.ok(business.some(r=>r.url.endsWith('/customer-orders/co')));assert.ok(business.some(r=>r.url.endsWith('/sales-orders/so')));assert.ok(business.every(r=>r.method==='GET'));

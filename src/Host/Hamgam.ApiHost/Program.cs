@@ -124,6 +124,11 @@ builder.Services.AddScoped(s=>new SqlFulfillmentManagementAggregateReader(s.GetR
 builder.Services.AddScoped<SqlShipmentCoordinator>();
 builder.Services.AddScoped<SqlFulfillmentCreateRecovery>();
 builder.Services.AddScoped<SqlDeliveryKeyRecovery>();
+builder.Services.AddScoped(s=>new SqlSuccessfulDeliveryWorkspace(
+    s.GetRequiredService<FulfillmentDbContext>(),s.GetRequiredService<SqlFulfillmentPlanStore>(),s.GetRequiredService<ISalesDraftReferenceValidator>(),
+    s.GetRequiredService<ISalesTerminationCoverageReader>(),s.GetRequiredService<SqlInventoryReservationCoverage>(),s.GetRequiredService<IFulfillmentDestinationCompleteness>(),
+    s.GetService<IEffectiveContextAccessor>(),s.GetService<ISalesDraftAuthorizer>(),s.GetService<IStockDepartureHistoryAuthorizer>(),
+    s.GetService<IDeliveryHistoryAuthorizer>(),s.GetService<IDeliveryAuthorizer>(),s.GetRequiredService<ICustomerRelationshipStore>(),s.GetService<TimeProvider>()));
 builder.Services.AddScoped<SqlDepartureKeyRecovery>();
 builder.Services.AddSingleton<IFulfillmentDestinationCompleteness,CheckpointDestinationSnapshot>();
 builder.Services.AddScoped<ISalesTerminationCoverageReader,SqlCheckpointTerminationCoverageReader>();
@@ -163,7 +168,7 @@ builder.Services.AddScoped<IDeliveryHistoryReader>(services => services.GetRequi
 builder.Services.AddScoped<IDeliveryTransaction>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
 builder.Services.AddScoped<IHistoricalDestinationAuthority,StoredHistoricalDestinationAuthority>();
 builder.Services.AddScoped(services => new ReadDeliveryHistory(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDeliveryHistoryAuthorizer>(),services.GetRequiredService<IDeliveryHistoryReader>()));
-builder.Services.AddScoped(services => new RecordSuccessfulDelivery(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDeliveryAuthorizer>(),services.GetService<IHistoricalDestinationAuthority>(),services.GetRequiredService<IDeliveryTransaction>()));
+builder.Services.AddScoped(services => new RecordSuccessfulDelivery(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDeliveryAuthorizer>(),services.GetService<IHistoricalDestinationAuthority>(),services.GetRequiredService<IDeliveryTransaction>(),services.GetService<TimeProvider>()));
 builder.Services.AddScoped<ICancelFulfillmentTransaction>(services => services.GetRequiredService<SqlFulfillmentPlanBinding>());
 builder.Services.AddScoped(services => new CancelPlannedFulfillment(services.GetService<IEffectiveContextAccessor>(),
     services.GetService<ICancelFulfillmentAuthorizer>(),services.GetRequiredService<ICancelFulfillmentTransaction>(),services.GetService<TimeProvider>() ?? TimeProvider.System));
@@ -173,10 +178,10 @@ builder.Services.AddScoped(services => {
     var owner=services.GetService<IStockDepartureOwnerCoordinator>(); var completeness=services.GetService<IFulfillmentDestinationCompleteness>();
     var reservations=services.GetService<IFulfillmentInventoryReservationAuthority>();
     IStockDepartureTransaction? tx=owner is not null && completeness is not null && reservations is not null ? new SqlStockDepartureBinding(services.GetRequiredService<SqlStockDepartureStore>(),new SqlFulfillmentDepartureCoordinator(owner,completeness,services.GetRequiredService<ISalesDraftReferenceValidator>(),reservations)) : null;
-    return new RecordStockDeparture(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDepartureAuthorizer>(),services.GetRequiredService<StoredFulfillmentDestinationAuthority>(),tx);
+    return new RecordStockDeparture(services.GetService<IEffectiveContextAccessor>(),services.GetService<IDepartureAuthorizer>(),services.GetRequiredService<StoredFulfillmentDestinationAuthority>(),tx,services.GetService<TimeProvider>());
 });
 builder.Services.AddScoped(services => new ReadFulfillmentPlan(services.GetService<IEffectiveContextAccessor>(),
-    services.GetService<IFulfillmentProgressAuthorizer>(), services.GetRequiredService<IFulfillmentPlanReader>()));
+    services.GetService<IFulfillmentProgressAuthorizer>(), services.GetRequiredService<IFulfillmentPlanReader>(), services.GetRequiredService<SqlFulfillmentPlanStore>()));
 builder.Services.AddScoped(services => new ChangeFulfillmentDestination(services.GetService<IEffectiveContextAccessor>(),
     services.GetService<IDestinationChangeAuthorizer>(), services.GetRequiredService<SqlFulfillmentPlanStore>(), services.GetService<TimeProvider>() ?? TimeProvider.System,services.GetService<IFulfillmentDestinationCompleteness>()));
 
@@ -383,9 +388,55 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(departureReadEnabled && deliveryReadEnabled) endpoints.MapGet("/candidate/visibility/delivery",async (HttpContext http,SqlDeliveryAttentionReader reader,int? limit,string? after,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";var result=await reader.ReadAsync(limit ?? 20,after,ct);return result.Code switch {"Success"=>Results.Ok(result.View),"Unauthorized"=>Results.StatusCode(403),"InvalidInput"=>Results.BadRequest(new {code=result.Code}),_=>Results.Json(new {code=result.Code},statusCode:503)};});
         if(reservationEnabled) endpoints.MapGet("/candidate/visibility/warehouses/{warehouse}/stock",async (HttpContext http,string warehouse,SqlWarehouseAttentionReader reader,string? filter,int? limit,string? after,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";var result=await reader.ReadAsync(warehouse,filter ?? "all",limit ?? 25,after,ct);return result.Code switch {"Success"=>Results.Ok(result.View),"Unauthorized"=>Results.StatusCode(403),"InvalidInput"=>Results.BadRequest(new {code=result.Code}),_=>Results.Json(new {code=result.Code},statusCode:503)};});
         if(orderReadEnabled) endpoints.MapGet("/candidate/visibility/sales-orders",async (HttpContext http,SqlSalesOrderAttentionReader reader,string? state,int? limit,string? cursor,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";var result=await reader.ReadAsync(state ?? "all",limit ?? 25,cursor,ct);return result.Code switch {"Success"=>Results.Ok(result.View),"Unauthorized"=>Results.StatusCode(403),"InvalidInput"=>Results.BadRequest(new {code=result.Code}),_=>Results.Json(new {code=result.Code},statusCode:503)};});
+        if(orderReadEnabled) endpoints.MapGet("/candidate/visibility/sales-orders/{id}/commitment-readiness", async (HttpContext http, SqlSalesOrderAttentionReader reader, string id, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var result = await reader.CommitmentReadinessAsync(id, ct);
+            return result.Code switch
+            {
+                "Success" => Results.Ok(result.View),
+                "Unauthorized" => Results.StatusCode(403),
+                "InvalidInput" => Results.BadRequest(new { code = result.Code }),
+                "NotFound" => Results.NotFound(new { code = result.Code }),
+                _ => Results.Json(new { code = result.Code }, statusCode: 503)
+            };
+        });
         if(orderReadEnabled) endpoints.MapGet("/candidate/visibility/sales-attention",async (HttpContext http,SqlSalesAttentionReader reader,string? kind,int? limit,string? cursor,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";var result=await reader.ReadAsync(kind ?? "all",limit ?? 25,cursor,ct);return result.Code switch {"Success"=>Results.Ok(result.View),"Unauthorized"=>Results.StatusCode(403),"InvalidInput"=>Results.BadRequest(new {code=result.Code}),_=>Results.Json(new {code=result.Code},statusCode:503)};});
+        if(orderReadEnabled) endpoints.MapGet("/candidate/visibility/customer-orders/{id}/acceptance-readiness", async (HttpContext http, SqlSalesAttentionReader reader, string id, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var result = await reader.CustomerReadinessAsync(id, ct);
+            return result.Code switch
+            {
+                "Success" => Results.Ok(result.View),
+                "Unauthorized" => Results.StatusCode(403),
+                "InvalidInput" => Results.BadRequest(new { code = result.Code }),
+                "NotFound" => Results.NotFound(new { code = result.Code }),
+                _ => Results.Json(new { code = result.Code }, statusCode: 503)
+            };
+        });
+        if(orderReadEnabled) endpoints.MapGet("/candidate/customer-orders/{id}/derived-sales-order", async (HttpContext http, SqlSalesAttentionReader reader, string id, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var result = await reader.DerivationLinkAsync(id, ct);
+            return result.Code switch
+            {
+                "Success" => Results.Ok(result.View),
+                "Unauthorized" => Results.StatusCode(403),
+                "InvalidInput" => Results.BadRequest(new { code = result.Code }),
+                "NotFound" => Results.NotFound(new { code = result.Code }),
+                _ => Results.Json(new { code = result.Code }, statusCode: 503)
+            };
+        });
         if(orderReadEnabled) endpoints.MapGet("/candidate/customer-orders/by-number",async (HttpContext http,string? number,G12OrderReads reads,CancellationToken ct) => { http.Response.Headers.CacheControl="no-store"; var services=http.RequestServices;var r=await G12CustomerNumberLookup.ReadAsync(number,services.GetService<IG12TrustedIdentityProvider>(),services.GetService<IG12ReadAuthorizer>(),services.GetService<ICustomerOrderReader>(),reads,ct);return Results.Json(r.Body,statusCode:r.Status); });
         if(orderReadEnabled) endpoints.MapGet("/candidate/customer-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.CustomerAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
+        if(orderReadEnabled) endpoints.MapGet("/candidate/sales-orders/by-number", async (HttpContext http, G12OrderReads reads, string? number, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var result = await reads.SalesByNumberAsync(number, http.RequestServices.GetService<SqlSalesDraftStore>(),
+                http.RequestServices.GetService<ISalesDraftNumberPolicy>(), ct);
+            return Results.Json(result.Body, statusCode: result.Status);
+        });
         if(orderReadEnabled) endpoints.MapGet("/candidate/sales-orders/{id}",async (G12OrderReads reads,string id,CancellationToken ct) => { var r=await reads.SalesAsync(id,ct); return Results.Json(r.Body,statusCode:r.Status); });
         if(orderReadEnabled) endpoints.MapGet("/candidate/checkpoint/sales-orders/{id}/finalization-readiness",async (HttpContext http,string id,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.SalesFinalizationRead(id,ct)));
         if(orderReadEnabled && reservationEnabled && departureReadEnabled && deliveryReadEnabled) endpoints.MapGet("/candidate/checkpoint/sales-orders/{id}/fulfillment-progress",async (HttpContext http,string id,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.FulfillmentProgress(id,ct)));
@@ -443,12 +494,15 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(planEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/recover-create",async (HttpContext http,PlanRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverPlan(request,ct)));
         if(planEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/recover-fulfillment-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverPlanByKey(id,request,ct)));
+        if(planEnabled) endpoints.MapPost("/candidate/checkpoint/sales-orders/{id}/close-unused-fulfillment-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverPlanByKey(id,request,ct,closeUnused:true)));
         if(reservationEnabled) {
             endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-reservation-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverReservationByKey("create",id,request,ct)));
             endpoints.MapPost("/candidate/checkpoint/reservations/{id}/recover-release-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverReservationByKey("release",id,request,ct)));
             endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/cancel",async (HttpContext http,string id,FulfillmentCancellationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.CancelFulfillment(id,request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-cancel",async (HttpContext http,string id,FulfillmentCancellationRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.CancelFulfillment(id,request,true,ct)));
         }
+        if(destinationEnabled) endpoints.MapGet("/candidate/checkpoint/destination-fulfillments",async (HttpContext http,string? q,string? cursor,int? limit,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DestinationCandidates(q,cursor,limit ?? 25,ct)));
+        if(destinationEnabled) endpoints.MapGet("/candidate/checkpoint/fulfillments/{id}/destination-workspace",async (HttpContext http,string id,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.DestinationWorkspace(id,ct)));
         if(destinationEnabled) endpoints.MapGet("/candidate/checkpoint/fulfillments/{id}/destination-history",async (HttpContext http,string id,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";return await AuthenticatedCommand(http,ct,c=>c.DestinationHistory(id,ct));});
         if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/destination-correlated",async (HttpContext http,string id,CorrelatedDestinationRequest request,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";return await AuthenticatedCommand(http,ct,c=>c.CorrelatedDestination(id,request,ct));});
         if(destinationEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-destination-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";return await AuthenticatedCommand(http,ct,c=>c.RecoverDestinationKey(id,request,ct));});
@@ -459,7 +513,17 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         if(departureEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/departures",async (HttpContext http,string id,DepartureRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Depart(id,request,ct)));
         if(departureEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-departure-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverDepartureByKey(id,request,ct)));
-        if(departureEnabled && departureReadEnabled && reservationEnabled && orderReadEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/departure-readiness",async (HttpContext http,string id,DepartureRequest request,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.DepartureReadiness(id,request,ct)));
+        if(departureEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/close-departure-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>
+            await AuthenticatedCommand(http,ct,c=>c.RecoverDepartureByKey(id,request,ct,true)));
+        if(departureEnabled && departureReadEnabled && reservationEnabled && orderReadEnabled)
+        {
+            endpoints.MapGet("/candidate/checkpoint/departure-fulfillments",async (HttpContext http,string? q,string? cursor,int? limit,CancellationToken ct)=>
+                await AuthenticatedCommand(http,ct,c=>c.DestinationCandidates(q,cursor,limit ?? 25,ct,true)));
+            endpoints.MapGet("/candidate/checkpoint/fulfillments/{id}/departure-workspace",async (HttpContext http,string id,CancellationToken ct)=>
+                await AuthenticatedCommand(http,ct,c=>c.DepartureWorkspace(id,ct)));
+            endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/departure-readiness",async (HttpContext http,string id,DepartureReviewRequest request,CancellationToken ct)=>
+                await AuthenticatedCommand(http,ct,c=>c.DepartureReadiness(id,request,ct)));
+        }
         if(departureEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-departure",async (HttpContext http,string id,DepartureRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDeparture(id,request,ct)));
         if(departureReadEnabled) endpoints.MapGet("/candidate/checkpoint/departures/{id}",async (HttpContext http,string id,CancellationToken ct) =>
@@ -479,11 +543,21 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             endpoints.MapPost("/candidate/checkpoint/reservation-policy",async (HttpContext http,ReservationPolicyRequest request,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.ReservationPolicy(request,false,ct)));
             endpoints.MapPost("/candidate/checkpoint/reservation-policy/recover",async (HttpContext http,ReservationPolicyRequest request,CancellationToken ct) => await AuthenticatedCommand(http,ct,c=>c.ReservationPolicy(request,true,ct)));
         }
+        if(deliveryReadEnabled && departureReadEnabled && orderReadEnabled)
+        {
+            endpoints.MapGet("/candidate/checkpoint/delivery-fulfillments",async (HttpContext http,string? q,string? cursor,int? limit,CancellationToken ct)=>
+                await AuthenticatedCommand(http,ct,c=>c.DestinationCandidates(q,cursor,limit ?? 25,ct,true,true)));
+            endpoints.MapGet("/candidate/checkpoint/fulfillments/{id}/delivery-workspace",async (HttpContext http,string id,CancellationToken ct)=>
+                await AuthenticatedCommand(http,ct,c=>c.DeliveryWorkspace(id,null,ct)));
+            if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/delivery-review",async (HttpContext http,string id,DeliveryReviewRequest request,CancellationToken ct)=>
+                await AuthenticatedCommand(http,ct,c=>c.DeliveryWorkspace(id,request,ct)));
+        }
         if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/delivery",async (HttpContext http,string id,DeliveryRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Deliver(id,request,ct)));
         if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-delivery",async (HttpContext http,string id,DeliveryRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDelivery(id,request,ct)));
         if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-delivery-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverDeliveryByKey(id,request,ct)));
+        if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/close-delivery-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverDeliveryByKey(id,request,ct,true)));
         if(deliveryReadEnabled) endpoints.MapGet("/candidate/delivery-documents/{id}",async (HttpContext http,string id,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.ReadDocument(id,ct)));
     });
@@ -506,12 +580,19 @@ static IResult CommandResponse(IActionResult result) => result is ObjectResult v
 static async Task<IResult> AuthenticatedCommand(HttpContext http,CancellationToken ct,Func<G12CheckpointCommands,Task<IActionResult>> action)
 {
     http.Response.Headers.CacheControl="no-store";
+    http.Response.Headers["X-Correlation-ID"]=System.Diagnostics.Activity.Current?.TraceId.ToString() ?? http.TraceIdentifier;
     try { if(await http.RequestServices.GetRequiredService<KeycloakCustomerOrderSecurity>().GetAsync(ct) is null) return Results.Unauthorized(); }
     catch(OperationCanceledException) { throw; }
     catch(Exception) { return Results.Json(new { code="TechnicalFailure" },statusCode:503); }
     try { return CommandResponse(await action(ActivatorUtilities.CreateInstance<G12CheckpointCommands>(http.RequestServices))); }
     catch(OperationCanceledException) { throw; }
-    catch(Exception) { return Results.Json(new { code="UnknownOutcome" },statusCode:503); }
+    catch(Exception error)
+    {
+        http.RequestServices.GetRequiredService<ILogger<G12CheckpointCommands>>()
+            .LogWarning("Checkpoint command response unavailable; TraceId={TraceId}, ExceptionType={ExceptionType}",
+                http.Response.Headers["X-Correlation-ID"].ToString(),error.GetType().Name);
+        return Results.Json(new { code="UnknownOutcome" },statusCode:503);
+    }
 }
 
 static IResult WorkflowHttp(WorkflowResult result)=>result.Code switch {

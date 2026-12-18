@@ -12,7 +12,7 @@ using Hamgam.Inventory.Domain;
 
 namespace Hamgam.Application.Inventory;
 
-public enum DepartureCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome }
+public enum DepartureCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome, NotApplied, DestinationUnavailable, InsufficientStock, ReservationConflict, InvalidFulfillmentState, InvalidOccurrence, OverDeparture, WarehouseMismatch }
 public enum ReservationPolicy { Required, Optional }
 public sealed record AvailableReservation(string Id, Quantity Remaining);
 public sealed record DepartureOwnerFacts(CompanyId Company, FulfillmentId Fulfillment, FulfillmentLineId Line, string GoodId,
@@ -53,7 +53,7 @@ public interface IStockDepartureTransaction
         Func<DepartureOwnerFacts, CancellationToken, ValueTask<DepartureResult>> decide, CancellationToken ct);
 }
 public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, IDepartureAuthorizer? authorizer,
-    IFulfillmentDestinationAuthority? destination, IStockDepartureTransaction? transaction)
+    IFulfillmentDestinationAuthority? destination, IStockDepartureTransaction? transaction, TimeProvider? clock = null)
 {
     public async ValueTask<DepartureResult> ExecuteAsync(FulfillmentId? fulfillment, FulfillmentLineId? line, FulfillmentVersion? version,
         string? key, string? warehouse, Quantity? quantity, DateTimeOffset occurrence, IReadOnlyList<ReservationConsumption>? mapping, CancellationToken ct = default)
@@ -63,7 +63,7 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
         try { context = await contexts.GetAsync(ct); if (context?.Company is null || context.Actor is null) return new(DepartureCode.ContextUnavailable);
             if (authorizer is null || !await authorizer.CanDepartAsync(context, ct)) return new(DepartureCode.Unauthorized); }
         catch (OperationCanceledException) { throw; } catch (Exception) { return new(DepartureCode.TechnicalFailure); }
-        if (fulfillment is null || line is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) ||
+        if (fulfillment is null || line is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) || key.Length > 200 ||
             string.IsNullOrWhiteSpace(warehouse) || quantity is null || quantity.Amount <= 0 || occurrence==default || mapping is null) return new(DepartureCode.InvalidInput);
         if (destination is null || transaction is null) return new(DepartureCode.TechnicalFailure);
         var requested = mapping.ToArray();
@@ -79,7 +79,13 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
                 // until stock and Fulfillment changes commit together.
                 var ready = facts.DestinationReady;
                 if (ready is null || facts.Policy is null || facts.Reservations is null) return ValueTask.FromResult(new DepartureResult(DepartureCode.TechnicalFailure));
-                if (ready != true || facts.Policy is not ReservationPolicy.Required and not ReservationPolicy.Optional) return ValueTask.FromResult(new DepartureResult(DepartureCode.BusinessPrecondition));
+                if (ready != true) return ValueTask.FromResult(new DepartureResult(DepartureCode.DestinationUnavailable));
+                if (facts.Policy is not ReservationPolicy.Required and not ReservationPolicy.Optional) return ValueTask.FromResult(new DepartureResult(DepartureCode.BusinessPrecondition));
+                if (!DepartureOccurrence.IsValid(occurrence, clock ?? TimeProvider.System)) return ValueTask.FromResult(new DepartureResult(DepartureCode.InvalidOccurrence));
+                if (quantity.Uom == facts.Allocated.Uom && quantity.Amount > facts.Allocated.Amount - facts.Departed.Amount)
+                    return ValueTask.FromResult(new DepartureResult(DepartureCode.OverDeparture));
+                if (quantity.Uom == facts.OnHand.Uom && quantity.Amount > facts.OnHand.Amount)
+                    return ValueTask.FromResult(new DepartureResult(DepartureCode.InsufficientStock));
                 try
                 {
                     var amounts = DepartureAmounts.Calculate(facts.Allocated, facts.Departed, facts.OnHand, quantity);
@@ -89,7 +95,7 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
                         requested.Any(x => !facts.Reservations.Any(r => r.Id == x.ReservationId && r.Remaining.Uom == x.Quantity.Uom && r.Remaining.Amount >= x.Quantity.Amount)) ||
                         (facts.Policy == ReservationPolicy.Required && requested.Sum(x => x.Quantity.Amount) != quantity.Amount) ||
                         facts.Reservations.Sum(x => x.Remaining.Amount)-requested.Sum(x => x.Quantity.Amount)>amounts.RemainingUndeparted.Amount)
-                    { expected = null; return ValueTask.FromResult(new DepartureResult(DepartureCode.BusinessPrecondition)); }
+                    { expected = null; return ValueTask.FromResult(new DepartureResult(DepartureCode.ReservationConflict)); }
                     return ValueTask.FromResult(new DepartureResult(DepartureCode.Success, expected, InProgress: true));
                 }
                 catch (ArgumentException) { expected = null; return ValueTask.FromResult(new DepartureResult(DepartureCode.InvalidInput)); }
@@ -107,4 +113,10 @@ public sealed class RecordStockDeparture(IEffectiveContextAccessor? contexts, ID
         }
         catch (OperationCanceledException) { throw; } catch (Exception) { return new(DepartureCode.UnknownOutcome); }
     }
+}
+
+internal static class DepartureOccurrence
+{
+    public static bool IsValid(DateTimeOffset occurrence, TimeProvider clock) =>
+        occurrence != default && occurrence <= clock.GetUtcNow();
 }

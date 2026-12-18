@@ -39,8 +39,14 @@ public sealed record PlanRequest(string SalesOrderId,string ExpectedVersion,stri
 public sealed record DestinationRequest(string ExpectedVersion,string Context,string Locality,string FullAddress,string? IdempotencyKey=null);
 public sealed record CorrelatedDestinationRequest(string ExpectedVersion,string IdempotencyKey,string Context,string Locality,string FullAddress);
 public sealed record DepartureReservationRequest(string ReservationId,string Amount,string Uom);
-public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt,DepartureReservationRequest[]? Reservations=null);
-public sealed record DeliveryRequest(string ExpectedVersion,string IdempotencyKey,string Receiver,DateTimeOffset OccurredAt);
+public sealed record DepartureRequest(string ExpectedVersion,string IdempotencyKey,string LineId,string WarehouseId,string Amount,string Uom,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(DepartureOccurrenceJsonConverter))] DateTimeOffset OccurredAt,DepartureReservationRequest[]? Reservations=null);
+public sealed record DepartureReviewRequest(string ExpectedVersion,string LineId,string WarehouseId,string Amount,string Uom,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(DepartureOccurrenceJsonConverter))] DateTimeOffset OccurredAt,DepartureReservationRequest[]? Reservations=null);
+public sealed record DeliveryRequest(string ExpectedVersion,string IdempotencyKey,string Receiver,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(DepartureOccurrenceJsonConverter))] DateTimeOffset OccurredAt);
+public sealed record DeliveryReviewRequest(string ExpectedVersion,string Receiver,
+    [property: System.Text.Json.Serialization.JsonConverter(typeof(DepartureOccurrenceJsonConverter))] DateTimeOffset OccurredAt);
 public sealed record ReservationRequest(string ExpectedVersion,string IdempotencyKey,string? LineId,string? WarehouseId,string Amount,string Uom,DateTimeOffset OccurredAt);
 public sealed record ReservationPolicyRequest(string IdempotencyKey,long ExpectedRevision,string Policy,DateTimeOffset OccurredAt);
 public sealed record ShipmentRequest(string ExpectedVersion,string IdempotencyKey,string Movement,string? Carrier,string? Tracking,string? Route,DateTimeOffset OccurredAt);
@@ -139,7 +145,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     {
         var service=services.GetService<PartyLifecycleService>(); if(service is null)return Result("TechnicalFailure");
         try {
-            if(request is null) {var read=await service.EligibilityAsync(new(id),ct);return Result(read.Code.ToString(),read.Value is null?null:new { relationship=RelationshipView(read.Value.Current,false),read.Value.CaptureOpenRequest,read.Value.AcceptOrder,read.Value.CreateCommitment,read.Value.ExecuteExistingValidCommitment });}
+            if(request is null) {var read=await service.EligibilityAsync(new(id),ct);return Result(read.Code.ToString(),read.Value is null?null:new { relationship=RelationshipView(read.Value.Current,false),displayName=read.Value.Current.Relationship.DisplayName,read.Value.CaptureOpenRequest,read.Value.AcceptOrder,read.Value.CreateCommitment,read.Value.ExecuteExistingValidCommitment });}
             if(!Enum.TryParse<CustomerRelationshipState>(request.Target,false,out var target) || target is not (CustomerRelationshipState.Active or CustomerRelationshipState.Inactive))return Result("InvalidInput");
             var outcome=recovery?await service.RecoverAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,target,ct):target==CustomerRelationshipState.Active?await service.ReactivateAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct):await service.InactivateAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct);
             return Result(outcome.Code.ToString(),outcome.Value is null?null:RelationshipView(outcome.Value,outcome.Replayed));
@@ -161,12 +167,26 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             return Result(result.Code,result.Order?.Rejection is null || result.Version is null?null:new { id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue,replayed=result.Replayed,rejection=new { actorId=result.Order.Rejection.Actor.Value,occurredAt=result.Order.Rejection.At,reason=result.Order.Rejection.Reason } }); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
-    public async Task<IActionResult> DepartureReadiness(string id,DepartureRequest request,CancellationToken ct)
+    public async Task<IActionResult> DepartureReadiness(string id,DepartureReviewRequest request,CancellationToken ct)
     {
         var reader=services.GetService<SqlDepartureProposalReader>(); if(reader is null) return Result("TechnicalFailure");
         try { var mapping=(request.Reservations ?? []).Select(x=>new ReservationConsumption(x.ReservationId,Quantity(x.Amount,x.Uom))).ToArray();
             var result=await reader.ReadAsync(new(id,request.LineId,request.ExpectedVersion,request.WarehouseId,Quantity(request.Amount,request.Uom),request.OccurredAt,mapping),ct); return Result(result.Code,result.View); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+    }
+    public async Task<IActionResult> DepartureWorkspace(string id, CancellationToken ct)
+    {
+        var reader = services.GetService<SqlDepartureProposalReader>();
+        if (reader is null) return Result("TechnicalFailure");
+        var result = await reader.ReadWorkspaceAsync(id, ct);
+        return Result(result.Code, result.View);
+    }
+    public async Task<IActionResult> DeliveryWorkspace(string id, DeliveryReviewRequest? review, CancellationToken ct)
+    {
+        var reader = services.GetService<SqlSuccessfulDeliveryWorkspace>();
+        if (reader is null) return Result("TechnicalFailure");
+        var result = await reader.ReadAsync(id, review is null ? null : new DeliveryReview(review.ExpectedVersion, review.Receiver, review.OccurredAt), ct);
+        return Result(result.Code, result.View);
     }
     private static MonetaryAmount? DirectPrice(DirectSalesLineRequest line) => line.Price is null && line.Currency is null ? null : new(decimal.Parse(line.Price!,NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new CurrencyId(line.Currency!));
     public async Task<IActionResult> DirectSalesCreate(DirectSalesCreateRequest request,bool recovery,CancellationToken ct)
@@ -196,20 +216,26 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         var result=await coordinator.RecoverByKeyAsync(operation,target,request.IdempotencyKey,ct);
         return result.Code=="Success" && result.Order is not null && result.Version is not null ? Ok(new {order=DerivedResult(result.Order,result.Version,true),originalRequest=result.OriginalRequest}) : Result(result.Code);
     }
-    public async Task<IActionResult> RecoverPlanByKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)
+    public async Task<IActionResult> RecoverPlanByKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct,bool closeUnused=false)
     {
-        var service=services.GetService<SqlFulfillmentCreateRecovery>();if(service is null)return Result("TechnicalFailure");
-        var result=await service.ReadAsync(id,request.IdempotencyKey,ct);
+        var service=services.GetService<SqlFulfillmentCreateRecovery>();if(service is null)return Result("RecoveryUnavailable");
+        var result=closeUnused ? await service.CloseUnusedAsync(id,request.IdempotencyKey,ct) : await service.ReadAsync(id,request.IdempotencyKey,ct);
+        services.GetService<ILogger<G12CheckpointCommands>>()?.LogInformation(
+            "Fulfillment key check completed; CloseRequested={CloseRequested}, Outcome={Outcome}, TraceId={TraceId}",
+            closeUnused,result.Code,System.Diagnostics.Activity.Current?.TraceId.ToString());
+        if(result.Code=="NotApplied")return Ok(new {code=result.Code});
         return result.Code=="Success" && result.Plan is not null && result.Version is not null ? Ok(new {plan=PlannedResult(result.Plan,new(result.Version)),originalRequest=result.OriginalRequest,replayed=true}) : Result(result.Code);
     }
-    public async Task<IActionResult> RecoverDeliveryByKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)
+    public async Task<IActionResult> RecoverDeliveryByKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct,bool closeUnused=false)
     {
-        var service=services.GetService<SqlDeliveryKeyRecovery>();if(service is null)return Result("TechnicalFailure");var result=await service.ReadAsync(id,request.IdempotencyKey,ct);var delivery=result.Outcome?.Delivery;var document=result.Outcome?.Document;
+        var service=services.GetService<SqlDeliveryKeyRecovery>();if(service is null)return Result("TechnicalFailure");var result=await service.ReadAsync(id,request.IdempotencyKey,ct,closeUnused);var delivery=result.Outcome?.Delivery;var document=result.Outcome?.Document;
+        if(result.Code=="NotApplied")return Ok(new {code=result.Code});
         return result.Code=="Success" && delivery is not null && document is not null && result.Outcome?.Version is not null ? Ok(new {deliveryId=delivery.Id.Value,documentId=document.Id.Value,number=document.Number.Value,fulfillmentId=delivery.Fulfillment.Value,actorId=delivery.Actor.Value,receiver=delivery.Receiver,occurredAt=delivery.Occurrence,version=result.Outcome.Version.OpaqueValue,lines=delivery.Lines.Select(x=>new {lineId=x.LineId.Value,salesOrderLineId=x.SalesOrderLineId,amount=x.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value}).ToArray(),originalRequest=result.OriginalRequest,replayed=true}):Result(result.Code);
     }
-    public async Task<IActionResult> RecoverDepartureByKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)
+    public async Task<IActionResult> RecoverDepartureByKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct,bool closeUnused=false)
     {
-        var service=services.GetService<SqlDepartureKeyRecovery>();if(service is null)return Result("TechnicalFailure");var result=await service.ReadAsync(id,request.IdempotencyKey,ct);var fact=result.Outcome?.Departure;
+        var service=services.GetService<SqlDepartureKeyRecovery>();if(service is null)return Result("TechnicalFailure");var result=await service.ReadAsync(id,request.IdempotencyKey,ct,closeUnused);var fact=result.Outcome?.Departure;
+        if(result.Code=="NotApplied")return Ok(new {code=result.Code});
         return result.Code=="Success" && fact is not null && result.Outcome?.Version is not null ? Ok(new {departure=DepartureResultView(fact,result.Outcome.Version,true),originalRequest=result.OriginalRequest,replayed=true}):Result(result.Code);
     }
     public async Task<IActionResult> Shipment(string id,ShipmentRequest request,bool recovery,CancellationToken ct)
@@ -288,9 +314,12 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         "Success" when body is not null => Ok(body), "Success" => StatusCode(503,new { code="UnknownOutcome" }), "InvalidInput" => BadRequest(new { code }),
         "Unauthorized" => StatusCode(403,new { code }), "NotFound" or "RelationshipNotFound" => NotFound(new { code="NotFound" }),
         "StaleConflict" or "IdempotencyConflict" or "CorrelationConflict" or "DuplicateSource" or "IdentityConflict" or "DuplicateNumber" or "InProgress" => Conflict(new { code }),
-        "BusinessPrecondition" or "BusinessRuleViolation" => UnprocessableEntity(new { code }),
+        "BusinessPrecondition" or "BusinessRuleViolation" or "DestinationUnavailable" or "InsufficientStock" or
+            "ReservationConflict" or "InvalidFulfillmentState" or "InvalidOccurrence" or "InvalidReceiver" or "OverDeparture" or "WarehouseMismatch" => UnprocessableEntity(new { code }),
         "LegacyRecoveryUnavailable" => StatusCode(503,new {code}),
         "UnknownOutcome" or "PersistenceOutcomeUnknown" => StatusCode(503,new { code="UnknownOutcome" }),
+        "RecoveryUnavailable" => StatusCode(503,new { code }),
+        "NotApplied" => Conflict(new { code }),
         _ => StatusCode(503,new { code="TechnicalFailure" }) };
     private static Quantity Quantity(string amount,string uom) => new(decimal.Parse(amount,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new(uom));
     private static bool Invalid(Exception e) => e is ArgumentException or FormatException or OverflowException;
@@ -462,6 +491,9 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<PlanFulfillment>(); if(service is null) return Result("TechnicalFailure");
         try { if(string.IsNullOrWhiteSpace(request.RequestKey) || request.Lines is null) return Result("InvalidInput"); var lines=request.Lines.Select(l=>new FulfillmentAllocation(new(l.LineId),l.ProductOrSalesLineId,Quantity(l.Amount,l.Uom))).ToArray();
             var r=await service.ExecuteWithDestinationAsync(new(request.SalesOrderId),new(request.ExpectedVersion),new(request.WarehouseId),lines,null,ct,request.RequestKey);
+            services.GetService<ILogger<G12CheckpointCommands>>()?.LogInformation(
+                "Fulfillment planning completed; Outcome={Outcome}, Replayed={Replayed}, TraceId={TraceId}",
+                r.Code,r.Replayed,System.Diagnostics.Activity.Current?.TraceId.ToString());
             return Result(r.Code.ToString(),r.Fulfillment is null || r.Version is null?null:PlannedResult(r.Fulfillment,r.Version)); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
@@ -484,12 +516,52 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     }
     private IActionResult DestinationReplayResponse(DestinationReplayResult r) {
         var code=r.Status switch {SqlPlanStatus.Success=>"Success",SqlPlanStatus.Stale=>"StaleConflict",SqlPlanStatus.Rejected=>"BusinessPrecondition",SqlPlanStatus.CorrelationConflict=>"IdempotencyConflict",_=>r.Status.ToString()};
-        return Result(code,r.Status!=SqlPlanStatus.Success || r.Context is null || r.Address is null?null:new {id=r.FulfillmentId,actorId=r.ActorId,expectedVersion=r.ExpectedVersion,version=r.ResultVersion,replayed=r.Replayed,recordedAt=r.RecordedAt,historyPosition=r.HistoryPosition,destination=new {contextBase64=Convert.ToBase64String(r.Context),addressBase64=Convert.ToBase64String(r.Address)},previous=r.PreviousContext is null || r.PreviousAddress is null?null:new {contextBase64=Convert.ToBase64String(r.PreviousContext),addressBase64=Convert.ToBase64String(r.PreviousAddress)}});
+        return Result(code,r.Status!=SqlPlanStatus.Success || r.Context is null || r.Address is null?null:new {id=r.FulfillmentId,number=r.BusinessNumber,actorId=r.ActorId,expectedVersion=r.ExpectedVersion,version=r.ResultVersion,replayed=r.Replayed,recordedAt=r.RecordedAt,historyPosition=r.HistoryPosition,destination=new {contextBase64=Convert.ToBase64String(r.Context),addressBase64=Convert.ToBase64String(r.Address)},previous=r.PreviousContext is null || r.PreviousAddress is null?null:new {contextBase64=Convert.ToBase64String(r.PreviousContext),addressBase64=Convert.ToBase64String(r.PreviousAddress)}});
     }
     [HttpPost("fulfillments/{id}/destination-correlated")]
     public async Task<IActionResult> CorrelatedDestination(string id,CorrelatedDestinationRequest request,CancellationToken ct) {
         if(!await HasContext(ct))return Result("ContextUnavailable");var service=services.GetService<ChangeFulfillmentDestination>();if(service is null)return Result("TechnicalFailure");
         try {return DestinationReplayResponse(await service.ExecuteCorrelatedAsync(new(id),new(request.ExpectedVersion),CheckpointDestinationSnapshot.Create(request.Context,request.Locality,request.FullAddress),request.IdempotencyKey,ct));}catch(Exception e) when(Invalid(e)){return Result("InvalidInput");}
+    }
+    public async Task<IActionResult> DestinationCandidates(string? query,string? cursor,int limit,CancellationToken ct,bool includeInProgress=false,bool includeCompleted=false)
+    {
+        var service=services.GetService<ReadFulfillmentPlan>(); if(service is null)return Result("TechnicalFailure");
+        var page=await service.ListDestinationCandidatesAsync(query,cursor,limit,ct,includeInProgress,includeCompleted);
+        return Result(page.Code,page.Items is null || page.Company is null?null:new {
+            items=page.Items.Select(x=>new {reference=new ResourceRef(page.Company.Value,"Fulfillment",x.Id),displayName=x.Number}).ToArray(),
+            nextCursor=page.NextCursor
+        });
+    }
+
+    public async Task<IActionResult> DestinationWorkspace(string id,CancellationToken ct)
+    {
+        var reader=services.GetService<ReadFulfillmentPlan>(); var accessor=services.GetService<IEffectiveContextAccessor>();
+        if(reader is null || accessor is null)return Result("TechnicalFailure");
+        try
+        {
+            var read=await reader.ExecuteAsync(new(id),ct);
+            var plan=read.Fulfillment;
+            if(plan is null || read.Version is null || read.State is null)return Result(read.Code.ToString());
+            var context=await accessor.GetAsync(ct);
+            if(context?.Company!=plan.Company || context?.Actor is null)return Result("ContextUnavailable");
+            var current=plan.Destination is null?null:CheckpointDestinationSnapshot.ReadDisplayValue(plan.Destination);
+            var planned=read.State==FulfillmentProgressState.Planned;
+            var edit=services.GetService<IDestinationChangeAuthorizer>();
+            var depart=services.GetService<IDepartureAuthorizer>();
+            return Result("Success",new {
+                reference=new ResourceRef(plan.Company.Value,"Fulfillment",plan.Id.Value),
+                number=plan.BusinessNumber.Value,version=read.Version.OpaqueValue,state=read.State.ToString(),
+                salesOrderId=plan.SalesOrderId,warehouseId=plan.WarehouseId,
+                destinationStatus=plan.Destination is null?"Missing":current is null?"Unavailable":"Recorded",
+                destination=current,recordedAt=plan.DestinationHistory.LastOrDefault()?.At,
+                canEdit=planned && (plan.Destination is null || current is not null) && edit is not null && await edit.CanChangeDestinationAsync(context,ct),
+                canReviewDeparture=(planned || read.State==FulfillmentProgressState.InProgress) && current is not null &&
+                    depart is not null && await depart.CanDepartAsync(context,ct),
+                lines=plan.Lines.Select(x=>new {id=x.Id.Value,salesOrderLineId=x.SalesOrderLineId,
+                    amount=x.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value}).ToArray()
+            });
+        }
+        catch(Exception error) when(Invalid(error)){return Result("InvalidInput");}
     }
     [HttpGet("fulfillments/{id}/destination-history")]
     public async Task<IActionResult> DestinationHistory(string id,CancellationToken ct) {
@@ -501,7 +573,9 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     [HttpPost("fulfillments/{id}/recover-destination-key")]
     public async Task<IActionResult> RecoverDestinationKey(string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct) {
         if(!await HasContext(ct))return Result("ContextUnavailable");var service=services.GetService<ChangeFulfillmentDestination>();if(service is null)return Result("TechnicalFailure");
-        try{return DestinationReplayResponse(await service.RecoverCorrelatedAsync(new(id),request.IdempotencyKey,ct));}catch(Exception e) when(Invalid(e)){return Result("InvalidInput");}
+        try{var outcome=await service.RecoverCorrelatedAsync(new(id),request.IdempotencyKey,ct);
+            return outcome.Status==SqlPlanStatus.TechnicalFailure?Result("RecoveryUnavailable"):DestinationReplayResponse(outcome);
+        }catch(Exception e) when(Invalid(e)){return Result("InvalidInput");}
     }
     [HttpPost("fulfillments/{id}/recover-destination")]
     public async Task<IActionResult> RecoverDestination(string id,DestinationRequest request,CancellationToken ct)
@@ -522,7 +596,8 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     private static object DepartureResultView(StockDeparture departure,FulfillmentVersion version,bool replayed)=>new { id=departure.Id.Value,version=version.OpaqueValue,replayed,fulfillmentId=departure.FulfillmentId,lineId=departure.LineId,goodId=departure.GoodId,warehouseId=departure.WarehouseId,
-        quantity=new { amount=departure.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=departure.Quantity.Uom.Value },actorId=departure.Actor.Value,occurredAt=departure.OccurredAt };
+        quantity=new { amount=departure.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=departure.Quantity.Uom.Value },actorId=departure.Actor.Value,occurredAt=departure.OccurredAt,
+        reservations=departure.Consumption.Select(x=>new {reservationId=x.ReservationId,amount=x.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value}).ToArray() };
     [HttpPost("fulfillments/{id}/recover-departure")]
     public async Task<IActionResult> RecoverDeparture(string id,DepartureRequest request,CancellationToken ct)
     {

@@ -13,6 +13,7 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
     internal DbSet<InventoryOnHandRow> OnHand => Set<InventoryOnHandRow>();
     internal DbSet<InventoryDepartureRow> Departures => Set<InventoryDepartureRow>();
     internal DbSet<InventoryDepartureRequestRow> DepartureRequests => Set<InventoryDepartureRequestRow>();
+    internal DbSet<ClosedStockDepartureKeyRow> ClosedDepartureKeys => Set<ClosedStockDepartureKeyRow>();
     internal DbSet<InventoryFulfillmentCoverageRow> FulfillmentCoverage => Set<InventoryFulfillmentCoverageRow>();
     internal DbSet<InventoryConsumptionRow> Consumptions => Set<InventoryConsumptionRow>();
     internal DbSet<InventoryReservationRow> Reservations => Set<InventoryReservationRow>();
@@ -44,6 +45,12 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
         request.HasKey(x=>new { x.Company,x.KeyHash }); request.Property(x=>x.Company).HasColumnType("varbinary(258)"); request.Property(x=>x.KeyHash).HasColumnType("binary(32)");
         request.Property(x=>x.KeyBytes).IsRequired(); request.Property(x=>x.RequestBytes).IsRequired(); request.Property(x=>x.DepartureId).HasColumnType("varbinary(258)").IsRequired();
         request.Property(x=>x.ResultVersion).HasColumnType("binary(8)").IsRequired(); request.HasOne<InventoryDepartureRow>().WithMany().HasForeignKey(x=>x.DepartureId).OnDelete(DeleteBehavior.Restrict);
+        var closed = modelBuilder.Entity<ClosedStockDepartureKeyRow>();
+        closed.ToTable("ClosedStockDepartureKeys");
+        closed.HasKey(x => new { x.Company, x.KeyHash });
+        closed.Property(x => x.Company).HasColumnType("varbinary(258)");
+        closed.Property(x => x.KeyHash).HasColumnType("binary(32)");
+        closed.Property(x => x.Fulfillment).HasColumnType("varbinary(258)");
         var coverage=modelBuilder.Entity<InventoryFulfillmentCoverageRow>(); coverage.ToTable("FulfillmentReservationCoverage");
         coverage.HasKey(x=>new { x.Company,x.Fulfillment }); coverage.Property(x=>x.Company).HasColumnType("varbinary(258)"); coverage.Property(x=>x.Fulfillment).HasColumnType("varbinary(258)");
         var consumption=modelBuilder.Entity<InventoryConsumptionRow>(); consumption.ToTable("DepartureConsumptions"); consumption.HasKey(x=>new { x.DepartureId,x.Position });
@@ -76,6 +83,8 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
         if(ChangeTracker.Entries<InventoryDepartureRow>().Any(x=>x.State is EntityState.Modified or EntityState.Deleted) || ChangeTracker.Entries<InventoryConsumptionRow>().Any(x=>x.State is EntityState.Modified or EntityState.Deleted))
             throw new InvalidOperationException("Stock departure history is immutable.");
         if(ChangeTracker.Entries<InventoryDepartureRequestRow>().Any(x=>x.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Stock departure outcomes are immutable.");
+        if (ChangeTracker.Entries<ClosedStockDepartureKeyRow>().Any(x => x.State is EntityState.Modified or EntityState.Deleted))
+            throw new InvalidOperationException("Closed stock departure keys are immutable.");
         if(ChangeTracker.Entries<InventoryFulfillmentCoverageRow>().Any(x=>x.State is EntityState.Modified or EntityState.Deleted)) throw new InvalidOperationException("Inventory coverage markers are immutable.");
         if(ChangeTracker.Entries<InventoryOnHandRow>().Any(x=>x.State==EntityState.Deleted || (x.State==EntityState.Modified && x.Property(y=>y.Uom).IsModified)))
             throw new InvalidOperationException("On-hand identity and unit are immutable.");

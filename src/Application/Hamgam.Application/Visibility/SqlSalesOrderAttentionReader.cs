@@ -19,6 +19,31 @@ namespace Hamgam.Application.Visibility;
 // Paginates Sales-owned objects only; cross-owner execution facts are read separately.
 public sealed class SqlSalesOrderAttentionReader(SalesOrderPersistenceContext db,SqlSalesDraftStore drafts,IEffectiveContextAccessor? contexts,IVisibilityAuthorizer? visibility,ISalesDraftAuthorizer? salesRead,TimeProvider clock,ICommitSalesOrderAuthorizer? commitAuthorization=null,ICustomerRelationshipStore? relationships=null,IProductStore? products=null,SqlCheckpointApprovalPolicy? approval=null)
 {
+    public async Task<VisibilityResult> CommitmentReadinessAsync(string id, CancellationToken ct)
+    {
+        var context = contexts is null ? null : await contexts.GetAsync(ct);
+        if (context?.Actor is null || context.Company is null || visibility is null || salesRead is null)
+            return new("ContextUnavailable");
+        if (!await visibility.CanReadSalesAttentionAsync(context, ct) || !await salesRead.CanReadAsync(context, ct))
+            return new("Unauthorized");
+        try
+        {
+            var orderId = new SalesOrderId(id);
+            await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            var saved = await drafts.ReadSavedAsync(context.Company, orderId, ct);
+            if (saved.Status == SqlSalesDraftStatus.NotFound) return new("NotFound");
+            if (saved.Order is null || saved.Order.Company != context.Company || saved.Order.Id != orderId || string.IsNullOrWhiteSpace(saved.Version))
+                return new("TechnicalFailure");
+            var readiness = await SalesActionReadiness.SalesAsync(context, saved.Order, tx.GetDbTransaction(),
+                commitAuthorization, relationships, products, approval, clock, ct);
+            await tx.CommitAsync(ct);
+            return new("Success", new { companyId = context.Company.Value, version = saved.Version, readiness });
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (ArgumentException) { return new("InvalidInput"); }
+        catch (Exception) { return new("TechnicalFailure"); }
+    }
+
     public async Task<VisibilityResult> ReadAsync(string state,int limit,string? cursor,CancellationToken ct=default)
     {
         if(contexts is null || visibility is null || salesRead is null)return new("ContextUnavailable");

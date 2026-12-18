@@ -1,5 +1,9 @@
 {
   "openapi": "3.0.3",
+  "externalDocs": {
+    "description": "Implemented FUL-10 checkpoint HTTP binding. The proposal paths below retain their test-harness semantics.",
+    "url": "./checkpoint-delivery.openapi.yaml"
+  },
   "info": {
     "title": "CANDIDATE — NOT APPROVED FOR PRODUCTION",
     "version": "0.0.1",
@@ -3041,11 +3045,17 @@
             "type": "string",
             "enum": [
               "Draft",
-              "Committed"
+              "Committed",
+              "Cancelled",
+              "Closed"
             ]
           },
           "source": {
             "$ref": "#/components/schemas/ResourceRef"
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": ["Direct", "Derived"]
           },
           "lines": {
             "type": "array",
@@ -3055,7 +3065,21 @@
           },
           "commitment": {
             "$ref": "#/components/schemas/SalesCommitmentSnapshot"
+          },
+          "finalization": {
+            "$ref": "#/components/schemas/SalesFinalDecision"
           }
+        }
+      },
+      "SalesFinalDecision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["state", "actorId", "at"],
+        "properties": {
+          "state": { "type": "string", "enum": ["Cancelled", "Closed"] },
+          "actorId": { "type": "string", "minLength": 1 },
+          "at": { "type": "string", "format": "date-time" },
+          "reason": { "type": "string" }
         }
       },
       "SalesCommitmentSnapshot": {

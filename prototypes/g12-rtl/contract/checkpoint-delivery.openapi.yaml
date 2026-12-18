@@ -1,0 +1,333 @@
+openapi: 3.0.3
+info:
+  title: FUL-10 Successful Delivery checkpoint binding
+  version: 0.1.0
+  description: Enabled only with configured server-side identity and owner bindings. Company and actor are resolved by the host.
+security:
+  - bearer: []
+paths:
+  /candidate/checkpoint/delivery-fulfillments:
+    get:
+      operationId: listDeliveryFulfillments
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 100}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 128}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 25, default: 25}}
+      responses:
+        '200':
+          description: A scoped page of planned, active and completed Fulfillments.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [reference, displayName]
+                      properties:
+                        reference: {$ref: '#/components/schemas/FulfillmentRef'}
+                        displayName: {type: string}
+                  nextCursor: {type: string, nullable: true}
+        default: {$ref: '#/components/responses/Error'}
+  /candidate/checkpoint/fulfillments/{id}/delivery-workspace:
+    parameters:
+      - $ref: '#/components/parameters/FulfillmentId'
+    get:
+      operationId: readSuccessfulDeliveryWorkspace
+      responses:
+        '200': {$ref: '#/components/responses/Workspace'}
+        default: {$ref: '#/components/responses/Error'}
+  /candidate/checkpoint/fulfillments/{id}/delivery-review:
+    parameters:
+      - $ref: '#/components/parameters/FulfillmentId'
+    post:
+      operationId: reviewSuccessfulDelivery
+      description: Advisory preview. No business write, key or document-number allocation. A stale version returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReviewInput'}
+      responses:
+        '200': {$ref: '#/components/responses/Workspace'}
+        default: {$ref: '#/components/responses/Error'}
+  /candidate/checkpoint/fulfillments/{id}/delivery:
+    parameters:
+      - $ref: '#/components/parameters/FulfillmentId'
+    post:
+      operationId: recordSuccessfulDelivery
+      description: Requires complete departure and a valid destination. When successful, creates exactly one Delivery Document and completes the Fulfillment atomically. Shipment is optional.
+      requestBody: {$ref: '#/components/requestBodies/Command'}
+      responses:
+        '200': {$ref: '#/components/responses/Receipt'}
+        default: {$ref: '#/components/responses/Error'}
+  /candidate/checkpoint/fulfillments/{id}/recover-delivery:
+    parameters:
+      - $ref: '#/components/parameters/FulfillmentId'
+    post:
+      operationId: recoverSuccessfulDeliveryByRequest
+      description: Existing read-only recovery using the original command inputs.
+      requestBody: {$ref: '#/components/requestBodies/Command'}
+      responses:
+        '200': {$ref: '#/components/responses/Receipt'}
+        default: {$ref: '#/components/responses/Error'}
+  /candidate/checkpoint/fulfillments/{id}/recover-delivery-key:
+    parameters:
+      - $ref: '#/components/parameters/FulfillmentId'
+    post:
+      operationId: recoverSuccessfulDeliveryByKey
+      description: Reads an original receipt or durable closure. Missing evidence is HTTP 503 UnknownOutcome.
+      requestBody: {$ref: '#/components/requestBodies/Key'}
+      responses:
+        '200': {$ref: '#/components/responses/ResolvedKey'}
+        default: {$ref: '#/components/responses/Error'}
+  /candidate/checkpoint/fulfillments/{id}/close-delivery-key:
+    parameters:
+      - $ref: '#/components/parameters/FulfillmentId'
+    post:
+      operationId: closeUnusedSuccessfulDeliveryKey
+      description: Returns a committed original receipt or permanently closes the unused key. A busy key returns 409 InProgress. A late submission for a closed key returns 409 NotApplied.
+      requestBody: {$ref: '#/components/requestBodies/Key'}
+      responses:
+        '200': {$ref: '#/components/responses/ResolvedKey'}
+        default: {$ref: '#/components/responses/Error'}
+  /candidate/delivery-documents/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, minLength: 1}
+    get:
+      operationId: readLinkedDeliveryDocument
+      description: Existing DOC-01 read-only document detail, linked from the workspace by the typed document reference.
+      responses:
+        '200':
+          description: The original document and delivery facts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document, businessNumber, delivery, fulfillment, receiver, actorId, occurredAt, destinationSnapshotBase64, lines]
+                properties:
+                  document: {$ref: '#/components/schemas/DocumentRef'}
+                  businessNumber: {type: string}
+                  delivery: {$ref: '#/components/schemas/DeliveryRef'}
+                  fulfillment: {$ref: '#/components/schemas/FulfillmentRef'}
+                  receiver: {type: string}
+                  actorId: {type: string}
+                  occurredAt: {type: string, format: date-time}
+                  destinationSnapshotBase64: {type: string, format: byte}
+                  lines:
+                    type: array
+                    items:
+                      type: object
+                      required: [fulfillmentLineId, salesOrderLineId, quantity]
+                      properties:
+                        fulfillmentLineId: {type: string}
+                        salesOrderLineId: {type: string}
+                        quantity:
+                          type: object
+                          required: [amount, uom]
+                          properties:
+                            amount: {$ref: '#/components/schemas/Amount'}
+                            uom: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer}
+  parameters:
+    FulfillmentId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, minLength: 1}
+  requestBodies:
+    Command:
+      required: true
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ReviewInput'
+              - $ref: '#/components/schemas/KeyInput'
+    Key:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/KeyInput'}
+  responses:
+    Error:
+      description: 400 invalid input, 401 missing identity, 403 forbidden, 404 missing scoped object, 409 conflict or in progress, 422 business rejection, or 503 technical failure or unknown outcome.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code: {type: string}
+    Workspace:
+      description: Authoritative facts with an advisory prediction only when a valid review is requested.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Workspace'}
+    Receipt:
+      description: Authoritative write or same-key replay result.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Receipt'}
+    ResolvedKey:
+      description: Original authoritative receipt with request evidence or terminal unused-key closure.
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/RecoveredReceipt'
+              - type: object
+                required: [code]
+                properties:
+                  code: {type: string, enum: [NotApplied]}
+  schemas:
+    ReviewInput:
+      type: object
+      required: [expectedVersion, receiver, occurredAt]
+      properties:
+        expectedVersion: {type: string, minLength: 1}
+        receiver: {type: string, minLength: 1, maxLength: 200, description: Nonblank and free of control characters for new deliveries.}
+        occurredAt: {type: string, format: date-time, description: Requires an explicit offset and may not be in the future for new deliveries.}
+    KeyInput:
+      type: object
+      required: [idempotencyKey]
+      properties:
+        idempotencyKey: {type: string, minLength: 1, maxLength: 200}
+    FulfillmentRef:
+      type: object
+      required: [objectType, companyId, id]
+      properties:
+        objectType: {type: string, enum: [Fulfillment]}
+        companyId: {type: string}
+        id: {type: string}
+    SalesOrderRef:
+      type: object
+      required: [objectType, companyId, id]
+      properties:
+        objectType: {type: string, enum: [SalesOrder]}
+        companyId: {type: string}
+        id: {type: string}
+    DeliveryRef:
+      type: object
+      required: [objectType, companyId, id]
+      properties:
+        objectType: {type: string, enum: [Delivery]}
+        companyId: {type: string}
+        id: {type: string}
+    DocumentRef:
+      type: object
+      required: [objectType, companyId, id]
+      properties:
+        objectType: {type: string, enum: [DeliveryDocument]}
+        companyId: {type: string}
+        id: {type: string}
+    Workspace:
+      type: object
+      required: [reference, number, version, state, salesOrder, salesOrderNumber, hasOrigin, originNumber, customerName, warehouseName, destinationStatus, destination, recordedAt, protectedDestination, blockers, lines, outcome, prediction]
+      properties:
+        reference: {$ref: '#/components/schemas/FulfillmentRef'}
+        number: {type: string}
+        version: {type: string}
+        state: {type: string, enum: [Planned, InProgress, Completed, Cancelled]}
+        salesOrder: {$ref: '#/components/schemas/SalesOrderRef'}
+        salesOrderNumber: {type: string}
+        hasOrigin: {type: boolean}
+        originNumber: {type: string, nullable: true}
+        customerName: {type: string, nullable: true}
+        warehouseName: {type: string, nullable: true}
+        destinationStatus: {type: string, enum: [Missing, Unavailable, Recorded]}
+        destination:
+          type: object
+          nullable: true
+          required: [context, locality, fullAddress]
+          properties:
+            context: {type: string}
+            locality: {type: string}
+            fullAddress: {type: string}
+        recordedAt: {type: string, format: date-time, nullable: true}
+        protectedDestination: {type: boolean}
+        blockers:
+          type: array
+          items: {type: string}
+        lines: {type: array, items: {$ref: '#/components/schemas/Line'}}
+        prediction:
+          type: object
+          nullable: true
+          required: [state, documentCount]
+          properties:
+            state: {type: string, enum: [Completed]}
+            documentCount: {type: integer, enum: [1]}
+        outcome:
+          type: object
+          nullable: true
+          required: [delivery, document, documentNumber, receiver, actorId, occurredAt]
+          properties:
+            delivery: {$ref: '#/components/schemas/DeliveryRef'}
+            document: {$ref: '#/components/schemas/DocumentRef'}
+            documentNumber: {type: string}
+            receiver: {type: string}
+            actorId: {type: string}
+            occurredAt: {type: string, format: date-time}
+    Line:
+      type: object
+      required: [id, productId, productName, uom, allocated, departed, undeparted, delivered, fulfilled, remainingCommitment, predictedFulfilled, predictedRemaining]
+      properties:
+        id: {type: string}
+        productId: {type: string}
+        productName: {type: string, nullable: true}
+        uom: {type: string}
+        allocated: {$ref: '#/components/schemas/Amount'}
+        departed: {$ref: '#/components/schemas/Amount'}
+        undeparted: {$ref: '#/components/schemas/Amount'}
+        delivered: {$ref: '#/components/schemas/Amount'}
+        fulfilled: {$ref: '#/components/schemas/Amount'}
+        remainingCommitment: {$ref: '#/components/schemas/Amount'}
+        predictedFulfilled: {type: string, nullable: true, pattern: '^[0-9]+(.[0-9]{1,28})?$'}
+        predictedRemaining: {type: string, nullable: true, pattern: '^[0-9]+(.[0-9]{1,28})?$'}
+    Amount: {type: string, pattern: '^[0-9]+(.[0-9]{1,28})?$'}
+    Receipt:
+      type: object
+      required: [deliveryId, documentId, number, version, replayed]
+      properties:
+        deliveryId: {type: string}
+        documentId: {type: string}
+        number: {type: string}
+        version: {type: string}
+        replayed: {type: boolean}
+    RecoveredReceipt:
+      allOf:
+        - $ref: '#/components/schemas/Receipt'
+        - type: object
+          required: [fulfillmentId, actorId, receiver, occurredAt, originalRequest, lines]
+          properties:
+            replayed: {type: boolean, enum: [true]}
+            fulfillmentId: {type: string}
+            actorId: {type: string}
+            receiver: {type: string}
+            occurredAt: {type: string, format: date-time}
+            originalRequest:
+              type: object
+              required: [fulfillment, version, receiver, occurrence]
+              properties:
+                fulfillment: {type: string}
+                version: {type: string}
+                receiver: {type: string}
+                occurrence: {type: string, format: date-time}
+            lines:
+              type: array
+              items:
+                type: object
+                required: [lineId, salesOrderLineId, amount, uom]
+                properties:
+                  lineId: {type: string}
+                  salesOrderLineId: {type: string}
+                  amount: {type: string, description: Invariant numeric text.}
+                  uom: {type: string}

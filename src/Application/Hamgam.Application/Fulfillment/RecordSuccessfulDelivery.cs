@@ -4,13 +4,21 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Application.Party;
+using Hamgam.Application.Inventory;
 using Hamgam.Application.Security;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Domain;
 
 namespace Hamgam.Application.Fulfillment;
 
-public enum DeliveryCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome }
+public enum DeliveryCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome, InvalidReceiver, InvalidOccurrence, NotApplied }
+internal static class DeliveryInput
+{
+    public static bool ValidReceiver(string? receiver) =>
+        !string.IsNullOrWhiteSpace(receiver) && receiver.Length <= 200 && !receiver.Any(char.IsControl);
+
+    public static bool ValidOccurrence(DateTimeOffset value, TimeProvider clock) => DepartureOccurrence.IsValid(value, clock);
+}
 public sealed record DeliverySourceLine(FulfillmentLineId Id, string SalesOrderLineId, Quantity Allocated, Quantity Departed);
 public sealed record DeliveryOwnerFacts(CompanyId Company, FulfillmentId Fulfillment, bool InProgress, bool HasDelivery,
     IReadOnlyList<DeliverySourceLine> Lines, DeliveryId NewDeliveryId, DeliveryDocumentId NewDocumentId, DeliveryDocumentNumber? NewDocumentNumber,HistoricalDestinationSnapshot? Destination=null);
@@ -28,7 +36,7 @@ public interface IDeliveryTransaction
         string key, string receiver, DateTimeOffset occurrence, Func<DeliveryOwnerFacts, CancellationToken, ValueTask<DeliveryResult>> decide, CancellationToken ct);
 }
 public sealed class RecordSuccessfulDelivery(IEffectiveContextAccessor? contexts, IDeliveryAuthorizer? authorizer,
-    IHistoricalDestinationAuthority? destinations, IDeliveryTransaction? transaction)
+    IHistoricalDestinationAuthority? destinations, IDeliveryTransaction? transaction, TimeProvider? clock = null)
 {
     public async ValueTask<DeliveryResult> ExecuteAsync(FulfillmentId? fulfillment, FulfillmentVersion? version, string? key, string? receiver,
         DateTimeOffset occurrence, CancellationToken ct = default)
@@ -38,7 +46,7 @@ public sealed class RecordSuccessfulDelivery(IEffectiveContextAccessor? contexts
         try { context = await contexts.GetAsync(ct); if (context?.Company is null || context.Actor is null) return new(DeliveryCode.ContextUnavailable);
             if (authorizer is null || !await authorizer.CanDeliverAsync(context, ct)) return new(DeliveryCode.Unauthorized); }
         catch (OperationCanceledException) { throw; } catch (Exception) { return new(DeliveryCode.TechnicalFailure); }
-        if (fulfillment is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(receiver) || occurrence==default) return new(DeliveryCode.InvalidInput);
+        if (fulfillment is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || string.IsNullOrWhiteSpace(key) || key.Length > 200 || string.IsNullOrWhiteSpace(receiver) || occurrence==default) return new(DeliveryCode.InvalidInput);
         if (destinations is null || transaction is null) return new(DeliveryCode.TechnicalFailure);
         try
         {
@@ -47,6 +55,8 @@ public sealed class RecordSuccessfulDelivery(IEffectiveContextAccessor? contexts
             {
                 Interlocked.Increment(ref invocations);
                 token.ThrowIfCancellationRequested();
+                if (!DeliveryInput.ValidReceiver(receiver)) return new(DeliveryCode.InvalidReceiver);
+                if (!DeliveryInput.ValidOccurrence(occurrence, clock ?? TimeProvider.System)) return new(DeliveryCode.InvalidOccurrence);
                 if (facts is null || facts.Company != context.Company || facts.Fulfillment != fulfillment) return new(DeliveryCode.NotFound);
                 if (!facts.InProgress || facts.HasDelivery) return new(DeliveryCode.BusinessPrecondition);
                 if (facts.Lines is null || facts.NewDocumentNumber is null) return new(DeliveryCode.TechnicalFailure);

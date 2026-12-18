@@ -69,7 +69,7 @@ public class RecordStockDepartureTests
     {
         var tx=new Tx(); var ct=TestContext.Current.CancellationToken;
         tx.Facts=tx.Facts with { DestinationReady=false };
-        Assert.Equal(DepartureCode.BusinessPrecondition,(await Service(tx,new Destination(true)).ExecuteAsync(new("f"),new("l"),new("v1"),"k1","wh",Q(1),DateTimeOffset.UnixEpoch,[],ct)).Code);
+        Assert.Equal(DepartureCode.DestinationUnavailable,(await Service(tx,new Destination(true)).ExecuteAsync(new("f"),new("l"),new("v1"),"k1","wh",Q(1),DateTimeOffset.UnixEpoch,[],ct)).Code);
         tx.Facts=tx.Facts with { DestinationReady=true };
         Assert.Equal(DepartureCode.Success,(await Service(tx,new Destination(false)).ExecuteAsync(new("f"),new("l"),new("v1"),"k2","wh",Q(1),DateTimeOffset.UnixEpoch,[],ct)).Code);
         tx.Facts=tx.Facts with { DestinationReady=null };
@@ -86,9 +86,9 @@ public class RecordStockDepartureTests
     [Fact] public async Task Rejects_caps_stock_destination_warehouse_and_foreign_company()
     {
         var tx = new Tx(); var ct = TestContext.Current.CancellationToken; var when = DateTimeOffset.UtcNow;
-        Assert.Equal(DepartureCode.BusinessPrecondition, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(11), when, [], ct)).Code);
-        tx.Facts = tx.Facts with { OnHand = Q(2) }; Assert.Equal(DepartureCode.BusinessPrecondition, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(3), when, [], ct)).Code);
-        tx.Facts = tx.Facts with { DestinationReady = false }; Assert.Equal(DepartureCode.BusinessPrecondition, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(1), when, [], ct)).Code);
+        Assert.Equal(DepartureCode.OverDeparture, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(11), when, [], ct)).Code);
+        tx.Facts = tx.Facts with { OnHand = Q(2) }; Assert.Equal(DepartureCode.InsufficientStock, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(3), when, [], ct)).Code);
+        tx.Facts = tx.Facts with { DestinationReady = false }; Assert.Equal(DepartureCode.DestinationUnavailable, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(1), when, [], ct)).Code);
         tx.Facts = tx.Facts with { DestinationReady = null }; Assert.Equal(DepartureCode.TechnicalFailure, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(1), when, [], ct)).Code);
         tx.Facts = tx.Facts with { DestinationReady = true };
         Assert.Equal(DepartureCode.BusinessPrecondition, (await Service(tx).ExecuteAsync(new("f"), new("l"), new("v1"), "k", "other", Q(1), when, [], ct)).Code);
@@ -98,8 +98,8 @@ public class RecordStockDepartureTests
     {
         var tx = new Tx(); tx.Facts = tx.Facts with { Policy = ReservationPolicy.Required, Reservations = [new("r", Q(3))] };
         var service = Service(tx); var ct = TestContext.Current.CancellationToken; var when = DateTimeOffset.UtcNow;
-        Assert.Equal(DepartureCode.BusinessPrecondition, (await service.ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(3), when, [], ct)).Code);
-        Assert.Equal(DepartureCode.BusinessPrecondition, (await service.ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(3), when, [new("other", Q(3))], ct)).Code);
+        Assert.Equal(DepartureCode.ReservationConflict, (await service.ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(3), when, [], ct)).Code);
+        Assert.Equal(DepartureCode.ReservationConflict, (await service.ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(3), when, [new("other", Q(3))], ct)).Code);
         Assert.Equal(DepartureCode.Success, (await service.ExecuteAsync(new("f"), new("l"), new("v1"), "k", "wh", Q(3), when, [new("r", Q(3))], ct)).Code);
     }
     [Fact] public async Task Stale_unauthorized_unbound_and_unknown_are_distinct()

@@ -1,3 +1,4 @@
+using Hamgam.Application.Foundation;
 using Hamgam.Application.Party;
 using Hamgam.Application.Security;
 using Hamgam.Party.Contracts;
@@ -14,7 +15,9 @@ public sealed class DevelopmentDemoRelationshipReadAuthorizer
 
 public static class G12RelationshipReferences
 {
-    public static async Task<IResult> ReadAsync(HttpContext http, int? limit, CancellationToken ct)
+    private const byte RelationshipReferenceCursor = 90;
+
+    public static async Task<IResult> ReadAsync(HttpContext http, int? limit, CancellationToken ct, string? q = null, string? cursor = null)
     {
         http.Response.Headers.CacheControl = "no-store";
         var services = http.RequestServices;
@@ -24,17 +27,26 @@ public static class G12RelationshipReferences
         var allowed = authorizer is not null && await authorizer.IsAllowedAsync(context, PartyOperation.ReadRelationships, ct);
         if (!allowed && services.GetService<DevelopmentDemoRelationshipReadAuthorizer>()?.CanRead(context) != true) return Results.StatusCode(403);
         var count = limit ?? 25;
-        if (count < 1 || count > 99) return Results.BadRequest(new { code = "InvalidQuery" });
+        var name = q?.Trim() ?? "";
+        if (count < 1 || count > 99 || name.Length > 100 || !MasterCursor.TryDecode(cursor, RelationshipReferenceCursor, context.Company, out var after))
+            return Results.BadRequest(new { code = "InvalidQuery" });
         var owner = services.GetService<ICustomerRelationshipStore>();
         if (owner is null) return Results.StatusCode(503);
         try {
-            var rows = await owner.ListAsync(context.Company, CustomerRelationshipState.Active, count + 1, ct);
-            if (rows.Count > count + 1 || rows.Any(x => x.Company != context.Company || x.State != CustomerRelationshipState.Active)) return Results.StatusCode(503);
-            return Results.Ok(new { items = rows.Take(count).Select(x => new {
+            var rows = name.Length == 0 && after is null
+                ? await owner.ListAsync(context.Company, CustomerRelationshipState.Active, count + 1, ct)
+                : await owner.PageActiveAsync(context.Company, name, after is null ? null : new CustomerRelationshipId(after), count + 1, ct);
+            if (rows.Count > count + 1 || rows.Any(x => x.Company != context.Company || x.State != CustomerRelationshipState.Active ||
+                (after is not null && StringComparer.Ordinal.Compare(x.Id.Value, after) <= 0)) ||
+                rows.Zip(rows.Skip(1), (left, right) => StringComparer.Ordinal.Compare(left.Id.Value, right.Id.Value)).Any(c => c >= 0))
+                return Results.StatusCode(503);
+            var page = rows.Take(count).ToArray();
+            var hasMore = rows.Count > count;
+            return Results.Ok(new { items = page.Select(x => new {
                 reference = new ResourceRef(context.Company.Value, "CustomerRelationship", x.Id.Value),
                 party = x.Party switch { PartyReference.Person p => new { type = "Person", id = p.Id.Value }, PartyReference.Company c => new { type = "Company", id = c.Id.Value }, _ => throw new InvalidOperationException() },
                 state = x.State.ToString(), displayName = x.DisplayName
-            }), hasMore = rows.Count > count });
+            }), hasMore, nextCursor = hasMore ? MasterCursor.Encode(RelationshipReferenceCursor, context.Company, page[^1].Id.Value) : null });
         } catch (OperationCanceledException) { throw; } catch (Exception) { return Results.StatusCode(503); }
     }
 }

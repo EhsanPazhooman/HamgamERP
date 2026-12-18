@@ -28,18 +28,24 @@ public sealed class PersistenceBoundaryTests
     }
 
     [Fact]
-    public void Host_source_retains_the_deny_guard_and_no_database_startup_or_routes()
+    public void Host_source_retains_the_deny_guard_and_limits_routes_to_the_candidate_surface()
     {
         var host = Path.Combine(FindRoot(), "src", "Host", "Hamgam.ApiHost");
         var startup = File.ReadAllText(Path.Combine(host, "Program.cs"));
         Assert.Contains("StatusCodes.Status503ServiceUnavailable", startup);
         Assert.Contains("no-store", startup);
+        Assert.Contains("app.UseAuthentication();", startup);
+        Assert.Contains("Every route not explicitly authorized above remains denied.", startup);
+        Assert.Matches(@"app\.Run\(context\s*=>\s*\{\s*context\.Response\.StatusCode = StatusCodes\.Status503ServiceUnavailable;", startup);
         foreach (var file in Directory.GetFiles(host, "*.cs", SearchOption.TopDirectoryOnly))
         {
             var source = File.ReadAllText(file);
-            foreach (var forbidden in new[] { ".Migrate(", ".MigrateAsync(", ".EnsureCreated(", ".EnsureCreatedAsync(", ".MapGet(", ".MapPost(", ".MapPut(", ".MapDelete(", ".MapControllers(" })
+            foreach (var forbidden in new[] { ".Migrate(", ".MigrateAsync(", ".EnsureCreated(", ".EnsureCreatedAsync(", ".MapControllers(" })
                 Assert.DoesNotContain(forbidden, source);
+            Assert.DoesNotMatch("\\.Map(?:Get|Post|Put|Delete|Patch)\\((?!\\s*\"/candidate/)",source);
         }
+        foreach (var path in new[] { "delivery-fulfillments", "delivery-workspace", "delivery-review", "delivery", "recover-delivery", "recover-delivery-key", "close-delivery-key", "delivery-documents/{id}" })
+            Assert.Matches("/" + System.Text.RegularExpressions.Regex.Escape(path) + "\"[^;]*AuthenticatedCommand\\(", startup);
     }
 
     private static string FindRoot()

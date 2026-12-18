@@ -57,6 +57,24 @@ public sealed class EfCustomerRelationshipStore(PartyDbContext db) : ICustomerRe
     {
         return await ReadConsistentlyAsync(async () => MapRows(await WithHistory(ListQuery(company, state, limit)).ToListAsync(cancellationToken)), cancellationToken);
     }
+    public IQueryable<RelationshipRow> ActivePageQuery(CompanyId company, string name, CustomerRelationshipId? after, int limit)
+    {
+        if (limit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (name.Length > 100) throw new ArgumentException("Invalid display name search.", nameof(name));
+        var companyKey = InternalIdentityKeyV1.Encode(company.Value);
+        var key = after is null ? Array.Empty<byte>() : InternalIdentityKeyV1.Encode(after.Value).AsSpan(2).ToArray();
+        return db.Set<RelationshipRow>().FromSqlInterpolated($"""
+            SELECT TOP ({limit}) * FROM [party].[CustomerRelationships]
+            WHERE [CompanyKey] = {companyKey} AND [State] = {(int)CustomerRelationshipState.Active}
+              AND ({name.Length} = 0 OR CHARINDEX({name}, [DisplayName]) > 0)
+              AND ({key.Length} = 0 OR SUBSTRING([Id], 3, 256) > {key}
+                OR (SUBSTRING([Id], 3, 256) = {key} AND DATALENGTH([Id]) > {key.Length + 2}))
+            ORDER BY SUBSTRING([Id], 3, 256), DATALENGTH([Id]), [Id]
+            """).AsNoTracking();
+    }
+
+    public async ValueTask<IReadOnlyList<CustomerRelationship>> PageActiveAsync(CompanyId company, string name, CustomerRelationshipId? after, int limit, CancellationToken ct)
+        => await ReadConsistentlyAsync(async () => MapRows(await WithHistory(ActivePageQuery(company, name, after, limit)).ToListAsync(ct)), ct);
     private async Task<T> ReadConsistentlyAsync<T>(Func<Task<T>> read, CancellationToken ct)
     {
         if (db.Database.CurrentTransaction is { } current)

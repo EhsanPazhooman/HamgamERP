@@ -1,3 +1,4 @@
+import {BusinessTime} from './BusinessTime';
 import {useEffect,useRef,useState} from 'react';
 import {useWorkflow} from './workflow';
 import {WorkflowBlockers} from './WorkflowBlockers';
@@ -22,6 +23,6 @@ export function SalesTermination({send}:{send:(path:string,init:RequestInit)=>Pr
   if(!allowed)return null;
   return <section dir="rtl" aria-label="خاتمه تعهد"><h2>خاتمه تعهد</h2><p>خاتمه تحویل یا خروج موجودی نیست و سفارش را خودکار نمی‌بندد.</p><fieldset disabled={busy || uncertain || !!workflow?.uncertain}><legend>درخواست خاتمه</legend>{[['شناسه سفارش فروش',id,setId],['نسخه سفارش',version,setVersion],['شناسه خط',line,setLine],['مقدار',amount,setAmount],['واحد',uom,setUom],['علت',reason,setReason],['کلید درخواست',key,setKey]].map(([label,value,setter])=><label key={label as string}>{label as string}<input value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)} /></label>)}<button type="button" onClick={()=>void run(false)}>ثبت خاتمه</button></fieldset>
     <WorkflowBlockers send={send} action="SAL-13" target={id} proposal={{lineId:line,amount,uom,reason}} />
-    {(uncertain || recovery.pending) && <p role="alert">نتیجه نامشخص است. <button id="sales-termination-recovery" type="button" disabled={busy} onClick={()=>void run(true)}>بازیابی نتیجه</button></p>}{message && <p role="status">{message}</p>}{fact && <p>شناسه <bdi>{fact.id}</bdi> · خط <bdi>{fact.lineId}</bdi> · مقدار <bdi>{fact.amount} {fact.uom}</bdi> · علت {fact.reason} · عامل <bdi>{fact.actorId}</bdi> · زمان <bdi>{fact.occurredAt}</bdi></p>}
+    {(uncertain || recovery.pending) && <p role="alert">نتیجه نامشخص است. <button id="sales-termination-recovery" type="button" disabled={busy} onClick={()=>void run(true)}>بازیابی نتیجه</button></p>}{message && <p role="status">{message}</p>}{fact && <p>شناسه <bdi>{fact.id}</bdi> · خط <bdi>{fact.lineId}</bdi> · مقدار <bdi>{fact.amount} {fact.uom}</bdi> · علت {fact.reason} · عامل <bdi>{fact.actorId}</bdi> · زمان <BusinessTime value={fact.occurredAt}/></p>}
   </section>;
 }

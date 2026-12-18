@@ -23,6 +23,54 @@ namespace Hamgam.Fulfillment.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.ClosedDeliveryKeyRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<DateTimeOffset>("ClosedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("FulfillmentId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.ToTable("ClosedDeliveryKeys", "fulfillment");
+                });
+
+            modelBuilder.Entity("Hamgam.Fulfillment.Persistence.ClosedFulfillmentCreateKeyRow", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<DateTimeOffset>("ClosedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("SalesOrderId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.ToTable("ClosedFulfillmentCreateKeys", "fulfillment");
+                });
+
             modelBuilder.Entity("Hamgam.Fulfillment.Persistence.DeliveryDocumentNumberCounterRow", b =>
                 {
                     b.Property<byte[]>("Company")

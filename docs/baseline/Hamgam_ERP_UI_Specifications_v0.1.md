@@ -501,6 +501,8 @@ Workspace بخشی از Information Architecture است، نه Role یا Permiss
 | **Acceptance Criteria** | Without Shipment, Successful Delivery still allowed; Shipment does not imply Delivery. |
 
 ### UI-SCR-018 — Successful Delivery Action & Outcome
+
+The Persian RTL workspace follows INV-04. It provides scoped business-number selection, protected destination and departure evidence, receiver and local occurrence inputs, a read-only review of projected effects, explicit confirmation and a recorded-outcome view. Pending commands support original-key lookup, exact retry and explicit closure. The recorded outcome opens UI-SCR-019 through the typed document reference. [FUL-10 workspace decision](../decisions/FUL-10-Successful-Delivery-Workspace.md)
 | Screen contract field | Normative specification |
 |---|---|
 | **Purpose** | نمای مفهومی برای دسترسی یا اجرای قابلیت تعریف‌شده در همین Screen Contract؛ محصول یا API جدید ایجاد نمی‌کند. |
@@ -817,7 +819,7 @@ Workspace بخشی از Information Architecture است، نه Role یا Permiss
 ## 18. Localization & Accessibility
 **Language/direction:** Initial Persian RTL. Components/navigation direction-aware for future LTR; no current English localization commitment. Use Persian-first labels plus contextual English canonical terms; preserve glossary distinctions.
 
-**Local formats:** Jalali primary display and localized numeric presentation with contextual reference where supported; do not rewrite underlying time, numeric, Money, Currency, UoM, Business Number or identifier. Occurrence vs recording timestamps remain distinguishable; timezone/precision and actual serialization deferred.
+**Local formats:** Jalali primary display and localized numeric presentation with contextual reference where supported; do not rewrite underlying time, numeric, Money, Currency, UoM, Business Number or identifier. Occurrence vs recording timestamps remain distinguishable. UI-017 specifies device-local date/time presentation and UTC command conversion for the current business frontend; the API retains its offset-aware timestamp contract.
 
 **Accessibility:** keyboard reachability and visible focus; accessible labels, text alternatives for status not solely by color; summary+contextual error association; clear Pending/Unknown Outcome/Confirm/Success semantics. Specific conformance standard, test matrix and acceptance threshold deferred (G-06).
 
@@ -1135,9 +1137,17 @@ Selection of specific UI component library, framework, typography, colors, layou
 | UI-AC-016 | Given malformed line and business blockers / When submit | Summary and contextual details reveal all currently evaluable issues without hiding category | API-D021..023 |
 | UI-AC-017 | Given stale target version / When Save/Action | Conflict, guided authoritative refresh, user-controlled manual reapply; no force overwrite | API-D013,D014 |
 | UI-AC-018 | Given network timeout after material action / When open recovery | Outcome Unknown until reconciled; only published same-key safe recovery | API-D015,D016,D024 |
+
+For FUL-01, show distinct Persian feedback for processing, recovery unavailable, inconclusive result, recorded success and closed unused request. Keep the pending record until authoritative resolution. Require a second, explicit confirmation before retrying the original request or closing it. Legacy entries without the original request can use closure and then review the current order and capacity. [Recovery decision](../decisions/BUG-002-B-Fulfillment-Command-Recovery.md)
+
+For FUL-06 under UI-SCR-014, use the business-number Fulfillment selector, current allocation and destination summary, explicit review and a separate confirmation. Manage the version and replay key internally. Keep the prior recorded snapshot visible during review. A protected or unreadable destination is read-only. Confirm the original response independently from the current-state refresh. [Destination workspace](../decisions/FUL-06-Destination-Workspace.md)
+
+For INV-04 under UI-SCR-016, **ثبت خروج فیزیکی کالا** uses the business-number selector and carries the current selection from Delivery Destination. Display the read-only destination, source warehouse, progress per line, physical stock and applicable reservation limits. Use the existing Persian quantity and unit conventions, a local date/time control, **بازبینی ثبت خروج کالا**, and a separate confirmation. Present previews separately from recorded history and retain the original request for recovery when the outcome is uncertain. [Physical Departure workspace](../decisions/INV-04-Physical-Departure-Workspace.md)
 | UI-AC-019 | Given management projection lag / When inspect totals | Freshness/Authority distinguished, drill-through to actual constituents, no action based solely on projection | VIS-04,VIS-05 |
 | UI-AC-020 | Given keyboard-only/non-color cues / When confirm/review error/recovery | Focus and textual feedback available; no color-only critical meaning | UI-D037 |
 | UI-AC-021 | Given Jalali displayed historical time / When inspecting record | Occurrence and recording time distinguishable; stored authoritative values unchanged | UI-D034,HIS-01 |
+
+**Shared Persian date/time control (UI-017, 2026-12-18).** All applicable business-facing date, time and datetime editing uses the controlled shared Persian picker. Use a Saturday-first Jalali calendar, Persian digits, localized validation and 24-hour time. Accept manual entry in Persian, Arabic or Latin digits. The device-local wall time is converted to the existing offset-aware API instant. Date-only values remain civil dates. INV-04 and FUL-10 disable future dates and reject future occurrence times; other consumers supply their own bounds. The shared read-only formatter preserves original-time inspection. Review freezes the converted timestamp and returning to edit retains the draft. [UI-017 decision and verification](../decisions/UI-017-Shared-Persian-Date-Time-Picker.md)
 | UI-AC-022 | Given navigating away from Dirty Draft / When unsaved | Stay/Save/Discard presented; Discard not Business Cancellation | UI-D029 |
 | UI-AC-023 | Given CP-01 policy changes / When next departure for previously planned fulfillment | Current rule applies future departure; previous facts unaffected | CFG-02,INV-04 |
 | UI-AC-024 | Given identical Business Number across Types / When choosing Delivery Document | Document type-specific lookup leads read-only doc, no independent edit/void | DOC-01 |
@@ -1146,7 +1156,7 @@ Selection of specific UI component library, framework, typography, colors, layou
 - **Visual design and component implementation:** type scales, palette, spacing, breakpoints, specific data-grid and dialog component, frontend framework, routing or CSS architecture not selected.
 - **Action confirmation** per-operation matrix (`UI-D015`) pending product UX detail; not a universal confirmation rule.
 - **Field-level detail:** schema/enum, required/optional fields, validation message text per API binding pending. UI must honor published domain guards until filled.
-- **Localization:** timezone/date-time conversion input policy, digit formatting, currency precision, English translation release and accessibility standard/conformance test matrix deferred.
+- **Localization:** UI-017 resolves the Persian date/time input and display policy for the current business frontend. Currency precision, English translation release and the full accessibility standard/conformance test matrix remain deferred.
 - **Mobile/device parity:** exact supported devices and task capabilities deferred. No automatic obligation to implement all actions on all viewports.
 - **Approval policy:** supported CP-02 actions/prerequisites only when allowlisted and published; no speculative UI types.
 - **Mixed Good/Service:** unresolved service-related closure and completion not surfaced as inferred actions or statuses.

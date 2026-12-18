@@ -52,4 +52,24 @@ public sealed class EfProductStore(ProductDbContext db) : IProductStore
         var rows = await ListQuery(company, after, limit).ToListAsync(ct);
         return rows.Select(x => x.ToDomain()).ToArray();
     }
+    public IQueryable<ProductRow> SearchQuery(CompanyId company, string name, ProductId? after, int limit)
+    {
+        if (limit is < 1 or > 101) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 100) throw new ArgumentException("Invalid display name search.", nameof(name));
+        var companyKey = InternalIdentityKeyV1.Encode(company.Value);
+        var key = after is null ? Array.Empty<byte>() : InternalIdentityKeyV1.Encode(after.Value).AsSpan(2).ToArray();
+        return db.Set<ProductRow>().FromSqlInterpolated($"""
+            SELECT TOP ({limit}) * FROM [product].[Products]
+            WHERE [CompanyKey] = {companyKey} AND CHARINDEX({name}, [DisplayName]) > 0
+              AND ({key.Length} = 0 OR SUBSTRING([Id], 3, 256) > {key}
+                OR (SUBSTRING([Id], 3, 256) = {key} AND DATALENGTH([Id]) > {key.Length + 2}))
+            ORDER BY SUBSTRING([Id], 3, 256), DATALENGTH([Id]), [Id]
+            """).AsNoTracking();
+    }
+
+    public async ValueTask<IReadOnlyList<Domain.Product>> SearchByDisplayNameAsync(CompanyId company, string name, ProductId? after, int limit, CancellationToken ct)
+    {
+        var rows = await SearchQuery(company, name, after, limit).ToListAsync(ct);
+        return rows.Select(x => x.ToDomain()).ToArray();
+    }
 }

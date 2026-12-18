@@ -15,10 +15,13 @@ public static class DeliveryEligibility
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(receiver); ArgumentNullException.ThrowIfNull(lines);
         var copy = lines.ToArray();
-        if (copy.Length == 0 || copy.Any(x => x is null || x.LineId is null || x.Allocated is null || x.Departed is null) ||
-            copy.Select(x => x.LineId).Distinct().Count() != copy.Length ||
-            copy.Any(x => x.Allocated.Amount <= 0 || x.Allocated.Uom != x.Departed.Uom || x.Allocated.Amount != x.Departed.Amount))
+        if (!IsFullyDeparted(copy))
             throw new InvalidOperationException("Delivery requires fully departed valid lines.");
         return Array.AsReadOnly(copy.Select(x => new DeliveredLine(x.LineId, x.Allocated)).ToArray());
     }
+
+    public static bool IsFullyDeparted(IReadOnlyCollection<DeliveryLineInput> lines) =>
+        lines.Count > 0 && lines.All(x => x?.LineId is not null && x.Allocated is not null && x.Departed is not null &&
+            x.Allocated.Amount > 0 && x.Allocated == x.Departed) &&
+        lines.Select(x => x.LineId).Distinct().Count() == lines.Count;
 }

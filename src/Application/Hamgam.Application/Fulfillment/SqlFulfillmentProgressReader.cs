@@ -36,6 +36,7 @@ public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulf
             await sales.Database.UseTransactionAsync(sql,ct);
             var saved=await new SqlSalesDraftStore(sales,references).ReadSavedAsync(context.Company,sourceId,ct);
             var order=saved.Order; if(order?.Commitment is null) return new("NotFound");
+            if(string.IsNullOrWhiteSpace(saved.Version)) return new("TechnicalFailure");
             var terminated=await terminations.ReadAsync(sql,order,ct); if(terminated is null) return new("TechnicalFailure");
             if(terminations is not SqlCheckpointTerminationCoverageReader historyReader) return new("TechnicalFailure");
             var terminationHistory=await historyReader.ReadHistoryAsync(sql,order,ct); if(terminationHistory is null) return new("TechnicalFailure");
@@ -106,7 +107,7 @@ public sealed class SqlFulfillmentProgressReader(FulfillmentDbContext db,SqlFulf
             var openExists=details.Any(x=>x.Source.State is FulfillmentStoredState.Planned or FulfillmentStoredState.InProgress);var deliveredExists=details.Any(x=>x.Source.Delivery is not null);
             var cancelBlockers=new[] { !canCancelSales?"Unauthorized":null,!finalizationAvailable?"FinalizationStorageUnavailable":null,order.Finalization is not null?"AlreadyFinal":null,openExists?"OpenFulfillment":null,deliveredExists?"DeliveryExists":null,!cancelPrerequisite?"ApprovalContextRequired":null }.Where(x=>x is not null).ToArray();
             var closeBlockers=new[] { !canCloseSales?"Unauthorized":null,!finalizationAvailable?"FinalizationStorageUnavailable":null,order.Finalization is not null?"AlreadyFinal":null,openExists?"OpenFulfillment":null,lineViews.Any(x=>x.remaining!="0")?"RemainingCommitment":null,!closePrerequisite?"ApprovalContextRequired":null }.Where(x=>x is not null).ToArray();
-            var view=new { salesOrderId,status=overall,finalization,finalizationReadiness=new { cancel=new { canProceed=cancelBlockers.Length==0,blockers=cancelBlockers },close=new { canProceed=closeBlockers.Length==0,blockers=closeBlockers } },reservationPolicy=policy.ToString(),advisory=true,lines=lineViews,terminationHistory,fulfillments=fulfillmentViews }; await tx.CommitAsync(ct); return new("Success",view);
+            var view=new { salesOrderId,companyId=context.Company.Value,salesVersion=saved.Version,status=overall,finalization,finalizationReadiness=new { cancel=new { canProceed=cancelBlockers.Length==0,blockers=cancelBlockers },close=new { canProceed=closeBlockers.Length==0,blockers=closeBlockers } },reservationPolicy=policy.ToString(),advisory=true,lines=lineViews,terminationHistory,fulfillments=fulfillmentViews }; await tx.CommitAsync(ct); return new("Success",view);
         } catch(OperationCanceledException) { throw; } catch(ArgumentException) { return new("InvalidInput"); } catch(Exception) { return new("TechnicalFailure"); }
     }
 }

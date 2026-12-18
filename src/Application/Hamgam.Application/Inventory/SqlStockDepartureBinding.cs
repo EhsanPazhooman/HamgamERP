@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Hamgam.Application.Fulfillment;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Fulfillment.Domain;
+using Hamgam.Fulfillment.Persistence;
 using Hamgam.Inventory.Domain;
 using Hamgam.Inventory.Persistence;
 
@@ -36,7 +37,18 @@ public sealed class SqlStockDepartureBinding(SqlStockDepartureStore store,IStock
         DepartureResult? rejected=null; DepartureOwnerFacts? facts=null; FulfillmentVersion? resultVersion=null;
         var result=await store.ExecuteAsync(company,warehouse,fulfillment.Value,line.Value,
             async (tx,token)=> { rejected=await coordinator.BeginAsync(tx,company,actor,fulfillment,line,version,key,warehouse,quantity,occurrence,mapping,token); return rejected is null; },
-            async (tx,token)=> { facts=await coordinator.LoadAsync(tx,company,fulfillment,line,version,token); return facts?.GoodId; },
+            async (tx,token)=>
+            {
+                try { facts=await coordinator.LoadAsync(tx,company,fulfillment,line,version,token); }
+                catch (StaleFulfillmentVersionException) { rejected=new(DepartureCode.StaleConflict); }
+                catch (FulfillmentDepartureStateException) { rejected=new(DepartureCode.InvalidFulfillmentState); }
+                if (facts is not null && facts.WarehouseId != warehouse)
+                {
+                    rejected=new(DepartureCode.WarehouseMismatch);
+                    return null;
+                }
+                return facts?.GoodId;
+            },
             async (tx,onHand,departed,reservations,token)=>
             {
                 if(facts is null || facts.Company!=company || facts.Fulfillment!=fulfillment || facts.Line!=line || facts.WarehouseId!=warehouse) { rejected=new(DepartureCode.NotFound); return null; }
@@ -54,7 +66,8 @@ public sealed class SqlStockDepartureBinding(SqlStockDepartureStore store,IStock
             async (tx,departure,token)=>await coordinator.CompleteAsync(tx,company,actor,fulfillment,line,version,key,warehouse,quantity,occurrence,mapping,departure,resultVersion!,token),ct);
         return result.Status switch {
             SqlDepartureStatus.Success when result.Departure is not null && resultVersion is not null=>new(DepartureCode.Success,result.Departure,resultVersion,InProgress:true),
-            SqlDepartureStatus.NotFound=>new(DepartureCode.NotFound), SqlDepartureStatus.Conflict=>new(DepartureCode.StaleConflict),
+            SqlDepartureStatus.NotFound=>rejected??new(DepartureCode.NotFound), SqlDepartureStatus.Conflict=>new(DepartureCode.StaleConflict),
+            SqlDepartureStatus.ReservationConflict=>new(DepartureCode.ReservationConflict),
             SqlDepartureStatus.Rejected=>rejected??new(DepartureCode.BusinessPrecondition), SqlDepartureStatus.TechnicalFailure=>new(DepartureCode.TechnicalFailure),
             _=>new(DepartureCode.UnknownOutcome) };
     }

@@ -1,4 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
+import {PersianDateTimePicker} from './PersianDateTimePicker';
+import {validatePickerDraft} from './persian-date-time';
 import {BusinessTime} from './BusinessTime';
 import {usePendingSelection} from './usePendingSelection';
 import {hasWorkflowPending,recoveryFingerprint,useWorkflow,type WorkflowPending,type StoredWorkflowPending} from './workflow';
@@ -8,12 +10,6 @@ type Shipment={id:string;fulfillmentId:string;warehouseId:string;actorId:string;
 type Original={FulfillmentId:string;ExpectedVersion:string;Movement:string;Carrier:string|null;Tracking:string|null;Route:string|null;occurredAt:string};
 type Scope={companyId:string;actorId:string};
 
-// The input is restricted to millisecond precision so conversion to an instant
-// is lossless when comparing it with the server's seven-digit ISO timestamp.
-function instant(value:string):string|null {
-  if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/i.test(value))return null;
-  const d=new Date(value);return Number.isFinite(d.getTime())?d.toISOString():null;
-}
 function factInstant(value:string):string|null {const d=new Date(value);return Number.isFinite(d.getTime())?d.toISOString():null;}
 function fingerprint(target:string,version:string,movement:string,carrier:string|null,tracking:string|null,route:string|null,time:string) {return recoveryFingerprint([target,version,movement,carrier,tracking,route,time]);}
 
@@ -43,7 +39,7 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
     if(lock.current || ((uncertain || workflow?.uncertain) && kind==='record'))return;
     let saved:StoredWorkflowPending|null=pending.current;let requestBody='';let target=id;
     if(kind==='record') {
-      const time=instant(occurredAt);
+      const time=validatePickerDraft(occurredAt,'datetime',{required:true}).value;
       if(!scope || !id || !version || !key || key.length>200 || !movement.trim() || !time){setNotice('شناسه، نسخه، کلید، حرکت و زمان معتبر با منطقه زمانی و حداکثر سه رقم اعشار لازم است.');return;}
       if(!window.confirm('ثبت ارسال واقعی تأیید شود؟'))return;
       lock.current=true;
@@ -53,7 +49,7 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
         const input:WorkflowPending={...scope,operation:'ShipmentRecord',target:id,key,expectedVersion:version,submittedAt:new Date().toISOString(),contextIdentity:await fingerprint(id,version,movement,carrier||null,tracking||null,route||null,time)};
         saved=registerPending(input);pending.current=saved;workflow?.setUncertain('shipment');
       }catch{lock.current=false;try{if(listPending(scope).length===0)workflow?.setUncertain(null);}catch{/* Ambiguous state stays blocked. */}setNotice('ثبت اطلاعات بازیابی ممکن نیست؛ درخواست ارسال نشد.');return;}
-      requestBody=JSON.stringify({expectedVersion:version,idempotencyKey:key,movement,carrier:carrier||null,tracking:tracking||null,route:route||null,occurredAt});
+      requestBody=JSON.stringify({expectedVersion:version,idempotencyKey:key,movement,carrier:carrier||null,tracking:tracking||null,route:route||null,occurredAt:time});
     } else if(kind==='recover') {
       if(!saved || !scope || saved.companyId!==scope.companyId || saved.actorId!==scope.actorId)return;
       target=saved.target;requestBody=JSON.stringify({idempotencyKey:saved.key});
@@ -97,9 +93,9 @@ export function ShipmentWorkspace({send}:{send:(path:string,init:RequestInit)=>P
   return <section className="card" dir="rtl" aria-label="ارسال اختیاری"><h2>ارسال اختیاری</h2><p>ارسال، تحویل موفق یا خروج کالا نیست و برای تحویل الزامی نیست. برای انتخاب اجرا می‌توانید از فهرست عملیات استفاده کنید.</p>
     {grants.has('shipment-read') && <fieldset disabled={busy || !scope}><legend>خواندن ارسال</legend><label>شناسه اجرای مورد بررسی<input dir="ltr" value={id} onChange={e=>setId(e.target.value)} /></label><button type="button" disabled={!id} onClick={()=>void run('read')}>مشاهده ارسال</button>{(uncertain || workflow?.uncertain) && <p>خواندن وضعیت، نتیجه نامشخص فرمان را به‌تنهایی تأیید نمی‌کند.</p>}</fieldset>}
     {grants.has('shipment-record') && <details><summary>ثبت ارسال اختیاری</summary><fieldset disabled={busy || uncertain || !!workflow?.uncertain || !scope}><legend>ثبت ارسال</legend>
-    {([['شناسه اجرا',id,setId],['نسخه اجرا',version,setVersion],['کلید درخواست',key,setKey],['شرح حرکت واقعی',movement,setMovement],['حامل (اختیاری)',carrier,setCarrier],['رهگیری (اختیاری)',tracking,setTracking],['مسیر (اختیاری)',route,setRoute],['زمان وقوع ISO 8601 با منطقه زمانی',occurredAt,setOccurredAt]] as const).map(([label,value,setter],index)=><label key={label}>{label}<input dir={index===3 || index===4 || index===6?'auto':'ltr'} value={value} onChange={e=>setter(e.target.value)} /></label>)}
-    <p>زمان را با منطقه زمانی و حداکثر سه رقم اعشار وارد کنید؛ برای نمونه <bdi dir="ltr">2026-11-23T10:30:00+03:30</bdi>.</p>
-    <button type="button" onClick={()=>void run('record')}>ثبت ارسال</button></fieldset></details>}
+    {([['شناسه اجرا',id,setId],['نسخه اجرا',version,setVersion],['کلید درخواست',key,setKey],['شرح حرکت واقعی',movement,setMovement],['حامل (اختیاری)',carrier,setCarrier],['رهگیری (اختیاری)',tracking,setTracking],['مسیر (اختیاری)',route,setRoute]] as const).map(([label,value,setter],index)=><label key={label}>{label}<input dir={index===3 || index===4 || index===6?'auto':'ltr'} value={value} onChange={e=>setter(e.target.value)} /></label>)}
+    <PersianDateTimePicker label="زمان وقوع ارسال" value={occurredAt} onChange={setOccurredAt} required/>
+    <button type="button" disabled={!validatePickerDraft(occurredAt,'datetime',{required:true}).value} onClick={()=>void run('record')}>ثبت ارسال</button></fieldset></details>}
     {uncertain && <p role="alert">نتیجه نامشخص است. <button id="shipment-recovery" type="button" disabled={busy} onClick={()=>void run('recover')}>بازیابی نتیجه</button></p>}{notice && <p role="status">{notice}</p>}
     {shipment && <dl className="facts"><div><dt>شناسه ارسال</dt><dd><bdi>{shipment.id}</bdi></dd></div><div><dt>اجرا</dt><dd><bdi>{shipment.fulfillmentId}</bdi></dd></div><div><dt>انبار</dt><dd><bdi>{shipment.warehouseId}</bdi></dd></div><div><dt>حرکت</dt><dd>{shipment.movement}</dd></div><div><dt>حامل</dt><dd>{shipment.carrier ?? 'ثبت نشده'}</dd></div><div><dt>رهگیری</dt><dd>{shipment.tracking ?? 'ثبت نشده'}</dd></div><div><dt>مسیر</dt><dd>{shipment.route ?? 'ثبت نشده'}</dd></div><div><dt>عامل</dt><dd><bdi>{shipment.actorId}</bdi></dd></div><div><dt>زمان وقوع</dt><dd><BusinessTime value={shipment.occurredAt}/></dd></div></dl>}
   </section>;

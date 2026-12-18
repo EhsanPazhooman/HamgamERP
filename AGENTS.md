@@ -9,10 +9,12 @@
   not an approved source of new business rules.
 
 ## Working Rules
+Routine technical improvements may evolve implementation and living specifications under [GOV-002](docs/decisions/GOV-002-Evolutionary-Development.md). Record the decision and update affected sources. Escalate fundamental changes in business semantics or major scope, destructive data operations, and significant irreversible decisions.
+
 1. Read the relevant source specifications before
    designing or implementing a feature.
 2. Preserve approved domain semantics and business rules.
-3. Do not silently modify documents in `docs/baseline/`.
+3. Synchronize affected `docs/baseline/` sections with recorded technical decisions. Preserve approved business semantics and publication history.
 4. If specifications conflict or omit a blocking detail,
    report it and propose a decision.
 5. Follow the approved Domain-aligned Modular

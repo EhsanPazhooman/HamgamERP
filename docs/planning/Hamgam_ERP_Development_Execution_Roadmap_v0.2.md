@@ -13,6 +13,8 @@
 
 ## A. قواعد اجرای این نقشه
 
+اصلاحات فنی معمول و همگام‌سازی اسناد مرتبط طبق [GOV-002](../decisions/GOV-002-Evolutionary-Development.md) نیازمند مجوز جداگانه نیست. الزامات شواهد اجرا، پذیرش و حفظ معنای کسب‌وکار برقرارند. پیگیری UX-007 در [BUG-002-B](../decisions/BUG-002-B-Fulfillment-Command-Recovery.md) ثبت شده است.
+
 1. **یک گام در هر نوبت:** راهبر فقط یک کار اجرایی جاری را با دستور، خروجی و Gate ارائه می‌دهد؛ کاربر نتیجه را گزارش می‌دهد؛ گام بعد صرفاً پس از بررسی شروع می‌شود. در صورت خطا مسیر اصلاحی همان گام ارائه می‌شود.
 2. **Baseline دست‌نخورده:** هیچ تغییر بی‌اجازه به ۹ سند مرجع، Domain semantics، Lifecycle، BR یا Scope مجاز نیست. `AGENTS.md` و Constitution نمی‌توانند آن اسناد را Override کنند.
 3. **Three-state tracking:** `Planned`، `In Progress`، `Verified`؛ گزارش/ادعای Agent به‌تنهایی `Verified` نیست. شواهد شامل artifact، اجرای command، test و review است.

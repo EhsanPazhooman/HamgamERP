@@ -95,6 +95,23 @@ public class RecordSuccessfulDeliveryTests
         Assert.Equal(DeliveryCode.StaleConflict, (await service.ExecuteAsync(new("f"), new("stale"), "k", "r", time, ct)).Code);
         Assert.Equal(DeliveryCode.Unauthorized, (await Service(tx, allow: false).ExecuteAsync(new("f"), new("v1"), "k", "r", time, ct)).Code);
     }
+    [Fact] public async Task Invalid_receiver_or_unavailable_document_number_creates_no_result()
+    {
+        var tx = new Tx();
+        var service = Service(tx);
+        var ct = TestContext.Current.CancellationToken;
+        var time = DateTimeOffset.UtcNow;
+        Assert.Equal(DeliveryCode.InvalidInput,(await service.ExecuteAsync(new("f"),new("v1"),"key","   ",time,ct)).Code);
+        Assert.Equal(DeliveryCode.InvalidReceiver,(await service.ExecuteAsync(new("f"),new("v1"),"key",new string('a',201),time,ct)).Code);
+        Assert.Equal(DeliveryCode.InvalidReceiver,(await service.ExecuteAsync(new("f"),new("v1"),"key","a\u007fb",time,ct)).Code);
+        tx.Facts = tx.Facts with { NewDocumentNumber = null };
+        var withoutNumber = await service.ExecuteAsync(new("f"),new("v1"),"key","Receiver",time,ct);
+        Assert.Equal(DeliveryCode.TechnicalFailure,withoutNumber.Code);
+        Assert.Null(withoutNumber.Delivery);
+        Assert.Null(withoutNumber.Document);
+        Assert.False(withoutNumber.Completed);
+    }
+
     [Fact] public async Task Missing_historical_content_mismatch_and_uncertainty_do_not_fabricate_success()
     {
         var tx = new Tx(); var ct = TestContext.Current.CancellationToken; var time = DateTimeOffset.UtcNow;

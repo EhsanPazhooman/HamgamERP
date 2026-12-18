@@ -1,0 +1,15 @@
+# FUL-06 — Destination workspace and recovery
+
+The approved Persian RTL workspace selects planned Fulfillments by business number and opens the current Fulfillment directly from planning. The dedicated workflow reads an owner-scoped Fulfillment detail and rereads its current version and action grants before an initial write. It displays the current destination snapshot independently of Sales, warehouse and product display lookups. A direct Sales Order has no source Customer Order reference.
+
+The checkpoint format requires nonblank destination context, locality and full address. Control characters are rejected except tab and line breaks. The existing command and database storage impose no per-field business length cap. The interface preserves the entered text and uses a readable stored snapshot as the initial value for editing. An unsupported historical snapshot remains unavailable for editing in this workspace.
+
+The review is read-only. The browser manages the expected version and idempotency key and confirms success only from the scoped, original command response. The transaction holds the existing Fulfillment and physical departure guards. It records destination history and the original outcome with the destination change. The change leaves allocations, stock, reservations, shipment, delivery and Sales Commitment untouched.
+
+The lookup and submission share the transaction-owned command-key lock introduced by BUG-002-B, in a distinct Destination namespace. Recovery distinguishes an active lock, a temporary technical failure and an inconclusive receipt. When no receipt is available, a user can explicitly retry using the same key and the same request fingerprint. The address itself is not persisted in browser storage. After reload, an explicit retry requires re-entering the same three values. A key cannot be closed from the Destination screen. This keeps the change independent of Planning's key-closure persistence and avoids treating an absent receipt as failure. The original verified result is displayed even if a separate refresh is unavailable or the destination has subsequently changed.
+
+The catalog and workspace GETs reuse Fulfillment read authorization and do not write business data. The selector searches a bounded set of planned options by number prefix. Submission and replay continue to require Destination permission. Current stage permits a review and does not establish stock or departure readiness.
+
+Regression coverage lives in the existing UI fixtures and G09 isolated SQL fixture. It covers explicit confirmation, duplicate and conflicting requests, preserved history, the first-departure state transition, company/actor scope, replay and stale versions. Manual approval remains a separate Product Owner step.
+
+The local rollout reused the existing database without a migration. The before/after business table hashes and the order and allocation reads matched. The destination workspace returned FUL-000001 as Planned, with 50 EA allocated, no destination and no history entry. Visual verification used a separate read-only browser fixture at desktop and 375 px widths.

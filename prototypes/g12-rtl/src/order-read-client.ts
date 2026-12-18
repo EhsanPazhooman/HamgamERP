@@ -1,8 +1,9 @@
+import {latinDigits,savedMoney} from './sales-money';
 // Scoped SAL-02/SAL-09 read transport. Not registered by the prototype or a production entry point.
 export type OrderReadRef = Readonly<{companyId:string;objectType:'CustomerOrder'|'SalesOrder'|'CustomerRelationship'|'Fulfillment'|'Delivery'|'DeliveryDocument';id:string}>;
 export type OrderQuantity = Readonly<{amount:string;uom:string}>;
 export type CustomerOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Open'|'Accepted'|'Rejected';lines:ReadonlyArray<{lineId:string;productId:string;quantity:OrderQuantity}>}>;
-export type SalesOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Draft'|'Committed'|'Cancelled'|'Closed';source?:OrderReadRef|null;finalization?:Readonly<{state:'Cancelled'|'Closed';actorId:string;at:string;reason?:string|null}>|null;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;quantity:OrderQuantity;price?:Readonly<{amount:string;currency:string}>}>;commitment?:Readonly<{actorId:string;at:string;partyKind:'Person'|'Company';partyId:string;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;productKind:'Good'|'Service';quantity:OrderQuantity;price:Readonly<{amount:string;currency:string}>}>}>}>;
+export type SalesOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Draft'|'Committed'|'Cancelled'|'Closed';source?:OrderReadRef|null;finalization?:Readonly<{state:'Cancelled'|'Closed';actorId:string;at:string;reason?:string|null}>|null;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;quantity:OrderQuantity;price?:Readonly<{amount:string;currency:string}>|null}>;commitment?:Readonly<{actorId:string;at:string;partyKind:'Person'|'Company';partyId:string;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;productKind:'Good'|'Service';quantity:OrderQuantity;price:Readonly<{amount:string;currency:string}>}>}>}>;
 export type OrderView<T> = Readonly<{ref:OrderReadRef;version:string;facts:T}>;
 export type OrderReadResult<T> = {kind:'success';value:OrderView<T>} | {kind:'failure';code:'Unauthorized'|'Forbidden'|'NotFound'|'InvalidInput'|'TechnicalFailure'};
 export type DeliveryDocumentFacts = Readonly<{document:OrderReadRef;businessNumber:string;delivery:OrderReadRef;fulfillment:OrderReadRef;receiver:string;actorId:string;occurredAt:string;destinationSnapshotBase64:string;salesOrderId?:string;customerOrderId?:string|null;departures?:ReadonlyArray<{id:string;lineId:string;actorId:string;occurredAt:string;quantity:OrderQuantity}>|null;lines:ReadonlyArray<{fulfillmentLineId:string;salesOrderLineId:string;customerOrderLineId?:string|null;productId?:string;quantity:OrderQuantity}>}>;
@@ -26,7 +27,7 @@ export class OrderReadClient {
   private async get<T>(path:string,id:string,type:'CustomerOrder'|'SalesOrder',signal?:AbortSignal):Promise<OrderReadResult<T>> {
     if(!id || !this.expectedCompany) return {kind:'failure',code:'InvalidInput'};
     try {
-      const r=await this.send(path,{method:'GET',signal});
+      const r=await this.send(path,{method:'GET',signal,cache:'no-store'});
       if(!r.ok) return {kind:'failure',code:r.status===401?'Unauthorized':r.status===403?'Forbidden':r.status===404?'NotFound':r.status===400?'InvalidInput':'TechnicalFailure'};
       if(r.status!==200) return {kind:'failure',code:'TechnicalFailure'};
       const v=await r.json() as OrderView<T>;
@@ -39,6 +40,19 @@ export class OrderReadClient {
     if(r.kind==='success' && (!['Open','Accepted','Rejected'].includes(r.value.facts.state) || typeof r.value.facts.businessNumber!=='string' || !r.value.facts.businessNumber.trim() || !this.ref(r.value.facts.relationship,'CustomerRelationship') || !this.lines(r.value.facts.lines) || new Set(r.value.facts.lines.map(l=>l.lineId)).size!==r.value.facts.lines.length)) return {kind:'failure',code:'TechnicalFailure'};
     return r;
   }
+  async salesByNumber(number:string,signal?:AbortSignal):Promise<OrderReadResult<SalesOrderFacts>> {
+    const query=latinDigits(number.trim());
+    if(!query || !this.expectedCompany)return {kind:'failure',code:'InvalidInput'};
+    try {
+      const response=await this.send(`/candidate/sales-orders/by-number?${new URLSearchParams({number:query})}`,{method:'GET',cache:'no-store',signal});
+      if(!response.ok)return {kind:'failure',code:response.status===401?'Unauthorized':response.status===403?'Forbidden':response.status===404?'NotFound':response.status===400?'InvalidInput':'TechnicalFailure'};
+      const value=await response.json() as OrderView<SalesOrderFacts>;
+      if(!this.ref(value?.ref,'SalesOrder') || typeof value.facts?.businessNumber!=='string' || !value.facts.businessNumber)
+        return {kind:'failure',code:'TechnicalFailure'};
+      const current=await this.sales(value.ref.id,signal);
+      return current.kind==='success' && current.value.facts.businessNumber!==value.facts.businessNumber?{kind:'failure',code:'TechnicalFailure'}:current;
+    } catch(error) {if(signal?.aborted)throw error;return {kind:'failure',code:'TechnicalFailure'};}
+  }
   async sales(id:string,signal?:AbortSignal):Promise<OrderReadResult<SalesOrderFacts>> {
     const r=await this.get<SalesOrderFacts>(`/candidate/sales-orders/${encodeURIComponent(id)}`,id,'SalesOrder',signal);
     if(r.kind==='success') {
@@ -48,7 +62,7 @@ export class OrderReadClient {
         (f.state!=='Draft' && f.lines.length===0) || new Set(f.lines.map(l=>l.lineId)).size!==f.lines.length ||
         (derived && new Set(f.lines.map(l=>l.sourceLineId)).size!==f.lines.length) ||
         f.lines.some(l=>(derived ? !l.sourceLineId : l.sourceLineId!=null) || (f.state!=='Draft' && !l.price) ||
-          (l.price!==undefined && (!l.price || typeof l.price.amount!=='string' || !/^(0|[1-9]\d*)(\.\d+)?$/.test(l.price.amount) || !l.price.currency)))) return {kind:'failure',code:'TechnicalFailure'};
+          (l.price!=null && !savedMoney(l.price)))) return {kind:'failure',code:'TechnicalFailure'};
       const c=f.commitment;
       if((f.state==='Cancelled' || f.state==='Closed') ? (!f.finalization || f.finalization.state!==f.state || !f.finalization.actorId || !f.finalization.at || (f.state==='Cancelled' && !f.finalization.reason)) : f.finalization!=null) return {kind:'failure',code:'TechnicalFailure'};
       if(f.state==='Draft' && c!=null) return {kind:'failure',code:'TechnicalFailure'};
