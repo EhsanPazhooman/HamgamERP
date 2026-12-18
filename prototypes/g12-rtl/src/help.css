@@ -12,3 +12,8 @@
 @media(max-width:760px){.help-layout {grid-template-columns:1fr;} .help-chapters ol {display:flex; flex-wrap:wrap;} .help-chapters li {flex:1 1 10rem;} }
 
 .help-table-row {display:grid; grid-template-columns:minmax(8rem, 1fr) 3fr; gap:1rem; border-bottom:1px solid #e2e8e6; padding:.35rem 0;}
+.help-chapters ol ol { padding-inline-start:1rem; border-inline-start:1px solid #e2e8e6; }
+.help-chapters ol[hidden] { display:none; }
+.help-related { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:1rem; }
+.help-article ol { list-style-type:persian; }
+@media(max-width:760px){.help-chapters ol {display:block;} .help-chapters li {min-width:0;} }

@@ -2,14 +2,15 @@
 import manual from '../../../docs/user-guide/راهنمای-کاربری-همگام.md';
 import './help.css';
 
-type Chapter = {title:string; body:string[]};
-const lines=manual.replace(/\r/g,'').split('\n');
+type Chapter = {title:string; body:string[]; children:Chapter[]};
 const chapters:Chapter[]=[];
-for(const line of lines){
-  if(/^##\s+/.test(line)) chapters.push({title:line.replace(/^##\s+/,''),body:[]});
-  else if(chapters.length) chapters[chapters.length-1].body.push(line);
+let current:Chapter|undefined;
+for(const line of manual.replace(/\r/g,'').split('\n')){
+  if(/^##\s+/.test(line)) {current={title:line.replace(/^##\s+/,''),body:[],children:[]};chapters.push(current);}
+  else if(/^###\s+/.test(line) && chapters.length){current={title:line.replace(/^###\s+/,''),body:[],children:[]};chapters[chapters.length-1].children.push(current);}
+  else current?.body.push(line);
 }
-if(chapters[0]?.title==='فهرست') chapters.shift();
+const pages=chapters.flatMap(chapter=>[chapter,...chapter.children]);
 const normalize=(s:string)=>s.toLocaleLowerCase('fa').replace(/[ي]/g,'ی').replace(/[ك]/g,'ک');
 function inline(value:string):React.ReactNode[] {
   const tokens=value.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g);
@@ -39,8 +40,14 @@ function Body({lines}:{lines:string[]}) {
   flush();return <>{output}</>;
 }
 export function HelpCenter({initialChapter=0}:{initialChapter?:number}){
-  const [selected,setSelected]=useState(initialChapter);const [query,setQuery]=useState('');
-  const matches=useMemo(()=>{const q=normalize(query.trim());return chapters.map((chapter,index)=>({chapter,index})).filter(({chapter})=>!q || normalize(chapter.title+' '+chapter.body.join(' ')).includes(q));},[query]);
-  const shown=matches.find(x=>x.index===selected) ?? matches[0];
-  return <section className="help-center" aria-label="راهنمای کاربری"><div className="card help-intro"><h2>راهنمای کاربری همگام</h2><p>موضوع موردنظر را انتخاب کنید یا واژه‌ای مانند «سفارش»، «رزرو» یا «تحویل» را جست‌وجو کنید.</p><label htmlFor="help-search">جست‌وجو در راهنما</label><input id="help-search" type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="موضوع یا واژه را بنویسید" /></div><div className="help-layout"><nav className="card help-chapters" aria-label="فصل‌های راهنما"><h2>فصل‌ها</h2>{matches.length===0?<p role="status">موضوعی پیدا نشد. واژهٔ دیگری را امتحان کنید.</p>:<ol>{matches.map(({chapter,index})=><li key={index}><button type="button" aria-current={shown?.index===index?'page':undefined} onClick={()=>setSelected(index)}>{chapter.title}</button></li>)}</ol>}</nav>{shown && <article className="card help-article"><h2>{shown.chapter.title}</h2><Body lines={shown.chapter.body}/><nav aria-label="فصل‌های مرتبط" className="help-related">{shown.index>0 && <button type="button" className="secondary" onClick={()=>{setQuery('');setSelected(shown.index-1);}}>فصل پیش: {chapters[shown.index-1].title}</button>} {shown.index<chapters.length-1 && <button type="button" className="secondary" onClick={()=>{setQuery('');setSelected(shown.index+1);}}>فصل بعد: {chapters[shown.index+1].title}</button>}</nav></article>}</div></section>;
+  const [selected,setSelected]=useState(Math.min(initialChapter,pages.length-1));
+  const [expanded,setExpanded]=useState(true);
+  const [query,setQuery]=useState('');
+  const matches=useMemo(()=>{const q=normalize(query.trim());return pages.filter(page=>q && normalize(page.title+' '+page.body.join(' ')).includes(q));},[query]);
+  const shown=pages[selected] ?? pages[0];
+  const open=(page:Chapter)=>{setSelected(pages.indexOf(page));if(chapters[1].children.includes(page))setExpanded(true);};
+  return <section className="help-center" dir="rtl" aria-label="راهنمای کاربری"><div className="card help-intro"><h2>راهنمای کاربری همگام</h2><p>موضوع موردنظر را انتخاب کنید یا واژه‌ای مانند «سفارش»، «رزرو» یا «تحویل» را جست‌وجو کنید.</p><label htmlFor="help-search">جست‌وجو در راهنما</label><input id="help-search" type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="موضوع یا واژه را بنویسید" />
+  {query.trim() && <nav aria-label="نتایج جست‌وجوی راهنما">{matches.length===0?<p role="status">موضوعی پیدا نشد. واژهٔ دیگری را امتحان کنید.</p>:<ul>{matches.map(page=><li key={page.title}><button type="button" onClick={()=>open(page)}>{chapters[1].children.includes(page)?'۲. مسیر سفارش — ':''}{page.title}</button></li>)}</ul>}</nav>}</div>
+  <div className="help-layout"><nav className="card help-chapters" aria-label="فصل‌های راهنما"><h2>فصل‌ها</h2><ol>{chapters.map(chapter=><li key={chapter.title}><button type="button" aria-current={shown===chapter?'page':undefined} onClick={()=>open(chapter)}>{chapter.title}</button>{chapter.children.length>0 && <><button type="button" aria-expanded={expanded} aria-controls="help-journey-sections" onClick={()=>setExpanded(!expanded)}>{expanded?'بستن زیربخش‌های مسیر سفارش':'نمایش زیربخش‌های مسیر سفارش'}</button><ol id="help-journey-sections" hidden={!expanded}>{chapter.children.map(child=><li key={child.title}><button type="button" aria-current={shown===child?'page':undefined} onClick={()=>open(child)}>{child.title}</button></li>)}</ol></>}</li>)}</ol></nav>
+  <article className="card help-article"><h2>{shown.title}</h2><Body lines={shown.body}/><nav aria-label="فصل‌های مرتبط" className="help-related">{selected>0 && <button type="button" className="secondary" onClick={()=>open(pages[selected-1])}>پیش: {pages[selected-1].title}</button>} {selected<pages.length-1 && <button type="button" className="secondary" onClick={()=>open(pages[selected+1])}>بعد: {pages[selected+1].title}</button>}</nav></article></div></section>;
 }

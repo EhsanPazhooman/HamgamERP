@@ -1198,3 +1198,7 @@ G-01..G-08 به‌صورت کامل و بدون تغییر معنایی از Bas
 - [ ] Perform implementation, contract and end-to-end UI test runs, including negative conditions
 
 **Final disposition:** Official UI Specifications v0.1 issued on the approved Decision Baseline. Document content is ready for detailed UI design and implementation planning **subject to the gates above**, not a claim that design system, physical endpoints, implemented screens or acceptance tests are complete.
+
+### Implementation note — Order Journey help (2026-12-18)
+
+[UI-018](../decisions/UI-018-Order-Journey-Help.md) records the Product Owner-requested content/presentation revision of the existing Help route: chapters 1, 2 and 10, nine nested Journey topics, independent overview, search and sequential navigation. The shared Persian Markdown under docs/user-guide is the content source. The Product Owner explicitly accepted this Help revision on 2026-12-18; provenance is recorded in UI-018. This acceptance changes no approved domain semantics, document publication status or acceptance gate for other capabilities.
