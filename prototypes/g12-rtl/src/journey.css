@@ -57,3 +57,11 @@
 .order-reference-help{margin:5px 0;color:#52666c;font-size:12px}
 .pricing-editor{border:0;margin:0;padding:0;min-inline-size:0}
 .pricing-editor>label{display:flex;align-items:center;gap:8px}
+.document-workspace{display:grid;gap:16px;min-inline-size:0}
+.document-workspace h2,.document-workspace h3{margin-block:0 12px;color:#244b49}
+.document-workspace [aria-label="نتیجهٔ سند تحویل"]{display:grid;gap:16px;min-inline-size:0}
+.document-workspace .departure-context,.document-workspace .acceptance-lines{border:1px solid #dceae7;border-radius:10px;padding:12px 16px;min-inline-size:0}
+.document-workspace .document-trace{padding-inline-start:24px;margin-block:8px 16px}
+.document-workspace .document-trace>li{padding-block:8px;border-block-end:1px solid #e6edef}
+.document-workspace button+button{margin-inline-start:8px}
+@media(max-width:480px){.document-workspace .order-create-summary{grid-template-columns:1fr;gap:5px}.document-workspace .order-create-summary dd{margin-block-end:8px}}

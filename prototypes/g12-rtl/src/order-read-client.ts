@@ -6,7 +6,7 @@ export type CustomerOrderFacts = Readonly<{businessNumber:string;relationship:Or
 export type SalesOrderFacts = Readonly<{businessNumber:string;relationship:OrderReadRef;state:'Draft'|'Committed'|'Cancelled'|'Closed';source?:OrderReadRef|null;finalization?:Readonly<{state:'Cancelled'|'Closed';actorId:string;at:string;reason?:string|null}>|null;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;quantity:OrderQuantity;price?:Readonly<{amount:string;currency:string}>|null}>;commitment?:Readonly<{actorId:string;at:string;partyKind:'Person'|'Company';partyId:string;lines:ReadonlyArray<{lineId:string;sourceLineId?:string|null;productId:string;productKind:'Good'|'Service';quantity:OrderQuantity;price:Readonly<{amount:string;currency:string}>}>}>}>;
 export type OrderView<T> = Readonly<{ref:OrderReadRef;version:string;facts:T}>;
 export type OrderReadResult<T> = {kind:'success';value:OrderView<T>} | {kind:'failure';code:'Unauthorized'|'Forbidden'|'NotFound'|'InvalidInput'|'TechnicalFailure'};
-export type DeliveryDocumentFacts = Readonly<{document:OrderReadRef;businessNumber:string;delivery:OrderReadRef;fulfillment:OrderReadRef;receiver:string;actorId:string;occurredAt:string;destinationSnapshotBase64:string;salesOrderId?:string;customerOrderId?:string|null;departures?:ReadonlyArray<{id:string;lineId:string;actorId:string;occurredAt:string;quantity:OrderQuantity}>|null;lines:ReadonlyArray<{fulfillmentLineId:string;salesOrderLineId:string;customerOrderLineId?:string|null;productId?:string;quantity:OrderQuantity}>}>;
+export type DeliveryDocumentFacts = Readonly<{document:OrderReadRef;businessNumber:string;delivery:OrderReadRef;fulfillment:OrderReadRef;receiver:string;actorId:string;occurredAt:string;destinationSnapshotBase64:string;salesOrderId?:string;customerOrderId?:string|null;salesOrderNumber?:string;customerOrderNumber?:string|null;customerAcceptance?:{actorId:string;occurredAt:string}|null;commitment?:{actorId:string;occurredAt:string};departures?:ReadonlyArray<{id:string;lineId:string;actorId:string;occurredAt:string;quantity:OrderQuantity}>|null;lines:ReadonlyArray<{fulfillmentLineId:string;salesOrderLineId:string;customerOrderLineId?:string|null;productId?:string;quantity:OrderQuantity}>}>;
 export type DeliveryDocumentResult = {kind:'success';value:DeliveryDocumentFacts} | {kind:'failure';code:'Unauthorized'|'Forbidden'|'NotFound'|'InvalidInput'|'TechnicalFailure'};
 
 // The caller supplies transport and an already server-established company for response validation;
@@ -75,13 +75,20 @@ export class OrderReadClient {
     return r;
   }
   async document(id:string,signal?:AbortSignal):Promise<DeliveryDocumentResult> {
-    if(!id || !this.expectedCompany) return {kind:'failure',code:'InvalidInput'};
+    return this.readDocument(id,false,signal);
+  }
+  async documentByNumber(number:string,signal?:AbortSignal):Promise<DeliveryDocumentResult> {
+    return this.readDocument(latinDigits(number.trim()),true,signal);
+  }
+  private async readDocument(value:string,byNumber:boolean,signal?:AbortSignal):Promise<DeliveryDocumentResult> {
+    if(!value || !this.expectedCompany) return {kind:'failure',code:'InvalidInput'};
     try {
-      const r=await this.send(`/candidate/delivery-documents/${encodeURIComponent(id)}`,{method:'GET',signal});
+      const path=byNumber?`/candidate/delivery-documents/by-number?${new URLSearchParams({number:value})}`:`/candidate/delivery-documents/${encodeURIComponent(value)}`;
+      const r=await this.send(path,{method:'GET',signal,cache:'no-store'});
       if(!r.ok) return {kind:'failure',code:r.status===401?'Unauthorized':r.status===403?'Forbidden':r.status===404?'NotFound':r.status===400?'InvalidInput':'TechnicalFailure'};
       if(r.status!==200) return {kind:'failure',code:'TechnicalFailure'};
       const d=await r.json() as DeliveryDocumentFacts;
-      if(!d || !this.ref(d.document,'DeliveryDocument') || d.document.id!==id || !this.ref(d.delivery,'Delivery') || !this.ref(d.fulfillment,'Fulfillment') ||
+      if(!d || !this.ref(d.document,'DeliveryDocument') || (byNumber?d.businessNumber!==value:d.document.id!==value) || !this.ref(d.delivery,'Delivery') || !this.ref(d.fulfillment,'Fulfillment') ||
         typeof d.businessNumber!=='string' || !d.businessNumber.trim() || typeof d.receiver!=='string' || !d.receiver.trim() || typeof d.actorId!=='string' || !d.actorId.trim() ||
         typeof d.occurredAt!=='string' || !d.occurredAt.trim() || typeof d.destinationSnapshotBase64!=='string' || !d.destinationSnapshotBase64 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(d.destinationSnapshotBase64) ||
         !Array.isArray(d.lines) || d.lines.length===0 || d.lines.some(l=>!l || typeof l.fulfillmentLineId!=='string' || !l.fulfillmentLineId || typeof l.salesOrderLineId!=='string' || !l.salesOrderLineId || !l.quantity || typeof l.quantity.amount!=='string' || !/^(0|[1-9]\d*)(\.\d+)?$/.test(l.quantity.amount) || !/[1-9]/.test(l.quantity.amount) || !l.quantity.uom) ||

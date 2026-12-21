@@ -32,8 +32,10 @@ public sealed class SqlCheckpointTerminationCoverageReader : ISalesTerminationCo
     // Both migrations create isolated Customer Order command tables.
     private const string CustomerCreateIntentMigration="20261129183635_AddCustomerCreateIntentModel";
     private const string CustomerCreateEnvironmentMigration="20261129192628_AddCustomerCreateEnvironment";
+    // Adds only the Customer Order Acceptance unused-key closure table.
+    private const string AcceptanceClosureMigration="20261220183834_CloseUnusedCustomerOrderAcceptanceKeys";
     private static bool IsIndependentMigration(string id) => id is WorkflowMigration or ApprovalPrerequisitesMigration
-        or CustomerActorEvidenceMigration or SalesMaterialActorEvidenceMigration or CustomerCreateIntentMigration or CustomerCreateEnvironmentMigration;
+        or CustomerActorEvidenceMigration or SalesMaterialActorEvidenceMigration or CustomerCreateIntentMigration or CustomerCreateEnvironmentMigration or AcceptanceClosureMigration;
     public async Task<bool> IsFinalizationAvailableAsync(DbTransaction transaction,CancellationToken ct)
     {
         if(transaction.Connection is not SqlConnection connection || connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable)return false;

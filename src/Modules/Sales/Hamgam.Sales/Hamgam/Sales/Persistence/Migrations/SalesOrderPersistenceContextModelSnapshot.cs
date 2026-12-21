@@ -119,6 +119,40 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.ToTable("CheckpointReservationPolicyHistory", "configuration");
                 });
 
+            modelBuilder.Entity("Hamgam.Sales.Persistence.ClosedAcceptanceKey", b =>
+                {
+                    b.Property<byte[]>("Company")
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("KeyHash")
+                        .HasColumnType("binary(32)");
+
+                    b.Property<byte[]>("Actor")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<DateTimeOffset>("ClosedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("KeyBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<byte[]>("OrderId")
+                        .IsRequired()
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("RequestBytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.HasKey("Company", "KeyHash");
+
+                    b.HasIndex("OrderId");
+
+                    b.ToTable("ClosedCustomerOrderAcceptanceKeys", "sales");
+                });
+
             modelBuilder.Entity("Hamgam.Sales.Persistence.CustomerCreateEnvironmentRow", b =>
                 {
                     b.Property<int>("Id")
@@ -833,6 +867,15 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.HasOne("Hamgam.Sales.Persistence.CheckpointApprovalPolicyRow", null)
                         .WithOne()
                         .HasForeignKey("Hamgam.Sales.Persistence.ApprovalPolicyManifestRow", "Company", "Action", "Revision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Hamgam.Sales.Persistence.ClosedAcceptanceKey", b =>
+                {
+                    b.HasOne("Hamgam.Sales.Persistence.SalesOrderHeader", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

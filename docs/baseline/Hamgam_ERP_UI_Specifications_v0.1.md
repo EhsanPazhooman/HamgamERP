@@ -526,6 +526,9 @@ The Persian RTL workspace follows INV-04. It provides scoped business-number sel
 | **Acceptance Criteria** | Second Delivery forbidden; identical request same-key replay returns original outcome; no partial Delivery within one Fulfillment. |
 
 ### UI-SCR-019 — Delivery Document Read-only Detail
+
+The Product Owner approved the Persian RTL «مشاهده سند تحویل» workspace with scoped document-number selection, shared read-only summary, historical destination, delivered-item table, actual related-fact trace and authorized navigation from Delivery, Successful Delivery and Information Read. Use the shared Persian time display with original timestamp access. The Product Owner also explicitly approved the concrete DOC-01 search/number-lookup binding. [UI-019 workspace decision](../decisions/UI-019-Delivery-Document-Workspace.md)
+
 | Screen contract field | Normative specification |
 |---|---|
 | **Purpose** | نمای مفهومی برای دسترسی یا اجرای قابلیت تعریف‌شده در همین Screen Contract؛ محصول یا API جدید ایجاد نمی‌کند. |
@@ -809,6 +812,9 @@ The Persian RTL workspace follows INV-04. It provides scoped business-number sel
 | TechnicalFailure | All relevant requests | No fake Business Status; distinguish known vs unknown command outcome. |
 
 ## 17. Concurrency, Retry & Idempotency UX
+
+**BUG-003 approved refinement.** Pending restrictions use Company, Actor, operation, target, verified business relationships and shared-resource dependencies. Independent creation and authorized read-only navigation remain available. Unclassified conflicts remain restricted until safe independence can be established. Pending evidence is preserved across authentication interruption and reload. SAL-04 recovery displays the business reference where available, original time and recovery status. It offers original lookup, explicitly confirmed exact retry and transactionally fenced unused-key closure; only authoritative terminal evidence releases the affected restriction. See [decision and conflict matrix](../decisions/BUG-003-Command-Recovery-and-Scoped-Blocking.md). Inline recovery presents only the pending command matching the selected Company, Actor, operation and business target. Global pending selection explicitly restores the original target. Recovery confirmation identifies that target. The original request time, advisory readiness check time and local recovery check time have distinct labels.
+
 1. Before version-protected operations, client retains relevant `expectedTargetVersion` from target context. Server checks version and *always* re-evaluates current dependencies; client readiness not binding.
 2. When `StaleConflict`, show conflict type; fetch authoritative version when supported; hold unsaved draft input in UI temporarily; user reviews and manually reapplies allowed fields. No silent save, merge or snapshot rewrite.
 3. Material commands require idempotency. A single user submission has a stable scoped key for retries of the **same canonical request**. Same key+different request must not be sent intentionally; if detected, display IdempotencyConflict.

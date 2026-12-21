@@ -18,21 +18,20 @@ export function CheckpointApp() {
   useEffect(()=>{const changed=()=>setPath(location.pathname);window.addEventListener('popstate',changed);return()=>window.removeEventListener('popstate',changed);},[]);
   useEffect(()=>{
     let active=true;
-    let materialInFlight=false;
     if(!window.hamgamAccessToken)void demoLoginMode().then(value=>{if(active)setMode(value);});
     const send=async (path:string,init:RequestInit)=>{
       const material=(init.method ?? 'GET').toUpperCase()==='POST' && !path.endsWith('/departure-readiness');
-      if(material && materialInFlight) return new Response(JSON.stringify({code:'InProgress'}),{status:409,headers:{'Content-Type':'application/json'}});
-      if(material) materialInFlight=true;
-      try {
       let externalSuppressed=externalLoggedOut;try{externalSuppressed=externalSuppressed || (!!window.hamgamAccessToken && sessionStorage.getItem('hamgam.external.loggedout')==='1');}catch{externalSuppressed=!!window.hamgamAccessToken;}
       const token=externalSuppressed?null:window.hamgamAccessToken?await window.hamgamAccessToken():await getDemoAccessToken();
       if(!token) {if(active)setReads(unavailable);return new Response(null,{status:401});}
       const headers=new Headers(init.headers); headers.set('Authorization',`Bearer ${token}`);
-      const response=await fetch(path,{...init,headers});
-      if(response.status===401 && !window.hamgamAccessToken){clearDemoAccessToken();if(active)setReads(unavailable);}
+      // Bound the request duration. The scoped pending registry governs command
+      // conflicts; timeout leaves the durable identity available for recovery.
+      const deadline=material?AbortSignal.timeout(30_000):undefined;
+      const signal=deadline && init.signal?AbortSignal.any([deadline,init.signal]):deadline ?? init.signal;
+      const response=await fetch(path,{...init,headers,signal});
+      if(response.status===401){if(!window.hamgamAccessToken)clearDemoAccessToken();if(active)setReads(unavailable);}
       return response;
-      } finally {if(material) materialInFlight=false;}
     };
     void (async()=>{ try {
       const response=await send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'});
@@ -40,7 +39,7 @@ export function CheckpointApp() {
       const data=await response.json() as {companyId?:unknown};
       if(typeof data.companyId!=='string' || !data.companyId.trim()) return;
       const client=new OrderReadClient(send,data.companyId);
-      if(active) {setReads({customer:client.customer.bind(client),customerByNumber:client.customerByNumber.bind(client),sales:client.sales.bind(client),document:client.document.bind(client),commandTransport:send,...(Array.isArray((data as {actions?:unknown}).actions)?{capabilities:(data as {actions:string[]}).actions}:{})});if(location.pathname==='/' || location.pathname==='/login')navigate('/app',true);}
+      if(active) {setReads({customer:client.customer.bind(client),customerByNumber:client.customerByNumber.bind(client),sales:client.sales.bind(client),document:client.document.bind(client),documentByNumber:client.documentByNumber.bind(client),companyId:data.companyId,commandTransport:send,...(Array.isArray((data as {actions?:unknown}).actions)?{capabilities:(data as {actions:string[]}).actions}:{})});if(location.pathname==='/' || location.pathname==='/login')navigate('/app',true);}
     } catch { if(active)setLoginError('ورود به سامانه امکان‌پذیر نیست؛ تنظیمات سرویس هویت را بررسی کنید.'); } finally {if(active)setChecking(false);} })();
     return ()=>{active=false;};
   },[authRevision]);

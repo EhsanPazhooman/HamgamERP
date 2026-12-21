@@ -95,7 +95,7 @@ export function PhysicalDeparture({send,scope,active,entry,initialId,allowed,dis
   const validReservation=!!line && !!normalized && !invalidMapping &&
     remainingReservationCapacity(line,normalized,mapping.reduce((sum,x)=>sum+quantityValue(x.amount),0n),view?.policy==='Required');
   const locked=busy || checking || disabled || !!pending || !!review;
-  const canEdit=allowed && !locked && !!view && view.blockers.length===0 && !!id && !isOperationBlocked(scope,'StockDeparture',id);
+  const canEdit=allowed && !locked && !!view && view.blockers.length===0 && !!id && !(workflow?.blocks?.('StockDeparture',id,{customerOrderId:sales.order?sales.order.facts.source?.id ?? null:undefined}) ?? isOperationBlocked(scope,'StockDeparture',id,{customerOrderId:sales.order?sales.order.facts.source?.id ?? null:undefined}));
   const canReview=canEdit && !!line && withinLimit && validReservation && !!occurrence;
 
   const load=useCallback(async(search:string,cursor:string|null,signal:AbortSignal):Promise<ReferencePage<FulfillmentChoice>>=>{
@@ -220,8 +220,8 @@ export function PhysicalDeparture({send,scope,active,entry,initialId,allowed,dis
     try{
       const submit=async()=>{
         const contextIdentity=await departureFingerprint(input);
-        if(!activeRef.current || isOperationBlocked(scope,'StockDeparture',input.fulfillment))throw Error('Departure blocked');
-        saved=registerPending({...scope,operation:'StockDeparture',key:crypto.randomUUID(),target:input.fulfillment,
+        if(!activeRef.current || (workflow?.blocks?.('StockDeparture',input.fulfillment,{customerOrderId:sales.order?sales.order.facts.source?.id ?? null:undefined}) ?? isOperationBlocked(scope,'StockDeparture',input.fulfillment,{customerOrderId:sales.order?sales.order.facts.source?.id ?? null:undefined})))throw Error('Departure blocked');
+        saved=registerPending({...scope,operation:'StockDeparture',key:crypto.randomUUID(),target:input.fulfillment,customerOrderId:sales.order?sales.order.facts.source?.id ?? null:undefined,businessNumber:review.view.number,
           expectedVersion:input.version,contextIdentity,submittedAt:new Date().toISOString(),departureRequest:JSON.stringify(input)});
         setPending(saved);setReview(null);setResult(null);
         await process(saved,'submit',input);
@@ -257,6 +257,7 @@ export function PhysicalDeparture({send,scope,active,entry,initialId,allowed,dis
     {current?.error && <p role="alert">{current.error}</p>}
     {message && <p role="status">{message} {trace && /^[a-z0-9-]{8,64}$/i.test(trace) && <>کد پیگیری <bdi>{trace}</bdi></>}</p>}
     {pending && <section className="journey-confirm" aria-label="درخواست خروج معلق">
+      <p>هدف درخواست اصلی: <bdi>{pending.businessNumber ?? view?.number ?? pending.target}</bdi> · زمان ثبت درخواست اصلی: <BusinessTime value={pending.submittedAt}/></p>
       <p>تا تعیین نتیجهٔ درخواست اصلی، ثبت خروج جدید متوقف است.</p>
       <button id="departure-recovery" type="button" disabled={busy || !allowed} onClick={()=>void recover('read')}>بازیابی نتیجهٔ خروج کالا</button>
       {pending.departureRequest && <button type="button" disabled={busy || !allowed || close} onClick={()=>void recover('retry')}>ارسال دوبارهٔ همان درخواست</button>}

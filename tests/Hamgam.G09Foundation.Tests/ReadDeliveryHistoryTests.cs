@@ -24,6 +24,9 @@ public class ReadDeliveryHistoryTests
     {
         var d = Delivery(); var reader = new Reader(new(d, new(new("doc"), new("number"), d))); var service = new ReadDeliveryHistory(new Access(), new Auth(true), reader); var ct = TestContext.Current.CancellationToken;
         Assert.Equal(DeliveryReadCode.Success, (await service.ByDeliveryAsync(d.Id, ct)).Code);
+        Assert.Equal(DeliveryReadCode.Success, (await service.ByNumberAsync(new("number"), ct)).Code);
+        Assert.Equal(DeliveryReadCode.TechnicalFailure, (await service.ByNumberAsync(new("wrong"), ct)).Code);
+        Assert.Equal(DeliveryReadCode.Unauthorized, (await new ReadDeliveryHistory(new Access(), new Auth(false), reader).ByNumberAsync(new("number"), ct)).Code);
         Assert.Equal(DeliveryReadCode.TechnicalFailure, (await service.ByDocumentAsync(new("wrong"), ct)).Code);
         var inconsistent = new ReadDeliveryHistory(new Access(), new Auth(true), new Reader(new(d, new(new("doc"), new("number"), Delivery(quantity: 3)))));
         Assert.Equal(DeliveryReadCode.TechnicalFailure, (await inconsistent.ByFulfillmentAsync(new("f"), ct)).Code);

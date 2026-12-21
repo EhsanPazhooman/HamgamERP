@@ -396,9 +396,9 @@ test('acceptance uses exact authorized number search, current details, separate 
   assert.ok(screen.getByRole('button',{name:'ایجاد سفارش فروش از این سفارش مشتری'}));
   assert.equal(requests.filter(([,method])=>method==='POST').length,2);
 });
-test('unknown acceptance restores the original key, target and version after remount',async()=>{
-  let submitted;let creates=0;let recovered=0;let stage='Open';
-  const transport=customerOrderFixture(['accept','derive'],(path,init)=>{
+test('unknown acceptance restores the original key, permits independent creation and reconciles after remount',async()=>{
+  let submitted;let creates=0;let recovered=0;let stage='Open';let independent=0;
+  const transport=customerOrderFixture(['create','accept','derive'],(path,init)=>{
     if(path.startsWith('/candidate/customer-orders/by-number?') || path==='/candidate/customer-orders/other')
       return Response.json(acceptanceOrder('other','fresh',stage));
     if(path==='/candidate/checkpoint/customer-orders/other/accept'){
@@ -412,18 +412,164 @@ test('unknown acceptance restores the original key, target and version after rem
       recovered++;assert.deepEqual(JSON.parse(init.body),submitted);stage='Accepted';
       return Response.json({id:'other',number:'CO-57',version:'accepted-version',replayed:true,acceptance:{actorId:'a',occurredAt:acceptanceDate}});
     }
+    if(path==='/candidate/checkpoint/customer-orders'){independent++;return Response.json({id:'co',number:'CO-1',version:'created-version'});}
   });
   const app=React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}});
   const view=render(app);journey();action('accept');
   await findAcceptanceOrder('CO-57');await waitForAcceptance();
   await submitAction('پذیرش سفارش مشتری');
-  assert.ok(await screen.findByRole('button',{name:'بازیابی نتیجهٔ پذیرش سفارش مشتری'}));
+  assert.ok(await screen.findByRole('button',{name:'بررسی دوباره نتیجه'}));
   assert.equal(reviewAcceptance().disabled,true);
+  action('create');await chooseCustomer();await submitAction('ایجاد سفارش مشتری');
+  assert.equal(independent,1);assert.equal([...Object.values(localStorage)].map(JSON.parse).filter(x=>x.operation==='CO-accept').length,1);
   view.unmount();render(app);journey();
-  const recover=await screen.findByRole('button',{name:'بازیابی نتیجهٔ پذیرش سفارش مشتری'});
+  const recover=await screen.findByRole('button',{name:'بررسی دوباره نتیجه'});
   await act(async()=>fireEvent.click(recover));
   assert.ok(await screen.findByText('پذیرش سفارش ثبت شد.'));
   assert.equal(creates,1);assert.equal(recovered,1);
+});
+test('7-A isolates inline acceptance recovery by operation and target while keeping the global registry',async()=>{
+  const firstTime='2026-03-01T10:00:00Z';const secondTime='2026-03-01T11:00:00Z';
+  const records=[['other','CO-57','first-key','first',firstTime],['third','CO-58','second-key','second',secondTime]];
+  for(const [target,businessNumber,key,recordId,submittedAt] of records)localStorage.setItem('hamgam.workflow.pending.v2.'+recordId,JSON.stringify({companyId:'c',actorId:'a',operation:'CO-accept',target,businessNumber,key,recordId,submittedAt,expectedVersion:'v-'+target,schema:2,endpoint:'customer-accept',state:'RecoveryNeeded'}));
+  const orders=Object.fromEntries([['other','CO-57'],['co','CO-1'],['third','CO-58']].map(([id,number])=>{const order=acceptanceOrder(id,'v-'+id);order.facts.businessNumber=number;return [id,order];}));
+  const posts=[];const previous=window.confirm;const confirmations=[];window.confirm=message=>{confirmations.push(message);return true;};
+  let releaseOld;let delayed=false;
+  const transport=customerOrderFixture(['accept','create','derive'],async(path,init)=>{
+    if(path.startsWith('/candidate/customer-orders/by-number?'))return Response.json(Object.values(orders).find(o=>o.facts.businessNumber===new URL(path,'http://fixture').searchParams.get('number')));
+    if(path.startsWith('/candidate/customer-orders/') && orders[path.split('/').at(-1)])return Response.json(orders[path.split('/').at(-1)]);
+    if(path.includes('/acceptance-readiness')){
+      const id=path.split('/').at(-2);
+      if(id==='other' && delayed){await new Promise(r=>{releaseOld=r;});}
+      return Response.json({companyId:'c',version:'v-'+id,readiness:{objectId:id,objectType:'CustomerOrder',action:'CustomerOrderAcceptance',state:'Unknown',asOf:id==='co'?'2026-03-01T12:15:00Z':'2026-03-01T12:00:00Z',blockers:[{code:'AdditionalValidationRequired',correction:'ReviewActionPrerequisites'}]}});
+    }
+    if(init.method==='POST'){posts.push([path,JSON.parse(init.body)]);return Response.json({code:path.endsWith('/close-acceptance-key')?'NotApplied':'UnknownOutcome'},{status:path.endsWith('/close-acceptance-key')?409:503});}
+  });
+  const panel=()=>screen.getByRole('region',{name:'درخواست‌های نیازمند بازیابی'});
+  const inline=()=>screen.getByRole('region',{name:'بازیابی پذیرش سفارش مشتری'});
+  try{
+    render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}}));journey();
+    await screen.findByRole('region',{name:'بازیابی پذیرش سفارش مشتری'});
+    assert.match(inline().textContent,/CO-57/);assert.ok(inline().querySelector(`time[datetime="${firstTime}"]`));
+    await findAcceptanceOrder('CO-1');await waitForAcceptance();
+    assert.equal(screen.queryByRole('region',{name:'بازیابی پذیرش سفارش مشتری'}),null);
+    const conditions=screen.getByRole('region',{name:'شرایط پذیرش سفارش'});
+    assert.doesNotMatch(conditions.textContent,/درخواست پذیرش این سفارش نیازمند بازیابی/);
+    assert.match(conditions.textContent,/زمان بررسی آمادگی/);assert.ok(conditions.querySelector('time[datetime="2026-03-01T12:15:00Z"]'));
+    assert.match(panel().textContent,/CO-57/);assert.match(panel().textContent,/CO-58/);
+    fireEvent.click(screen.getByRole('button',{name:'پاک کردن سفارش مشتری'}));
+    assert.equal(screen.queryByRole('region',{name:'بازیابی پذیرش سفارش مشتری'}),null);
+    action('derive');assert.equal(screen.queryByRole('region',{name:'بازیابی پذیرش سفارش مشتری'}),null);
+    action('accept');delayed=true;await findAcceptanceOrder('CO-57');
+    await waitForUi(()=>assert.ok(releaseOld));
+    await findAcceptanceOrder('CO-1');await waitForAcceptance();
+    await act(async()=>releaseOld());
+    assert.equal(screen.queryByRole('region',{name:'بازیابی پذیرش سفارش مشتری'}),null);
+    assert.equal(reviewAcceptance().disabled,false);
+    assert.ok(screen.getByRole('region',{name:'شرایط پذیرش سفارش'}).querySelector('time[datetime="2026-03-01T12:15:00Z"]'));
+    const thirdItem=within(panel()).getByText('CO-58').closest('li');
+    fireEvent.click(within(thirdItem).getByRole('button',{name:'انتخاب برای بازیابی'}));
+    await waitForUi(()=>assert.match(inline().textContent,/CO-58/));
+    assert.ok(inline().querySelector(`time[datetime="${secondTime}"]`));assert.equal(reviewAcceptance().disabled,true);
+    await act(async()=>fireEvent.click(within(inline()).getByRole('button',{name:'بررسی دوباره نتیجه'})));
+    assert.match(inline().textContent,/زمان آخرین بررسی نتیجه/);assert.ok(inline().querySelector(`time[datetime="${secondTime}"]`));
+    await act(async()=>fireEvent.click(within(inline()).getByRole('button',{name:'تعیین تکلیف بدون ثبت عملیات'})));
+    assert.match(confirmations[0],/CO-58/);
+    assert.deepEqual(posts,[['/candidate/checkpoint/customer-orders/third/recover-acceptance',{expectedVersion:'v-third',idempotencyKey:'second-key'}],['/candidate/checkpoint/customer-orders/third/close-acceptance-key',{expectedVersion:'v-third',idempotencyKey:'second-key'}]]);
+    assert.ok(localStorage.getItem('hamgam.workflow.pending.v2.first'));assert.equal(localStorage.getItem('hamgam.workflow.pending.v2.second'),null);
+    assert.match(panel().textContent,/CO-57/);
+  }finally{window.confirm=previous;}
+});
+for(const mode of ['retry','close'])test(`acceptance ${mode} uses the persisted identity after explicit confirmation`,async()=>{
+  const original={expectedVersion:'v1',idempotencyKey:'original-key'};
+  const record={companyId:'c',actorId:'a',operation:'CO-accept',key:original.idempotencyKey,target:'other',expectedVersion:original.expectedVersion,submittedAt:acceptanceDate,recordId:'incident',schema:2,endpoint:'customer-accept',state:'RecoveryNeeded'};
+  localStorage.setItem('hamgam.workflow.pending.v2.incident',JSON.stringify(record));
+  const calls=[];const confirmations=[];const previous=window.confirm;window.confirm=message=>{confirmations.push(message);return true;};
+  try{
+    const transport=customerOrderFixture(['accept'],(path,init)=>{
+      if(path==='/candidate/customer-orders/other')return Response.json(acceptanceOrder('other','v1','Open'));
+      if(path.endsWith('/recover-acceptance')){calls.push(JSON.parse(init.body));return Response.json({code:calls.length===1?'RecoveryUnavailable':'UnknownOutcome'},{status:503});}
+      if(path.endsWith('/close-acceptance-key') || path.endsWith('/accept')){
+        calls.push(JSON.parse(init.body));
+        return mode==='close'?Response.json({code:'NotApplied'},{status:409}):Response.json({id:'other',number:'CO-57',version:'v2',replayed:false,acceptance:{actorId:'a',occurredAt:acceptanceDate}});
+      }
+    });
+    render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}}));journey();
+    const lookupButton=await screen.findByRole('button',{name:'بررسی دوباره نتیجه'});
+    await act(async()=>fireEvent.click(lookupButton));
+    assert.ok(localStorage.getItem('hamgam.workflow.pending.v2.incident'));
+    await act(async()=>fireEvent.click(lookupButton));
+    await act(async()=>fireEvent.click(lookupButton));
+    assert.ok(localStorage.getItem('hamgam.workflow.pending.v2.incident'));
+    const button=await screen.findByRole('button',{name:mode==='retry'?'تلاش مجدد برای ثبت عملیات':'تعیین تکلیف بدون ثبت عملیات'});
+    await act(async()=>fireEvent.click(button));
+    assert.match(confirmations[0],/CO-57/);
+    assert.equal(localStorage.getItem('hamgam.workflow.pending.v2.incident'),null);assert.deepEqual(calls,[original,original,original,original]);
+  }finally{window.confirm=previous;}
+});
+test('7-A customer rejection recovery follows the exact selected order after switching',async()=>{
+  for(const [target,key] of [['other','reject-first'],['co','reject-second']]){
+    const version='v-'+target;const fingerprint=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([target,version,null])))).toString('hex');
+    localStorage.setItem('hamgam.workflow.pending.v2.'+key,JSON.stringify({companyId:'c',actorId:'a',operation:'CO-reject',target,key,recordId:key,submittedAt:acceptanceDate,expectedVersion:version,contextIdentity:fingerprint,schema:2,endpoint:'customer-reject',state:'RecoveryNeeded'}));
+  }
+  const posts=[];
+  const transport=customerOrderFixture(['reject'],(path,init)=>{
+    if(path==='/candidate/customer-orders/other')return Response.json(acceptanceOrder('other','v-other'));
+    if(init.method==='POST'){posts.push([path,JSON.parse(init.body)]);return Response.json({code:'UnknownOutcome'},{status:503});}
+  });
+  render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}}));
+  fireEvent.click(await screen.findByRole('button',{name:'فروش و سفارش‌ها'}));
+  const region=await screen.findByRole('region',{name:'رد سفارش مشتری'});
+  const target=within(region).getByLabelText('شناسه سفارش');
+  await waitForUi(()=>assert.ok(within(region).getByRole('button',{name:'بازیابی نتیجه'})));
+  fireEvent.change(target,{target:{value:'unrelated'}});
+  assert.equal(within(region).queryByRole('button',{name:'بازیابی نتیجه'}),null);
+  fireEvent.change(target,{target:{value:'co'}});
+  const recover=await within(region).findByRole('button',{name:'بازیابی نتیجه'});
+  await act(async()=>fireEvent.click(recover));
+  assert.deepEqual(posts,[['/candidate/checkpoint/customer-orders/co/recover-rejection',{expectedVersion:'v-co',idempotencyKey:'reject-second',reason:null}]]);
+  assert.equal(localStorage.length,2);
+});
+test('7-A finalization recovery preserves the explicitly selected operation for the same Sales Order',async()=>{
+  for(const [operation,key,action] of [['SAL-14','cancel-key','cancel'],['SAL-15','close-key','close']]){
+    const fingerprint=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([action,null])))).toString('hex');
+    localStorage.setItem('hamgam.workflow.pending.v2.'+key,JSON.stringify({companyId:'c',actorId:'a',operation,target:'so-ctx',businessNumber:'SO-CTX',key,recordId:key,submittedAt:acceptanceDate,expectedVersion:'v-so',contextIdentity:fingerprint,schema:2,endpoint:'sales-finalization-key',state:'RecoveryNeeded'}));
+  }
+  const posts=[];
+  const transport=customerOrderFixture(['sales-read','sales-cancel','sales-close'],(path,init)=>{
+    if(path.endsWith('/recover-finalization-key')){posts.push([path,JSON.parse(init.body)]);return Response.json({code:'UnknownOutcome'},{status:503});}
+  });
+  render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}}));
+  fireEvent.click(await screen.findByRole('button',{name:'فروش و سفارش‌ها'}));
+  const region=await screen.findByRole('region',{name:'نهایی‌سازی سفارش فروش'});
+  const panel=screen.getByRole('region',{name:'درخواست‌های نیازمند بازیابی'});
+  const items=await within(panel).findAllByRole('button',{name:'انتخاب برای بازیابی'});
+  assert.equal(items.length,2);
+  fireEvent.click(items[1]);
+  const recover=await within(region).findByRole('button',{name:'بازیابی نتیجه'});
+  await act(async()=>fireEvent.click(recover));
+  assert.deepEqual(posts,[['/candidate/checkpoint/sales-orders/so-ctx/recover-finalization-key',{idempotencyKey:'close-key',action:'close'}]]);
+  assert.equal(localStorage.length,2);
+});
+test('reservation policy recovery restores the exact original request after reload',async()=>{
+  const original={idempotencyKey:'policy-key',expectedRevision:0,policy:'Required',occurredAt:acceptanceDate};
+  const fingerprint=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([0,'Required',acceptanceDate])))).toString('hex');
+  const record={companyId:'c',actorId:'a',operation:'ReservationPolicy',target:'company-policy',key:original.idempotencyKey,expectedRevision:0,contextIdentity:fingerprint,policyRequest:JSON.stringify(original),submittedAt:acceptanceDate,recordId:'policy',schema:2,endpoint:'reservation-policy',state:'RecoveryNeeded'};
+  localStorage.setItem('hamgam.workflow.pending.v2.policy',JSON.stringify(record));
+  const calls=[];
+  const transport=customerOrderFixture(['reservation-read','reservation-policy'],(path,init)=>{
+    if(path==='/candidate/checkpoint/reservation-policy/recover') {
+      calls.push(JSON.parse(init.body));
+      return Response.json({replayed:true,policy:{revision:1,policy:'Required',history:[{revision:1,policy:'Required',actorId:'a',occurredAt:acceptanceDate}]}});
+    }
+    if(init.method==='POST')throw Error('Unexpected mutation');
+  });
+  render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}}));
+  fireEvent.click(await screen.findByRole('button',{name:'انبار و رزرو'}));
+  const recovery=await screen.findByRole('button',{name:'بازیابی نتیجه'});
+  await act(async()=>fireEvent.click(recovery));
+  assert.deepEqual(calls,[original]);
+  assert.equal(localStorage.getItem('hamgam.workflow.pending.v2.policy'),null);
 });
 test('derivation lookup blocks unaccepted sources and preserves the cancelled order link',async()=>{
   const posts=[];let sourceState='Open';
@@ -1064,6 +1210,26 @@ test('destination confirms a lost response by the same key after reload even whe
   assert.equal(localStorage.length,0);
   assert.equal(screen.queryByRole('button',{name:'بررسی خروج فیزیکی کالا'}),null);
 });
+test('7-A destination recovery follows its selected fulfillment and retains the original registry entry',async()=>{
+  const fixture=destinationFixture();fixture.state.dropBeforeSave=true;
+  await selectDestination(fixture.app,{search:true});
+  await screen.findByRole('textbox',{name:'نشانی کامل مقصد'});enterDestination();
+  await destinationReview();await act(async()=>fireEvent.click(screen.getByRole('button',{name:'تأیید و ثبت مقصد'})));
+  await screen.findByRole('button',{name:'بازیابی نتیجهٔ ثبت مقصد'});
+  const key=destinationPosts(fixture)[0].payload.idempotencyKey;
+  fireEvent.click(await screen.findByRole('button',{name:'اجرا FUL-2'}));
+  fireEvent.click(await screen.findByRole('option',{name:'FUL-1'}));
+  await screen.findByRole('textbox',{name:'نشانی کامل مقصد'});
+  assert.equal(screen.queryByRole('button',{name:'بازیابی نتیجهٔ ثبت مقصد'}),null);
+  assert.ok([...Object.values(localStorage)].map(JSON.parse).some(x=>x.key===key));
+  fireEvent.click(screen.getByRole('button',{name:'اجرا FUL-1'}));
+  fireEvent.change(screen.getByRole('combobox',{name:'جست‌وجو با شمارهٔ اجرا'}),{target:{value:'FUL-2'}});
+  fireEvent.click(await screen.findByRole('option',{name:'FUL-2'}));
+  await act(async()=>fireEvent.click(await screen.findByRole('button',{name:'بازیابی نتیجهٔ ثبت مقصد'})));
+  assert.match(destinationPosts(fixture).at(-1).path,/fulfillments\/selected\/recover-destination-key$/);
+  assert.deepEqual(destinationPosts(fixture).at(-1).payload,{idempotencyKey:key});
+  assert.ok([...Object.values(localStorage)].map(JSON.parse).some(x=>x.key===key));
+});
 test('destination rejects foreign read material and refreshes after stale or denied submissions',async()=>{
   const fixture=destinationFixture();fixture.state.foreign=true;
   await selectDestination(fixture.app);
@@ -1418,13 +1584,54 @@ test('direct Sales Order can be read without a fabricated Customer Order',async(
   await screen.findByText('so-v');assert.ok(screen.getByText('مستقیم'));assert.equal(screen.queryByLabelText('نتیجهٔ سفارش مشتری'),null);
 });
 test('document read shows linked historical facts and clears them after a denied read',async()=>{
-  const value={document:ref('DeliveryDocument','doc'),businessNumber:'DOC-1',delivery:ref('Delivery','delivery'),fulfillment:ref('Fulfillment','fulfillment'),receiver:'receiver',actorId:'actor',occurredAt:'2026-01-01T00:00:00Z',destinationSnapshotBase64:'AQI=',lines:[{fulfillmentLineId:'line',salesOrderLineId:'sales-line',quantity:{amount:'2',uom:'kg'}}]};
-  render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async document(id){return id==='doc'?{kind:'success',value}:{kind:'failure',code:'Forbidden'};}}}));
+  const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64');
+  const value={document:ref('DeliveryDocument','doc'),businessNumber:'DOC-1',delivery:ref('Delivery','delivery'),fulfillment:ref('Fulfillment','fulfillment'),receiver:'receiver',actorId:'actor',occurredAt:'2026-01-01T00:00:00Z',destinationSnapshotBase64:encode({schema:1,context:encode({Schema:1,Context:'historical destination'}),address:encode({Schema:1,Locality:'city',FullAddress:'old address'})}),salesOrderNumber:'SO-1',customerOrderId:null,departures:[{id:'d1',lineId:'line',occurredAt:'2026-01-01T00:00:00Z',quantity:{amount:'20',uom:'EA'}},{id:'d2',lineId:'line',occurredAt:'2026-01-01T00:01:00Z',quantity:{amount:'30',uom:'EA'}}],lines:[{fulfillmentLineId:'line',salesOrderLineId:'sales-line',quantity:{amount:'50',uom:'EA'}}]};
+  render(React.createElement(App,{orderReads:{companyId:'c',async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async document(){return {kind:'success',value};},async documentByNumber(number){return number==='DOC-1'?{kind:'success',value}:{kind:'failure',code:'Forbidden'};}}}));
   lookup();
-  fireEvent.change(screen.getByLabelText('شناسهٔ سند تحویل'),{target:{value:'doc'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سند تحویل'}));
-  await screen.findByText('DOC-1');assert.ok(screen.getByText('sales-line'));assert.ok(screen.getByText('receiver'));
-  fireEvent.change(screen.getByLabelText('شناسهٔ سند تحویل'),{target:{value:'denied'}});fireEvent.click(screen.getByRole('button',{name:'خواندن سند تحویل'}));
+  fireEvent.change(screen.getByLabelText('نوع مرجع'),{target:{value:'DeliveryDocument'}});
+  fireEvent.change(screen.getByLabelText('شماره سند تحویل'),{target:{value:'DOC-1'}});fireEvent.click(screen.getByRole('button',{name:'جست‌وجوی سند تحویل'}));
+  await screen.findByText('old address');assert.ok(screen.getByText('historical destination'));assert.ok(screen.getAllByText('receiver').length);assert.ok(screen.getByText('۵۰'));assert.ok(screen.getByText('۲۰'));assert.ok(screen.getByText('۳۰'));
+  assert.equal(screen.queryByText('سفارش مشتری',{selector:'strong'}),null);assert.equal(screen.queryByText('ارسال',{selector:'strong'}),null);assert.equal(screen.queryByText('sales-line'),null);
+  fireEvent.click(screen.getAllByRole('button',{name:'نمایش زمان اصلی'})[0]);assert.ok(screen.getByText(value.occurredAt));
+  fireEvent.change(screen.getByLabelText('شماره سند تحویل'),{target:{value:'denied'}});assert.equal(screen.queryByLabelText('نتیجهٔ سند تحویل'),null);fireEvent.click(screen.getByRole('button',{name:'جست‌وجوی سند تحویل'}));
   await screen.findByRole('alert');assert.equal(screen.queryByLabelText('نتیجهٔ سند تحویل'),null);
+});
+
+test('delivery sidebar selects an authorized document by number and clears stale results',async()=>{
+  localStorage.setItem('hamgam.workflow.pending.v2.read-only',JSON.stringify({companyId:'c',actorId:'actor',operation:'CO-accept',key:'original',target:'unresolved-co',expectedVersion:'v1',submittedAt:acceptanceDate,recordId:'read-only',schema:2,endpoint:'customer-accept',state:'RecoveryNeeded'}));
+  const choice={reference:ref('DeliveryDocument','doc'),displayName:'DOC-000001'};
+  const value={document:choice.reference,businessNumber:choice.displayName,delivery:ref('Delivery','delivery'),fulfillment:ref('Fulfillment','fulfillment'),receiver:'recipient',actorId:'actor',occurredAt:'2026-01-01T00:00:00Z',destinationSnapshotBase64:'AQI=',salesOrderId:'so',salesOrderNumber:'SO-1',customerOrderId:'co',customerOrderNumber:'CO-1',lines:[{fulfillmentLineId:'line',salesOrderLineId:'sales-line',productId:'laptop',quantity:{amount:'50',uom:'EA'}},{fulfillmentLineId:'second',salesOrderLineId:'second-sales',productId:'monitor',quantity:{amount:'2',uom:'EA'}}]};
+  const calls=[];let finish;
+  const send=async(path,init)=>{
+    calls.push({path,method:init.method});
+    if(path.startsWith('/candidate/delivery-documents?'))return Response.json({items:path.includes('DOC-999999')?[]:[choice],nextCursor:null});
+    if(path==='/candidate/checkpoint/fulfillments/fulfillment/delivery-workspace')return Response.json({reference:value.fulfillment,number:'FUL-1',version:'v',state:'Completed',salesOrder:ref('SalesOrder','so'),salesOrderNumber:'SO-1',originNumber:'CO-1',hasOrigin:true,customerName:'customer name',warehouseName:'warehouse name',destinationStatus:'Recorded',destination:{context:'current context',locality:'current city',fullAddress:'current address'},blockers:['AlreadyDelivered'],outcome:{delivery:value.delivery,document:value.document,documentNumber:value.businessNumber,receiver:value.receiver,actorId:value.actorId,occurredAt:value.occurredAt},lines:value.lines.map((line,index)=>({id:line.fulfillmentLineId,productId:line.productId,productName:index?'monitor name':'laptop name',uom:'EA',allocated:line.quantity.amount,departed:line.quantity.amount,undeparted:'0',delivered:line.quantity.amount,fulfilled:line.quantity.amount,remainingCommitment:'0'}))});
+    if(path==='/candidate/checkpoint/capabilities')return Response.json({companyId:'c',actorId:'actor',actions:['document-read']});
+    return new Response(null,{status:403});
+  };
+  render(React.createElement(App,{orderReads:{capabilities:['document-read'],companyId:'c',commandTransport:send,async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},document:id=>{assert.equal(id,'doc');return new Promise(resolve=>{finish=resolve;});}}}));
+  fireEvent.click(screen.getByRole('button',{name:'تحویل و سند'}));
+  assert.ok(screen.getByText('برای مشاهده اطلاعات، یک سند تحویل انتخاب کنید.'));
+  fireEvent.click(screen.getByRole('button',{name:'انتخاب سند تحویل انتخاب کنید'}));
+  fireEvent.change(screen.getByRole('combobox',{name:'شماره سند تحویل'}),{target:{value:'DOC-999999'}});
+  await screen.findByText('سند تحویل مطابق جست‌وجو یافت نشد.');
+  fireEvent.change(screen.getByRole('combobox',{name:'شماره سند تحویل'}),{target:{value:'DOC-000001'}});
+  fireEvent.click(await screen.findByRole('option',{name:'DOC-000001'}));
+  assert.ok(screen.getByText('در حال خواندن اطلاعات سند تحویل…'));
+  await act(async()=>finish({kind:'success',value}));
+  assert.ok(screen.getByLabelText('نتیجهٔ سند تحویل'));
+  await screen.findByText('laptop name');assert.ok(screen.getByText('monitor name'));assert.ok(screen.getByText('customer name'));assert.ok(screen.getByText('warehouse name'));
+  assert.ok(screen.getAllByText('FUL-1').length);assert.ok(screen.getAllByText('SO-1').length);assert.ok(screen.getAllByText('CO-1').length);
+  assert.equal(screen.queryByText('current address'),null);
+  assert.ok(calls.some(x=>x.path.includes('q=DOC-000001')));
+  fireEvent.click(screen.getByRole('button',{name:'خواندن دوباره سند تحویل'}));
+  assert.equal(screen.queryByLabelText('نتیجهٔ سند تحویل'),null);
+  await act(async()=>finish({kind:'failure',code:'NotFound'}));
+  assert.ok(screen.getByText('سند تحویل موردنظر یافت نشد.'));
+  fireEvent.click(screen.getByRole('button',{name:'خواندن دوباره سند تحویل'}));
+  await act(async()=>finish({kind:'failure',code:'TechnicalFailure'}));
+  assert.ok(screen.getByText('خواندن اطلاعات سند با مشکل مواجه شد. دوباره تلاش کنید.'));
+  assert.ok(calls.every(x=>x.method==='GET'));
 });
 
 function departureFixture(){

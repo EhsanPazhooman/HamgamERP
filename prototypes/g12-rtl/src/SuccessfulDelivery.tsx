@@ -1,3 +1,4 @@
+import {useWorkflow} from './workflow';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {BusinessQuantity} from './BusinessQuantity';
 import {optionalRead} from './CustomerOrderAcceptance';
@@ -11,6 +12,7 @@ import {destinationStates,text,type DestinationTransport,type FulfillmentChoice}
 import {clearResolved,isOperationBlocked,listPending,markRecoveryNeeded,registerPending,resolvePending,
   type PendingRecord,type PendingScope} from './PendingOperationRegistryV2';
 import {usePendingSelection} from './usePendingSelection';
+import {useOrderSource} from './useOrderSource';
 
 const unavailable='در دسترس نیست';
 const DeliveryTime=BusinessTime;
@@ -64,6 +66,7 @@ export function SuccessfulDelivery({send,scope,active,entry,initialId,allowed,di
   send:DestinationTransport;scope:PendingScope;active:boolean;entry:number;initialId?:string;allowed:boolean;disabled:boolean;
   onRecover:()=>void;onDocument?:(id:string)=>void;onProgress?:(salesOrderId:string)=>void;onContext?:(view:DeliveryWorkspace)=>void;
 }) {
+  const workflow=useWorkflow();
   const [selection,setSelection]=useState<{entry:number;option:FulfillmentChoice|null;id?:string}>();
   const [pending,setPending]=useState<PendingRecord|null>(null);
   const [closing,setClosing]=useState(false);
@@ -89,7 +92,8 @@ export function SuccessfulDelivery({send,scope,active,entry,initialId,allowed,di
   const now=useOccurrenceClock();
   const occurrence=validatePickerDraft(localTime,'datetime',{required:true,noFuture:true},now).value;
   const receiverOk=validReceiver(receiver);
-  const pendingBlock=!!id && isOperationBlocked(scope,'SuccessfulDelivery',id);
+  const source=useOrderSource(send,scope.companyId,view?.salesOrder.id);
+  const pendingBlock=!!id && (workflow?.blocks?.('SuccessfulDelivery',id,{customerOrderId:source}) ?? isOperationBlocked(scope,'SuccessfulDelivery',id,{customerOrderId:source}));
   const canEdit=!!view && !view.outcome && !view.blockers.length && allowed && !disabled && !pendingBlock && !pending && !busy;
   const confirmContext=useRef({review,allowed,disabled,id});
   confirmContext.current={review,allowed,disabled,id};
@@ -211,8 +215,8 @@ export function SuccessfulDelivery({send,scope,active,entry,initialId,allowed,di
         const identity=await deliveryFingerprint(id,input);
         const latest=confirmContext.current;
         if(!activeRef.current || !latest.allowed || latest.disabled || latest.id!==id || latest.review!==frozen ||
-          isOperationBlocked(scope,'SuccessfulDelivery',id))throw Error('Delivery blocked');
-        saved=registerPending({...scope,operation:'SuccessfulDelivery',key:crypto.randomUUID(),target:id,expectedVersion:input.expectedVersion,
+          (workflow?.blocks?.('SuccessfulDelivery',id,{customerOrderId:source}) ?? isOperationBlocked(scope,'SuccessfulDelivery',id,{customerOrderId:source})))throw Error('Delivery blocked');
+        saved=registerPending({...scope,operation:'SuccessfulDelivery',key:crypto.randomUUID(),target:id,expectedVersion:input.expectedVersion,customerOrderId:source,businessNumber:view.number,
           contextIdentity:identity,submittedAt:new Date().toISOString(),deliveryRequest:JSON.stringify(input)});
         setPending(saved);setReview(null);
         await process(saved,input,true);
@@ -246,6 +250,7 @@ export function SuccessfulDelivery({send,scope,active,entry,initialId,allowed,di
     {current?.error && <p role="alert">{current.error}</p>}
     {message && !outcome && <p role="status">{message}</p>}
     {pending && <section className="journey-confirm">
+      <p>هدف درخواست اصلی: <bdi>{pending.businessNumber ?? view?.number ?? pending.target}</bdi> · زمان ثبت درخواست اصلی: <BusinessTime value={pending.submittedAt}/></p>
       <p>تا تعیین نتیجهٔ درخواست اصلی، ثبت تحویل جدید متوقف است.</p>
       <button id="delivery-recovery" type="button" disabled={busy || !allowed || closing} onClick={()=>void recover('read')}>بازیابی نتیجه ثبت تحویل موفق</button>
       {pending.deliveryRequest && <button type="button" disabled={busy || !allowed || closing} onClick={()=>void recover('retry')}>ارسال دوبارهٔ همان درخواست</button>}

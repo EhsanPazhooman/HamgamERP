@@ -25,7 +25,7 @@ public interface ICustomerOrderAcceptancePrerequisites
 {
     ValueTask<bool> IsSatisfiedAsync(IEffectiveContext context, CustomerOrder order, CancellationToken ct);
 }
-public enum CustomerOrderActionCode { Success, ContextUnavailable, Unauthorized, InvalidInput, NotFound, BusinessPrecondition, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome }
+public enum CustomerOrderActionCode { Success, ContextUnavailable, Unauthorized, InvalidInput, NotFound, BusinessPrecondition, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome, NotApplied }
 public sealed record CustomerOrderActionResult(CustomerOrderActionCode Code, CustomerOrder? Order = null, bool Replayed = false, CustomerOrderVersion? Version = null);
 public enum CustomerOrderEditKind { ChangeRelationship, AddLine, EditLine, DeleteLine }
 public sealed record CustomerOrderEdit(CustomerOrderEditKind Kind, CustomerRelationshipReference? Relationship = null, CustomerOrderLine? Line = null, CustomerOrderLineId? LineId = null);
@@ -132,7 +132,9 @@ public sealed class CustomerOrderActions(IEffectiveContextAccessor? contexts, IS
                 expected = order.Accept(context.Actor, clock.GetUtcNow());
                 return new(CustomerOrderActionCode.Success, expected);
             }, ct);
-            if (result.Code == CustomerOrderActionCode.Success && (result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.State != CustomerOrderState.Accepted || result.Order.Acceptance is null || (result.Replayed && decisionInvoked) || (!result.Replayed && (result.Order.Acceptance.Actor != context.Actor || expected is null || !SameState(expected, result.Order))))) return new(CustomerOrderActionCode.UnknownOutcome);
+            if (result.Code == CustomerOrderActionCode.NotApplied)
+                return new(decisionInvoked ? CustomerOrderActionCode.UnknownOutcome : CustomerOrderActionCode.NotApplied);
+            if (result.Code == CustomerOrderActionCode.Success && (result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.State != CustomerOrderState.Accepted || result.Order.Acceptance?.Actor != context.Actor || (result.Replayed && decisionInvoked) || (!result.Replayed && (expected is null || !SameState(expected, result.Order))))) return new(CustomerOrderActionCode.UnknownOutcome);
             return result.Code == CustomerOrderActionCode.Success ? result : FailureOnly(result.Code);
         }
         catch (OperationCanceledException) { throw; }

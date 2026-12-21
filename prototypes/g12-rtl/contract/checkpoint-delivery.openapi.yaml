@@ -94,6 +94,43 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/ResolvedKey'}
         default: {$ref: '#/components/responses/Error'}
+  /candidate/delivery-documents:
+    get:
+      operationId: listDeliveryDocuments
+      description: DOC-01 Company-scoped authorized document selection, literal ordinal prefix matching, ordered by stored business number. Treat the continuation cursor as opaque.
+      parameters:
+        - {name: q, in: query, schema: {type: string, maxLength: 100}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 128}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 25, default: 25}}
+      responses:
+        '200':
+          description: A bounded authorized page of document choices.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 25
+                    items:
+                      type: object
+                      required: [reference, displayName]
+                      properties:
+                        reference: {$ref: '#/components/schemas/DocumentRef'}
+                        displayName: {type: string, minLength: 1}
+                  nextCursor: {type: string, nullable: true}
+        default: {$ref: '#/components/responses/Error'}
+  /candidate/delivery-documents/by-number:
+    get:
+      operationId: readDeliveryDocumentByNumber
+      description: Exact document business-number lookup in the effective company. Trim surrounding whitespace, use ordinal equality and verify the stored value. Same authorization and result as the internal-ID detail.
+      parameters:
+        - {name: number, in: query, required: true, schema: {type: string, minLength: 1, maxLength: 100}}
+      responses:
+        '200': {$ref: '#/paths/~1candidate~1delivery-documents~1{id}/get/responses/200'}
+        default: {$ref: '#/components/responses/Error'}
   /candidate/delivery-documents/{id}:
     parameters:
       - name: id

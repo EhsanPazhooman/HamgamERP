@@ -1,5 +1,22 @@
-import {useEffect,useRef} from 'react';
-import {getPending,type PendingOperation,type PendingRecord,type PendingScope} from './PendingOperationRegistryV2';
+import {useEffect,useRef,useState} from 'react';
+import {getPending,listPending,type PendingOperation,type PendingRecord,type PendingScope} from './PendingOperationRegistryV2';
+
+export function matchingPending(records:readonly PendingRecord[],scope:PendingScope|null,operation:PendingOperation,target:string|undefined|null) {
+  if(!scope || !target)return undefined;
+  return records.find(record=>record.companyId===scope.companyId && record.actorId===scope.actorId && record.operation===operation && record.target===target);
+}
+
+export function useScopedPending(scope:PendingScope|null):PendingRecord[] {
+  const [records,setRecords]=useState<PendingRecord[]>([]);
+  useEffect(()=>{
+    function refresh(){try{setRecords(scope?listPending(scope):[]);}catch{setRecords([]);}}
+    refresh();
+    window.addEventListener('hamgam-pending-changed',refresh);
+    window.addEventListener('storage',refresh);
+    return ()=>{window.removeEventListener('hamgam-pending-changed',refresh);window.removeEventListener('storage',refresh);};
+  },[scope]);
+  return records;
+}
 
 let requestedRecord:string|undefined;
 export function requestPendingSelection(recordId:string) {

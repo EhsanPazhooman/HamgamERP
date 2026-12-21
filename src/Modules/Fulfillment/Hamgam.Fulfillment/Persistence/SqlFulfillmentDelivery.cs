@@ -17,6 +17,7 @@ namespace Hamgam.Fulfillment.Persistence;
 public sealed record SqlDeliveryMaterial(SuccessfulDelivery Delivery, DeliveryDocument Document, byte[] NumberKeyHash);
 public sealed record SqlDeliveryResult(SqlPlanStatus Status, SqlDeliveryMaterial? Material = null, string? Version = null);
 public sealed record DeliveryDocumentNumberAllocation(DeliveryDocumentNumber Number,byte[] NumberKeyHash);
+public sealed record DeliveryDocumentOption(string Id,string Number);
 
 public sealed partial class SqlFulfillmentPlanStore
 {
@@ -103,6 +104,24 @@ public sealed partial class SqlFulfillmentPlanStore
         EnsureClean(); await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         var result=await ReadDeliveryInsideAsync(company,id.Value,0,ct); await tx.CommitAsync(ct); return result;
     }
+    public async Task<SqlDeliveryMaterial?> FindDeliveryByNumberAsync(CompanyId company,DeliveryDocumentNumber number,CancellationToken ct)
+    {
+        EnsureClean(); await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        var result=await ReadDeliveryInsideAsync(company,number.Value,3,ct); await tx.CommitAsync(ct); return result;
+    }
+    public async Task<DeliveryDocumentOption[]> ListDocumentsAsync(CompanyId company,string? prefix,string? after,int take,CancellationToken ct)
+    {
+        var owner=Key(company.Value);
+        var query=db.Deliveries.AsNoTracking().Where(x=>x.Company==owner);
+        if(!string.IsNullOrEmpty(prefix)) query=query.Where(x=>EF.Functions.Collate(x.DocumentNumber,"Latin1_General_100_BIN2").StartsWith(prefix));
+        if(!string.IsNullOrEmpty(after)) query=query.Where(x=>string.Compare(EF.Functions.Collate(x.DocumentNumber,"Latin1_General_100_BIN2"),after)>0);
+        var rows=await query.OrderBy(x=>EF.Functions.Collate(x.DocumentNumber,"Latin1_General_100_BIN2"))
+            .Select(x=>new {x.DocumentId,x.DocumentNumber,x.DocumentNumberKeyHash}).Take(take).ToArrayAsync(ct);
+        return rows.Select(x=>{
+            if(!x.DocumentNumberKeyHash.SequenceEqual(SHA256.HashData(Encoding.UTF8.GetBytes(x.DocumentNumber)))) throw new InvalidOperationException("Invalid document number evidence.");
+            return new DeliveryDocumentOption(Unkey(x.DocumentId),x.DocumentNumber);
+        }).ToArray();
+    }
     public Task<SqlDeliveryMaterial?> ReadDeliveryInTransactionAsync(DbTransaction transaction,CompanyId company,DeliveryId id,CancellationToken ct=default)
     {
         if(db.Database.CurrentTransaction?.GetDbTransaction()!=transaction || transaction.Connection!=db.Database.GetDbConnection() || transaction.IsolationLevel!=IsolationLevel.Serializable) throw new InvalidOperationException("The active serializable Fulfillment transaction is required.");
@@ -112,8 +131,10 @@ public sealed partial class SqlFulfillmentPlanStore
     {
         var owner=Key(company.Value); var key=Key(id);
         var query=db.Deliveries.AsNoTracking().Where(x=>x.Company==owner);
-        query=kind switch { 0=>query.Where(x=>x.FulfillmentId==key),1=>query.Where(x=>x.Id==key),_=>query.Where(x=>x.DocumentId==key) };
+        var hash=SHA256.HashData(Encoding.UTF8.GetBytes(id));
+        query=kind switch { 0=>query.Where(x=>x.FulfillmentId==key),1=>query.Where(x=>x.Id==key),3=>query.Where(x=>x.DocumentNumberKeyHash==hash),_=>query.Where(x=>x.DocumentId==key) };
         var row=await query.SingleOrDefaultAsync(ct); if(row is null) return null;
+        if(kind==3 && !StringComparer.Ordinal.Equals(row.DocumentNumber,id)) throw new InvalidOperationException("Inconsistent document number lookup.");
         var lines=await db.DeliveryLines.AsNoTracking().Where(x=>x.DeliveryId==row.Id).OrderBy(x=>x.Position).ToArrayAsync(ct);
         if(row.DocumentNumberKeyHash is not {Length:32} || lines.Where((x,i)=>x.Position!=i).Any()) throw new InvalidOperationException("Invalid delivery history.");
         var header=await db.Plans.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Id==row.FulfillmentId,ct);

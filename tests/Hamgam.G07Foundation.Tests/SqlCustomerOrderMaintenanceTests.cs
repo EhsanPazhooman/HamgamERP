@@ -69,7 +69,7 @@ public sealed class SqlCustomerOrderMaintenanceTests
     {
         var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer("Server=unused;Database=unused").AddInterceptors(new RefuseConnection()).Options;
         await using var db=new SalesOrderPersistenceContext(options); var called=false;
-        var result=await new SqlCustomerOrderMaintenance(db).AcceptAsync(new("company"),new("order"),new("version"),"key",
+        var result=await new SqlCustomerOrderMaintenance(db).AcceptAsync(new("company"),new("actor"),new("order"),new("version"),"key",
             (tx,ct)=>{ called=true; return Task.FromResult(true); },
             (order,ct)=>{ called=true; return Task.FromResult<Hamgam.Sales.Domain.CustomerOrder?>(order); },
             (tx,order,ct)=>{ called=true; return Task.FromResult(true); },

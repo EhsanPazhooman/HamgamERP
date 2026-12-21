@@ -461,6 +461,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
         }
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/recover-acceptance",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverAcceptance(id,request,ct)));
+        if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/close-acceptance-key",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
+            await AuthenticatedCommand(http,ct,controller=>controller.RecoverAcceptance(id,request,ct,true)));
         if(deriveEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/derive-sales-order",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Derive(id,request,ct)));
         if(deriveEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/recover-derivation",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
@@ -558,8 +560,14 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverDelivery(id,request,ct)));
         if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/recover-delivery-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverDeliveryByKey(id,request,ct)));
         if(deliveryEnabled) endpoints.MapPost("/candidate/checkpoint/fulfillments/{id}/close-delivery-key",async (HttpContext http,string id,CustomerCreateKeyRecoveryRequest request,CancellationToken ct)=>await AuthenticatedCommand(http,ct,c=>c.RecoverDeliveryByKey(id,request,ct,true)));
-        if(deliveryReadEnabled) endpoints.MapGet("/candidate/delivery-documents/{id}",async (HttpContext http,string id,CancellationToken ct) =>
-            await AuthenticatedCommand(http,ct,controller=>controller.ReadDocument(id,ct)));
+        if(deliveryReadEnabled) {
+            endpoints.MapGet("/candidate/delivery-documents",async (HttpContext http,string? q,string? cursor,int? limit,CancellationToken ct) =>
+                await AuthenticatedCommand(http,ct,controller=>controller.ListDocuments(q,cursor,limit ?? 25,ct)));
+            endpoints.MapGet("/candidate/delivery-documents/by-number",async (HttpContext http,string? number,CancellationToken ct) =>
+                await AuthenticatedCommand(http,ct,controller=>controller.ReadDocumentByNumber(number,ct)));
+            endpoints.MapGet("/candidate/delivery-documents/{id}",async (HttpContext http,string id,CancellationToken ct) =>
+                await AuthenticatedCommand(http,ct,controller=>controller.ReadDocument(id,ct)));
+        }
     });
 #pragma warning restore ASP0014
 }

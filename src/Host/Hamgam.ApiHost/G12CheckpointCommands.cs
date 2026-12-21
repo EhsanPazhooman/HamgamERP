@@ -402,7 +402,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("customer-orders/{id}/recover-acceptance")]
-    public async Task<IActionResult> RecoverAcceptance(string id,VersionedCommand request,CancellationToken ct)
+    public async Task<IActionResult> RecoverAcceptance(string id,VersionedCommand request,CancellationToken ct,bool closeUnused=false)
     {
         var contexts=services.GetService<IEffectiveContextAccessor>(); var authorizer=services.GetService<ISalesOrderActionAuthorizer>();
         var writer=services.GetService<SqlCustomerOrderMaintenance>();
@@ -413,8 +413,12 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             if(!await authorizer.CanAcceptAsync(context,ct)) return Result("Unauthorized");
             var orderId=new CustomerOrderId(id);
             if(string.IsNullOrWhiteSpace(request.ExpectedVersion) || string.IsNullOrWhiteSpace(request.IdempotencyKey)) return Result("InvalidInput");
-            var result=await writer.RecoverAcceptanceAsync(context.Company,orderId,new(request.ExpectedVersion),request.IdempotencyKey,ct);
+            var result=await writer.RecoverAcceptanceAsync(context.Company,context.Actor,orderId,new(request.ExpectedVersion),request.IdempotencyKey,ct,closeUnused);
             if(result.Status==SqlMaintenanceStatus.IdempotencyConflict) return Result("IdempotencyConflict");
+            if(result.Status==SqlMaintenanceStatus.InProgress) return Result("InProgress");
+            if(result.Status==SqlMaintenanceStatus.RecoveryUnavailable) return Result("RecoveryUnavailable");
+            if(result.Status==SqlMaintenanceStatus.NotApplied) return Result("NotApplied");
+            if(result.Status==SqlMaintenanceStatus.NotFound) return Result("NotFound");
             if(result.Status!=SqlMaintenanceStatus.Replayed || result.Order is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order.Company!=context.Company || result.Order.Id!=orderId || result.Order.State!=CustomerOrderState.Accepted) return Result("UnknownOutcome");
             if(result.Order.Acceptance is null || result.Order.Acceptance.Actor!=context.Actor) return Result("UnknownOutcome");
             return Result("Success",AcceptedResult(result.Order,result.Version,true));
@@ -638,12 +642,34 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpGet("documents/{id}")]
-    public async Task<IActionResult> ReadDocument(string id,CancellationToken ct)
+    public Task<IActionResult> ReadDocument(string id,CancellationToken ct) => ReadDocumentDetail(id,false,ct);
+
+    public Task<IActionResult> ReadDocumentByNumber(string? number,CancellationToken ct) => ReadDocumentDetail(number?.Trim() ?? "",true,ct);
+
+    public async Task<IActionResult> ListDocuments(string? query,string? cursor,int limit,CancellationToken ct)
+    {
+        var contexts=services.GetService<IEffectiveContextAccessor>();
+        var authorizer=services.GetService<IDeliveryHistoryAuthorizer>();
+        var store=services.GetService<SqlFulfillmentPlanStore>();
+        if(contexts is null || authorizer is null || store is null) return Result("TechnicalFailure");
+        try {
+            var context=await contexts.GetAsync(ct);
+            if(context?.Company is null || context.Actor is null) return Result("ContextUnavailable");
+            if(!await authorizer.CanReadAsync(context,ct)) return Result("Unauthorized");
+            if(limit is <1 or >25 || query?.Length>100 || cursor?.Length>128 || query?.Any(char.IsControl)==true || cursor?.Any(char.IsControl)==true) return Result("InvalidInput");
+            var rows=await store.ListDocumentsAsync(context.Company,query?.Trim(),cursor,limit+1,ct);
+            return Ok(new {items=rows.Take(limit).Select(x=>new {reference=new {companyId=context.Company.Value,objectType="DeliveryDocument",id=x.Id},displayName=x.Number}),
+                nextCursor=rows.Length>limit?rows[limit-1].Number:null});
+        } catch(OperationCanceledException) {throw;} catch(Exception) {return Result("TechnicalFailure");}
+    }
+
+    private async Task<IActionResult> ReadDocumentDetail(string id,bool byNumber,CancellationToken ct)
     {
         var history=services.GetService<ReadDeliveryHistory>(); var contexts=services.GetService<IEffectiveContextAccessor>(); var plans=services.GetService<IFulfillmentPlanReader>(); var sales=services.GetService<SqlSalesDraftStore>(); var customers=services.GetService<ICustomerOrderReader>();
         if(history is null || contexts is null || plans is null || sales is null || customers is null) return Result("TechnicalFailure");
         try {
-            var result=await history.ByDocumentAsync(new DeliveryDocumentId(id),ct);
+            if(byNumber && (string.IsNullOrWhiteSpace(id) || id.Length>100 || id.Any(char.IsControl))) return Result("InvalidInput");
+            var result=byNumber?await history.ByNumberAsync(new DeliveryDocumentNumber(id),ct):await history.ByDocumentAsync(new DeliveryDocumentId(id),ct);
             if(result.Code!=DeliveryReadCode.Success || result.Delivery is null || result.Document is null) return Result(result.Code.ToString());
             var context=await contexts.GetAsync(ct); if(context?.Company is null || context.Actor is null) return Result("ContextUnavailable");
             var plan=await plans.FindAsync(context.Company,result.Delivery.Fulfillment,ct);

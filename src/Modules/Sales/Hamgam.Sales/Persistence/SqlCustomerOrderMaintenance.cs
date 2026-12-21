@@ -14,7 +14,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Hamgam.Sales.Persistence;
 
-public enum SqlMaintenanceStatus { Committed, Replayed, IdempotencyConflict, NotFound, Stale, Rejected, InvalidReference, TechnicalFailure, UnknownOutcome }
+public enum SqlMaintenanceStatus { Committed, Replayed, IdempotencyConflict, NotFound, Stale, Rejected, InvalidReference, TechnicalFailure, UnknownOutcome, InProgress, NotApplied, RecoveryUnavailable }
 public sealed record SqlMaintenanceResult(SqlMaintenanceStatus Status, CustomerOrder? Order = null, CustomerOrderVersion? Version = null);
 
 // Unregistered candidate: reference validation must use the supplied transaction,
@@ -24,7 +24,7 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
 {
     // Replay, eligibility and result retention are supplied by approved owner
     // bindings and must use this transaction. This writer never chooses their policy.
-    public async Task<SqlMaintenanceResult> AcceptAsync(CompanyId company, CustomerOrderId id, CustomerOrderVersion version, string idempotencyKey,
+    public async Task<SqlMaintenanceResult> AcceptAsync(CompanyId company, ActorId actor, CustomerOrderId id, CustomerOrderVersion version, string idempotencyKey,
         Func<DbTransaction,CancellationToken,Task<bool>> begin,
         Func<CustomerOrder,CancellationToken,Task<CustomerOrder?>> decide,
         Func<DbTransaction,CustomerOrder,CancellationToken,Task<bool>> validate,
@@ -41,8 +41,11 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct); var sql=tx.GetDbTransaction();
             var owner=InternalIdentityKeyV1.Encode(company.Value); var key=InternalIdentityKeyV1.Encode(id.Value);
             var keyBytes=Encode(idempotencyKey); var requestBytes=Encode(id.Value,version.OpaqueValue); var keyHash=SHA256.HashData(keyBytes);
-            var prior=await ReadAcceptanceReplayAsync(owner,key,keyHash,keyBytes,requestBytes,ct);
+            if(!await LockAcceptanceKeyAsync(sql,owner,keyBytes,ct)) return new(SqlMaintenanceStatus.InProgress);
+            var prior=await ReadAcceptanceReplayAsync(owner,key,keyHash,keyBytes,requestBytes,actor,ct);
             if(prior is not null) return prior;
+            var closed=await ReadClosedAcceptanceAsync(owner,key,keyHash,keyBytes,requestBytes,actor,ct);
+            if(closed is not null) return closed;
             if(!await begin(sql,ct)) return new(SqlMaintenanceStatus.Rejected);
             var header=await db.Headers.SingleOrDefaultAsync(x=>x.Company==owner && x.Id==key,ct);
             if(header is null) return new(SqlMaintenanceStatus.NotFound);
@@ -52,7 +55,7 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
             if(!StringComparer.Ordinal.Equals(current.Version.OpaqueValue,version.OpaqueValue)) return new(SqlMaintenanceStatus.Stale);
             if(current.Order.State!=CustomerOrderState.Open) return new(SqlMaintenanceStatus.Rejected);
             var accepted=await decide(current.Order,ct); if(accepted is null) return new(SqlMaintenanceStatus.Rejected);
-            if(accepted.Company!=company || accepted.Id!=id || accepted.State!=CustomerOrderState.Accepted || accepted.Acceptance is null ||
+            if(accepted.Company!=company || accepted.Id!=id || accepted.State!=CustomerOrderState.Accepted || accepted.Acceptance?.Actor!=actor ||
                 accepted.Relationship!=current.Order.Relationship || accepted.BusinessNumber!=current.Order.BusinessNumber || !accepted.Lines.SequenceEqual(current.Order.Lines))
                 throw new InvalidOperationException("Acceptance must preserve source material and record the decision.");
             if(!await validate(sql,accepted,ct)) return new(SqlMaintenanceStatus.InvalidReference);
@@ -80,31 +83,65 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
     }
     // Recovery only reads existing evidence. An absent record never triggers a
     // new acceptance or proves the original transaction rolled back.
-    public async Task<SqlMaintenanceResult> RecoverAcceptanceAsync(CompanyId company,CustomerOrderId id,CustomerOrderVersion version,string idempotencyKey,CancellationToken ct=default)
+    public async Task<SqlMaintenanceResult> RecoverAcceptanceAsync(CompanyId company,ActorId actor,CustomerOrderId id,CustomerOrderVersion version,string idempotencyKey,CancellationToken ct=default,bool closeUnused=false)
     {
         ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(version);
         ArgumentException.ThrowIfNullOrWhiteSpace(version.OpaqueValue); ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
         if(db.Database.CurrentTransaction is not null || db.ChangeTracker.Entries().Any()) throw new InvalidOperationException("An empty context without an active transaction is required.");
+        var committing=false;
         try {
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
-            var keyBytes=Encode(idempotencyKey);
-            return await ReadAcceptanceReplayAsync(InternalIdentityKeyV1.Encode(company.Value),InternalIdentityKeyV1.Encode(id.Value),SHA256.HashData(keyBytes),keyBytes,Encode(id.Value,version.OpaqueValue),ct)
-                ?? new(SqlMaintenanceStatus.UnknownOutcome);
-        } catch(OperationCanceledException) { throw; } catch(Exception) { return new(SqlMaintenanceStatus.UnknownOutcome); }
+            var owner=InternalIdentityKeyV1.Encode(company.Value); var target=InternalIdentityKeyV1.Encode(id.Value);
+            var keyBytes=Encode(idempotencyKey); var hash=SHA256.HashData(keyBytes); var request=Encode(id.Value,version.OpaqueValue);
+            if(!await LockAcceptanceKeyAsync(tx.GetDbTransaction(),owner,keyBytes,ct)) return new(SqlMaintenanceStatus.InProgress);
+            var prior=await ReadAcceptanceReplayAsync(owner,target,hash,keyBytes,request,actor,ct);
+            if(prior is not null) return prior;
+            var closed=await ReadClosedAcceptanceAsync(owner,target,hash,keyBytes,request,actor,ct);
+            if(closed is not null) return closed;
+            if(!closeUnused) return new(SqlMaintenanceStatus.UnknownOutcome);
+            if(!await db.Headers.AsNoTracking().AnyAsync(x=>x.Company==owner && x.Id==target,ct)) return new(SqlMaintenanceStatus.NotFound);
+            db.ClosedAcceptanceKeys.Add(new() {Company=owner,KeyHash=hash,KeyBytes=keyBytes,RequestBytes=request,OrderId=target,Actor=InternalIdentityKeyV1.Encode(actor.Value),ClosedAt=DateTimeOffset.UtcNow});
+            await db.SaveChangesAsync(ct); committing=true; await tx.CommitAsync(ct);
+            return new(SqlMaintenanceStatus.NotApplied);
+        } catch(OperationCanceledException) when(!committing) { throw; } catch(Exception) { return new(committing?SqlMaintenanceStatus.UnknownOutcome:SqlMaintenanceStatus.RecoveryUnavailable); }
         finally { db.ChangeTracker.Clear(); }
     }
-    private async Task<SqlMaintenanceResult?> ReadAcceptanceReplayAsync(byte[] owner,byte[] key,byte[] keyHash,byte[] keyBytes,byte[] requestBytes,CancellationToken ct)
+    private async Task<SqlMaintenanceResult?> ReadClosedAcceptanceAsync(byte[] owner,byte[] target,byte[] hash,byte[] key,byte[] request,ActorId actor,CancellationToken ct)
+    {
+        var row=await db.ClosedAcceptanceKeys.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
+        if(row is null) return null;
+        if(!row.Actor.SequenceEqual(InternalIdentityKeyV1.Encode(actor.Value))) return new(SqlMaintenanceStatus.UnknownOutcome);
+        return new(row.KeyBytes.SequenceEqual(key) && row.RequestBytes.SequenceEqual(request) && row.OrderId.SequenceEqual(target)
+            ? SqlMaintenanceStatus.NotApplied : SqlMaintenanceStatus.IdempotencyConflict);
+    }
+
+    // The existing receipt identity is Company + operation + exact key. All writers,
+    // reads and closures must share this transaction-owned lock, including other actors.
+    internal static async Task<bool> LockAcceptanceKeyAsync(DbTransaction tx,byte[] owner,byte[] key,CancellationToken ct)
+    {
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(owner); hash.AppendData(key);
+        await using var command=tx.Connection!.CreateCommand(); command.Transaction=tx;
+        command.CommandText="DECLARE @result int; EXEC @result = sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=0; SELECT @result;";
+        var parameter=command.CreateParameter(); parameter.ParameterName="@resource"; parameter.Value="CustomerOrderAcceptance:"+Convert.ToHexString(hash.GetHashAndReset()); command.Parameters.Add(parameter);
+        var result=(int)(await command.ExecuteScalarAsync(ct) ?? -999);
+        if(result>=0) return true;
+        if(result==-1) return false;
+        ct.ThrowIfCancellationRequested(); throw new InvalidOperationException("Acceptance command lock unavailable.");
+    }
+    private async Task<SqlMaintenanceResult?> ReadAcceptanceReplayAsync(byte[] owner,byte[] key,byte[] keyHash,byte[] keyBytes,byte[] requestBytes,ActorId actor,CancellationToken ct)
     {
         var prior=await db.AcceptanceRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==keyHash,ct);
         if(prior is null) return null;
-        if(!prior.KeyBytes.SequenceEqual(keyBytes) || !prior.RequestBytes.SequenceEqual(requestBytes)) return new(SqlMaintenanceStatus.IdempotencyConflict);
-        if(!prior.OrderId.SequenceEqual(key) || prior.ResultVersion is not {Length:8}) return new(SqlMaintenanceStatus.UnknownOutcome);
-        var header=await db.Headers.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Id==key,ct);
+        if(prior.ResultVersion is not {Length:8}) return new(SqlMaintenanceStatus.UnknownOutcome);
+        var original=prior.OrderId;
+        var header=await db.Headers.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Id==original,ct);
         if(header is null) return new(SqlMaintenanceStatus.UnknownOutcome);
-        var lines=await db.Lines.AsNoTracking().Where(x=>x.OrderId==key).OrderBy(x=>x.Position).ToArrayAsync(ct);
-        var facts=await db.Facts.AsNoTracking().Where(x=>x.OrderId==key).ToArrayAsync(ct);
+        var lines=await db.Lines.AsNoTracking().Where(x=>x.OrderId==original).OrderBy(x=>x.Position).ToArrayAsync(ct);
+        var facts=await db.Facts.AsNoTracking().Where(x=>x.OrderId==original).ToArrayAsync(ct);
         var restored=CustomerOrderReadMaterialMapper.Restore(SqlCustomerOrderReader.RestoreMaterial(header,lines,facts));
-        if(restored.Order.State!=CustomerOrderState.Accepted || restored.Order.Acceptance is null) return new(SqlMaintenanceStatus.UnknownOutcome);
+        if(restored.Order.State!=CustomerOrderState.Accepted || restored.Order.Acceptance?.Actor!=actor) return new(SqlMaintenanceStatus.UnknownOutcome);
+        if(!prior.KeyBytes.SequenceEqual(keyBytes) || !prior.RequestBytes.SequenceEqual(requestBytes) || !original.SequenceEqual(key)) return new(SqlMaintenanceStatus.IdempotencyConflict);
         return new(SqlMaintenanceStatus.Replayed,restored.Order,new(Convert.ToBase64String(prior.ResultVersion)));
     }
     // Versioned exact UTF-16 code-unit encoding avoids culture-dependent request matching.

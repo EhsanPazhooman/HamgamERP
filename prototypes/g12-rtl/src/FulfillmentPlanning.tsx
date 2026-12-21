@@ -1,3 +1,4 @@
+import {BusinessTime} from './BusinessTime';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {BusinessQuantity} from './BusinessQuantity';
 import {optionalRead} from './CustomerOrderAcceptance';
@@ -103,7 +104,8 @@ export function FulfillmentPlanning({send,scope,active,initialId,entry,canBrowse
 }) {
   const workflow=useWorkflow();
   const [selection,setSelection]=useState<{entry:number;id:string|null}>();
-  const id=selection?.entry===entry?selection.id ?? undefined:initialId;
+  const [pending,setPending]=useState<PendingRecord|null>(null);
+  const id=pending?.target ?? (selection?.entry===entry?selection.id ?? undefined:initialId);
   const [revision,setRevision]=useState(0);
   const {order,evidence:names,busy:orderBusy,error:orderError}=useSalesOrderPricing(send,scope.companyId,active?id:undefined,revision);
   const [read,setRead]=useState<{order:Order;evidence:Evidence}|null>(null);
@@ -115,7 +117,6 @@ export function FulfillmentPlanning({send,scope,active,initialId,entry,canBrowse
   const [warehouseName,setWarehouseName]=useState<Warehouse|null>(null);
   const [message,setMessage]=useState('');
   const [busy,setBusy]=useState(false);
-  const [pending,setPending]=useState<PendingRecord|null>(null);
   const [unresolved,setUnresolved]=useState(false);
   const [recoveryReview,setRecoveryReview]=useState<'close'|PlanEvidence|null>(null);
   const lock=useRef(false);
@@ -158,7 +159,7 @@ export function FulfillmentPlanning({send,scope,active,initialId,entry,canBrowse
   const activeInputs=inputs?.id===id?inputs?.amounts:undefined;
   const warehouseValid=!!warehouse && isWarehouse(warehouse,scope.companyId);
   const canPlan=order?.facts.state==='Committed' && !!order.facts.commitment;
-  const blocked=!!id && (isOperationBlocked(scope,'FulfillmentPlan',id) || !!workflow?.uncertain && workflow.uncertain!=='registry');
+  const blocked=!!id && (workflow?.blocks?.('FulfillmentPlan',id,{customerOrderId:order?order.facts.source?.id ?? null:undefined}) ?? isOperationBlocked(scope,'FulfillmentPlan',id,{customerOrderId:order?order.facts.source?.id ?? null:undefined}));
   const locked=disabled || busy || !!pending || !!review;
   const proposals:Proposal[]=[];
   const errors=new Map<string,string>();
@@ -305,12 +306,12 @@ export function FulfillmentPlanning({send,scope,active,initialId,entry,canBrowse
       if(current.state!=='ready' || review.lines.some(line=>current.lines.get(line.lineId)?.unallocated!==line.capacity)){
         setMessage('ظرفیت یا نسخهٔ سفارش تغییر کرده یا در دسترس نیست. اطلاعات جاری را دوباره بازبینی کنید.');refresh();return;
       }
-      if(isOperationBlocked(scope,'FulfillmentPlan',review.order.ref.id))throw Error();
+      if((workflow?.blocks?.('FulfillmentPlan',review.order.ref.id,{customerOrderId:review.order.facts.source?.id ?? null}) ?? isOperationBlocked(scope,'FulfillmentPlan',review.order.ref.id,{customerOrderId:review.order.facts.source?.id ?? null})))throw Error();
       const original:PlanEvidence={source:review.order.ref.id,version:review.order.version,warehouse:review.warehouse.reference.id,
         lines:review.lines.map(line=>({id:crypto.randomUUID(),source:line.lineId,amount:line.amount,uom:line.uom})),
         destinationContext:null,destinationAddress:null};
       const key=crypto.randomUUID();
-      saved=registerPending({...scope,operation:'FulfillmentPlan',target:original.source,key,expectedVersion:original.version,
+      saved=registerPending({...scope,operation:'FulfillmentPlan',target:original.source,key,expectedVersion:original.version,customerOrderId:review.order.facts.source?.id ?? null,businessNumber:review.order.facts.businessNumber,
         submittedAt:new Date().toISOString(),contextIdentity:await planFingerprint(original),planRequest:JSON.stringify(original)});
       setPending(saved);workflow?.setUncertain('plan');setReview(null);
       await submit(saved,original);
@@ -393,6 +394,7 @@ export function FulfillmentPlanning({send,scope,active,initialId,entry,canBrowse
       {!review && <button type="button" className="button" disabled={!ready} onClick={()=>order && warehouse && setReview({order,warehouse,lines:proposals})}>بازبینی برنامه‌ریزی اجرا</button>}
       {busy && <p role="status">در حال بررسی درخواست…</p>}
       {pending && !busy && <div>
+      <p>هدف درخواست اصلی: <bdi>{pending.businessNumber ?? order?.facts.businessNumber ?? pending.target}</bdi> · زمان ثبت درخواست اصلی: <BusinessTime value={pending.submittedAt}/></p>
         <p>تا روشن‌شدن نتیجهٔ درخواست قبلی، ثبت برنامهٔ تازه برای این سفارش متوقف است.</p>
         <button id="fulfillment-plan-recovery" type="button" onClick={()=>void recover()}>بازیابی نتیجهٔ برنامه‌ریزی اجرا</button>
         {unresolved && allowed && !recoveryReview && <>

@@ -575,6 +575,8 @@ Sales Actor Open Customer Order را ویرایش می‌کند.
 - Given Accepted Order When material edit درخواست شود Then reject شود.
 
 #### FSPEC-SALES-003 — Customer Order Acceptance
+
+**Approved technical recovery binding (BUG-003).** The original acceptance decision and its receipt remain atomic. Same-key recovery preserves the original target, version, actor scope and request. An explicit, authorized unused-key closure is a technical fence against execution. It records no acceptance decision and makes no lifecycle change. [Decision](../decisions/BUG-003-Command-Recovery-and-Scoped-Blocking.md).
 **Status:** Confirmed for v0.1  
 **Domain:** Sales / Customer Order Decision  
 **Primary Actor(s):** Sales Actor  

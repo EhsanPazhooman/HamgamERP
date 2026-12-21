@@ -22,12 +22,23 @@ test('checkpoint delivery OpenAPI describes the implemented routes and distingui
   }
   const operations=checkpoint.paths;
   const base='/candidate/checkpoint/fulfillments/{id}';
-  assert.equal(Object.keys(operations).length,8);
+  assert.equal(Object.keys(operations).length,10);
+  assert.equal(operations['/candidate/delivery-documents'].get.parameters.find(x=>x.name==='limit').schema.maximum,25);
+  assert.equal(operations['/candidate/delivery-documents/by-number'].get.parameters[0].name,'number');
   assert.deepEqual(operations[base+'/delivery-review'].post.requestBody.content['application/json'].schema.required,
     ['expectedVersion','receiver','occurredAt']);
   const resolved=operations[base+'/close-delivery-key'].post.responses['200'].content['application/json'].schema.oneOf;
   assert.deepEqual(resolved[1].properties.code.enum,['NotApplied']);
   assert.ok(resolved[0].allOf[1].required.includes('originalRequest'));
+});
+test('checkpoint acceptance binding preserves exact request and terminal closure semantics',async()=>{
+  const contract=await SwaggerParser.validate(fileURLToPath(new URL('../contract/checkpoint-acceptance.openapi.yaml',import.meta.url)));
+  const host=await readFile(new URL('../../../src/Host/Hamgam.ApiHost/Program.cs',import.meta.url),'utf8');
+  for(const [path,item] of Object.entries(contract.paths)){
+    assert.ok(host.includes(`MapPost("${path}"`));
+    assert.deepEqual(item.post.requestBody.content['application/json'].schema.required,['expectedVersion','idempotencyKey']);
+    assert.ok(item.post.responses['409'].content['application/json'].schema.properties.code.enum.includes('NotApplied'));
+  }
 });
 function valid(schema,value){
   if(schema.$ref) return valid(resolve(schema.$ref.split('/').at(-1)),value);

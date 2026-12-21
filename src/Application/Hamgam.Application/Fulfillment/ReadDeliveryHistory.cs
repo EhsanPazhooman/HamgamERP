@@ -32,7 +32,7 @@ public sealed class ReadDeliveryHistory(IEffectiveContextAccessor? contexts, IDe
     public ValueTask<DeliveryHistoryResult> ByDocumentAsync(DeliveryDocumentId? id, CancellationToken ct = default) =>
         ReadAsync(id is null ? null : (company, token) => reader!.ByDocumentAsync(company, id, token), facts => facts.Document.Id == id, ct);
     public ValueTask<DeliveryHistoryResult> ByNumberAsync(DeliveryDocumentNumber? number, CancellationToken ct = default) =>
-        ReadAsync(number is null ? null : (company, token) => reader!.ByNumberAsync(company, number, token), _ => true, ct);
+        ReadAsync(number is null ? null : (company, token) => reader!.ByNumberAsync(company, number, token), facts => facts.Document.Number == number, ct);
     private async ValueTask<DeliveryHistoryResult> ReadAsync(Func<CompanyId, CancellationToken, ValueTask<DeliveryHistoryFacts?>>? lookup,
         Func<DeliveryHistoryFacts, bool> matches, CancellationToken ct)
     {

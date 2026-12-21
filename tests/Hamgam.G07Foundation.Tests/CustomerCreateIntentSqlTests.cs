@@ -10,8 +10,33 @@ using Hamgam.Sales.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
-public sealed class CustomerCreateIntentSqlTests
+public sealed class CustomerCreateIntentSqlTests : IAsyncLifetime
 {
+    private readonly string catalog="HamgamBug001_"+Guid.NewGuid().ToString("N");
+    private DbContextOptions<SalesOrderPersistenceContext>? isolatedOptions;
+    private DbContextOptions<SalesOrderPersistenceContext> Options => isolatedOptions ?? throw new InvalidOperationException("Isolated SQL test database is not configured.");
+
+    public async ValueTask InitializeAsync()
+    {
+        if(Environment.GetEnvironmentVariable("HAMGAM_BUG001_SQL_TEST")!="1")return;
+        var connection=$"Server=DESKTOP-6BCK795;Database={catalog};Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
+        isolatedOptions=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection,x=>x.MigrationsHistoryTable("__EFMigrationsHistory","sales")).Options;
+        await using var db=new SalesOrderPersistenceContext(Options);
+        await db.Database.MigrateAsync(Xunit.TestContext.Current.CancellationToken);
+        await db.Database.OpenConnectionAsync(Xunit.TestContext.Current.CancellationToken);
+        await using var command=db.Database.GetDbConnection().CreateCommand();
+        command.CommandText="SELECT DB_NAME()";
+        Assert.Equal(catalog,Convert.ToString(await command.ExecuteScalarAsync(Xunit.TestContext.Current.CancellationToken)));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if(isolatedOptions is null)return;
+        await using var db=new SalesOrderPersistenceContext(Options);
+        Assert.Equal(catalog,db.Database.GetDbConnection().Database);
+        await db.Database.EnsureDeletedAsync(CancellationToken.None);
+    }
+
     private sealed class TestAuthority(Guid current) : ICustomerCreateEnvironmentAuthority { public Task<bool> IsCurrentAsync(Guid candidate,CancellationToken ct) => Task.FromResult(candidate == current); }
     private sealed record TestContext(ActorId Actor,CompanyId Company) : IEffectiveContext;
     private sealed class TestAccess(IEffectiveContext context) : IEffectiveContextAccessor { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct)=>ValueTask.FromResult<IEffectiveContext?>(context); }
@@ -23,12 +48,11 @@ public sealed class CustomerCreateIntentSqlTests
     {
         if(Environment.GetEnvironmentVariable("HAMGAM_BUG001_SQL_TEST")!="1")Assert.Skip("Explicit SQL test opt-in is required.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));var ct=timeout.Token;
-        const string connection="Server=DESKTOP-6BCK795;Database=HamgamERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
-        var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options;var suffix=Guid.NewGuid().ToString("N");
+        var options=Options;var suffix=Guid.NewGuid().ToString("N");
         var company=new CompanyId("BUG001-TEST-"+suffix);var cb=InternalIdentityKeyV1.Encode(company.Value);var actor=new ActorId("BUG001-ACTOR-"+suffix);var ab=InternalIdentityKeyV1.Encode(actor.Value);var key="BUG001-TEST-"+suffix;var environment=Guid.NewGuid();var relationship=new CustomerRelationshipReference("relationship");
         using var buffer=new MemoryStream();using(var w=new BinaryWriter(buffer,System.Text.Encoding.UTF8,true)){w.Write(key.Length);foreach(var c in key)w.Write((ushort)c);}var kb=buffer.ToArray();var hash=SHA256.HashData(kb);
         await using var setup=new SalesOrderPersistenceContext(options);await setup.Database.OpenConnectionAsync(ct);
-        await using(var cmd=setup.Database.GetDbConnection().CreateCommand()){cmd.CommandText="SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'HamgamERP' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
+        await using(var cmd=setup.Database.GetDbConnection().CreateCommand()){cmd.CommandText=$"SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'{catalog}' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
         try {
             Assert.Equal(AtomicOrderCreateStatus.Prepared,await new SqlCustomerOrderCreator(setup,new TestAuthority(environment)).PrepareGuardedAsync(company,actor,relationship,[],key,environment,ct));
             await using var winner=new SalesOrderPersistenceContext(options);await using var winnerTx=await winner.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
@@ -62,12 +86,11 @@ public sealed class CustomerCreateIntentSqlTests
     {
         if(Environment.GetEnvironmentVariable("HAMGAM_BUG001_SQL_TEST")!="1")Assert.Skip("Explicit SQL test opt-in is required.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));var ct=timeout.Token;
-        const string connection="Server=DESKTOP-6BCK795;Database=HamgamERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
-        var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options;var suffix=Guid.NewGuid().ToString("N");
+        var options=Options;var suffix=Guid.NewGuid().ToString("N");
         var company=new CompanyId("BUG001-TEST-"+suffix);var cb=InternalIdentityKeyV1.Encode(company.Value);var actor=new ActorId("BUG001-ACTOR-"+suffix);var key="BUG001-TEST-"+suffix;var environment=Guid.NewGuid();
         using var buffer=new MemoryStream();using(var w=new BinaryWriter(buffer,System.Text.Encoding.UTF8,true)){w.Write(key.Length);foreach(var c in key)w.Write((ushort)c);}var kb=buffer.ToArray();var hash=SHA256.HashData(kb);
         await using var db=new SalesOrderPersistenceContext(options);await db.Database.OpenConnectionAsync(ct);
-        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText="SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'HamgamERP' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
+        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText=$"SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'{catalog}' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
         try {
             var writer=new SqlCustomerOrderCreator(db,new TestAuthority(environment));var context=new TestAccess(new TestContext(actor,company));
             Assert.Equal(AtomicOrderCreateStatus.Prepared,await writer.PrepareGuardedAsync(company,actor,new("relationship"),[],key,environment,ct));
@@ -85,10 +108,9 @@ public sealed class CustomerCreateIntentSqlTests
     {
         if(Environment.GetEnvironmentVariable("HAMGAM_BUG001_SQL_TEST")!="1")Assert.Skip("Explicit SQL test opt-in is required.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));var ct=timeout.Token;
-        const string connection="Server=DESKTOP-6BCK795;Database=HamgamERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
-        var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options;var generation=Guid.NewGuid();var actor=InternalIdentityKeyV1.Encode("BUG001-TEST-"+Guid.NewGuid().ToString("N"));
+        var options=Options;var generation=Guid.NewGuid();var actor=InternalIdentityKeyV1.Encode("BUG001-TEST-"+Guid.NewGuid().ToString("N"));
         await using var db=new SalesOrderPersistenceContext(options);await db.Database.OpenConnectionAsync(ct);
-        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText="SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'HamgamERP' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
+        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText=$"SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'{catalog}' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
         try {
             Assert.False(await db.CustomerCreateEnvironments.AsNoTracking().AnyAsync(ct));
             db.CustomerCreateEnvironments.Add(new(){Id=1,Generation=generation,Active=true,UpdatedAt=DateTimeOffset.UtcNow,UpdatedBy=actor});await db.SaveChangesAsync(ct);db.ChangeTracker.Clear();
@@ -113,10 +135,9 @@ public sealed class CustomerCreateIntentSqlTests
     {
         if (Environment.GetEnvironmentVariable("HAMGAM_BUG001_SQL_TEST") != "1") Assert.Skip("Explicit SQL test opt-in is required.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));var ct=timeout.Token;
-        const string connection="Server=DESKTOP-6BCK795;Database=HamgamERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
-        var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options;
+        var options=Options;
         await using var db=new SalesOrderPersistenceContext(options);await db.Database.OpenConnectionAsync(ct);
-        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText="SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'HamgamERP' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
+        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText=$"SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'{catalog}' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
         var generation=Guid.NewGuid();
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         Assert.False(await db.CustomerCreateEnvironments.AnyAsync(ct));
@@ -146,12 +167,11 @@ public sealed class CustomerCreateIntentSqlTests
     {
         if (Environment.GetEnvironmentVariable("HAMGAM_BUG001_SQL_TEST") != "1") Assert.Skip("Explicit SQL test opt-in is required.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));var ct=timeout.Token;
-        const string connection="Server=DESKTOP-6BCK795;Database=HamgamERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
-        var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options;var suffix=Guid.NewGuid().ToString("N");
+        var options=Options;var suffix=Guid.NewGuid().ToString("N");
         var company=new CompanyId("BUG001-TEST-"+suffix);var cb=InternalIdentityKeyV1.Encode(company.Value);var actor=new ActorId("BUG001-ACTOR-"+suffix);var ab=InternalIdentityKeyV1.Encode(actor.Value);var key="BUG001-TEST-"+suffix;var env=Guid.NewGuid();var relationship=new CustomerRelationshipReference("relationship");
         using var buffer=new MemoryStream();using(var writer=new BinaryWriter(buffer,System.Text.Encoding.UTF8,true)){writer.Write(key.Length);foreach(var c in key)writer.Write((ushort)c);}var kb=buffer.ToArray();var hash=SHA256.HashData(kb);
         await using var db=new SalesOrderPersistenceContext(options);await db.Database.OpenConnectionAsync(ct);
-        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText="SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'HamgamERP' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
+        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText=$"SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'{catalog}' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
         try {
             await using(var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct)){
                 Assert.True(await new CustomerCreateIntentStore(db).PrepareAsync(new(){Company=cb,KeyHash=hash,KeyBytes=kb,Actor=ab,EnvironmentId=env,Generation=0,State=0,BindingVersion=1,RequestBytes=SqlCustomerOrderCreator.EncodeRequest(relationship,[]),CreatedAt=DateTimeOffset.UtcNow},ct));await tx.CommitAsync(ct);
@@ -172,13 +192,12 @@ public sealed class CustomerCreateIntentSqlTests
     {
         if (Environment.GetEnvironmentVariable("HAMGAM_BUG001_SQL_TEST") != "1") Assert.Skip("Explicit SQL test opt-in is required.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));var ct=timeout.Token;
-        const string connection="Server=DESKTOP-6BCK795;Database=HamgamERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
-        var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options;
+        var options=Options;
         var suffix=Guid.NewGuid().ToString("N");var company=new CompanyId("BUG001-TEST-"+suffix);var cb=InternalIdentityKeyV1.Encode(company.Value);
         var key="BUG001-TEST-"+suffix;var actor=new ActorId("BUG001-ACTOR-"+suffix);var ab=InternalIdentityKeyV1.Encode(actor.Value);var env=Guid.NewGuid();var relationship=new CustomerRelationshipReference("relationship");
         using var buffer=new MemoryStream();using(var writer=new BinaryWriter(buffer,System.Text.Encoding.UTF8,true)){writer.Write(key.Length);foreach(var c in key)writer.Write((ushort)c);}var kb=buffer.ToArray();var hash=SHA256.HashData(kb);
         await using var db=new SalesOrderPersistenceContext(options);await db.Database.OpenConnectionAsync(ct);
-        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText="SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'HamgamERP' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
+        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText=$"SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'{catalog}' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
         try {
             var prepare=new SqlCustomerOrderCreator(db,new TestAuthority(env));
             Assert.Equal(AtomicOrderCreateStatus.Prepared,await prepare.PrepareGuardedAsync(company,actor,relationship,[],key,env,ct));
@@ -216,12 +235,11 @@ public sealed class CustomerCreateIntentSqlTests
     {
         if (Environment.GetEnvironmentVariable("HAMGAM_BUG001_SQL_TEST") != "1") Assert.Skip("Explicit SQL test opt-in is required.");
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));var ct=timeout.Token;
-        const string connection="Server=DESKTOP-6BCK795;Database=HamgamERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
-        var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options;
+        var options=Options;
         var suffix=Guid.NewGuid().ToString("N");var cb=InternalIdentityKeyV1.Encode("BUG001-TEST-"+suffix);var key=System.Text.Encoding.UTF8.GetBytes("BUG001-TEST-"+suffix);var hash=SHA256.HashData(key);var actor=InternalIdentityKeyV1.Encode("BUG001-ACTOR-"+suffix);var environment=Guid.NewGuid();
         CustomerCreateIntentRow Row()=>new(){Company=cb,KeyHash=hash,KeyBytes=key,Actor=actor,EnvironmentId=environment,Generation=0,State=0,BindingVersion=1,RequestBytes=[1,2,3],CreatedAt=DateTimeOffset.UtcNow};
         await using var db=new SalesOrderPersistenceContext(options);await db.Database.OpenConnectionAsync(ct);
-        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText="SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'HamgamERP' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
+        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText=$"SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'{catalog}' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
         try {
             await using var first=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
             Assert.True(await new CustomerCreateIntentStore(db).PrepareAsync(Row(),ct));
@@ -237,13 +255,12 @@ public sealed class CustomerCreateIntentSqlTests
     {
         if (Environment.GetEnvironmentVariable("HAMGAM_BUG001_SQL_TEST") != "1") Assert.Skip("Explicit SQL test opt-in is required.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var ct=timeout.Token;
-        const string connection="Server=DESKTOP-6BCK795;Database=HamgamERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
-        var options=new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options;
+        var options=Options;
         var suffix=Guid.NewGuid().ToString("N");var company=new CompanyId("BUG001-TEST-"+suffix);var cb=InternalIdentityKeyV1.Encode(company.Value);
         var key="BUG001-TEST-"+suffix;var actor=new ActorId("BUG001-ACTOR-"+suffix);var ab=InternalIdentityKeyV1.Encode(actor.Value);
         using var buffer=new MemoryStream();using(var writer=new BinaryWriter(buffer,System.Text.Encoding.UTF8,true)){writer.Write(key.Length);foreach(var c in key)writer.Write((ushort)c);}var kb=buffer.ToArray();var hash=SHA256.HashData(kb);
         await using var db=new SalesOrderPersistenceContext(options);await db.Database.OpenConnectionAsync(ct);
-        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText="SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'HamgamERP' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
+        await using(var cmd=db.Database.GetDbConnection().CreateCommand()){cmd.CommandText=$"SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'{catalog}' THEN 1 ELSE 0 END";Assert.Equal(1,Convert.ToInt32(await cmd.ExecuteScalarAsync(ct)));}
         try {
             var created=await new SqlCustomerOrderCreator(db).CreateWithActorAsync(company,new("BUG001-ORDER-"+suffix),new("relationship"),[],key,_=>Task.FromResult(true),actor,ct);
             Assert.Equal(AtomicOrderCreateStatus.Created,created.Status);
@@ -272,8 +289,7 @@ public sealed class CustomerCreateIntentSqlTests
         if (Environment.GetEnvironmentVariable("HAMGAM_BUG001_SQL_TEST") != "1") Assert.Skip("Explicit SQL test opt-in is required.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
-        const string connection = "Server=DESKTOP-6BCK795;Database=HamgamERP;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
-        var options = new DbContextOptionsBuilder<SalesOrderPersistenceContext>().UseSqlServer(connection).Options;
+        var options=Options;
         var suffix = Guid.NewGuid().ToString("N");
         var company = new CompanyId("BUG001-TEST-" + suffix);
         var companyBytes = InternalIdentityKeyV1.Encode(company.Value);
@@ -287,7 +303,7 @@ public sealed class CustomerCreateIntentSqlTests
         await db.Database.OpenConnectionAsync(ct);
         await using (var command = db.Database.GetDbConnection().CreateCommand())
         {
-            command.CommandText = "SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'HamgamERP' THEN 1 ELSE 0 END";
+            command.CommandText = $"SELECT CASE WHEN @@SERVERNAME=N'DESKTOP-6BCK795' AND DB_NAME()=N'{catalog}' THEN 1 ELSE 0 END";
             Assert.Equal(1, Convert.ToInt32(await command.ExecuteScalarAsync(ct)));
         }
         try

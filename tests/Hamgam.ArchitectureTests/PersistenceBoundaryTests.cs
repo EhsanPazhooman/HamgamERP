@@ -44,7 +44,9 @@ public sealed class PersistenceBoundaryTests
                 Assert.DoesNotContain(forbidden, source);
             Assert.DoesNotMatch("\\.Map(?:Get|Post|Put|Delete|Patch)\\((?!\\s*\"/candidate/)",source);
         }
-        foreach (var path in new[] { "delivery-fulfillments", "delivery-workspace", "delivery-review", "delivery", "recover-delivery", "recover-delivery-key", "close-delivery-key", "delivery-documents/{id}" })
+        foreach (var path in new[] { "delivery-fulfillments", "delivery-workspace", "delivery-review", "delivery", "recover-delivery", "recover-delivery-key", "close-delivery-key", "delivery-documents", "delivery-documents/by-number", "delivery-documents/{id}" })
+            Assert.Matches("/" + System.Text.RegularExpressions.Regex.Escape(path) + "\"[^;]*AuthenticatedCommand\\(", startup);
+        foreach (var path in new[] { "customer-orders/{id}/accept", "customer-orders/{id}/recover-acceptance", "customer-orders/{id}/close-acceptance-key" })
             Assert.Matches("/" + System.Text.RegularExpressions.Regex.Escape(path) + "\"[^;]*AuthenticatedCommand\\(", startup);
     }
 

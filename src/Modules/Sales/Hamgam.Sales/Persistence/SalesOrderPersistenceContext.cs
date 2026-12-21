@@ -16,6 +16,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
     internal DbSet<CustomerCreateIntentRow> CustomerCreateIntents => Set<CustomerCreateIntentRow>();
     internal DbSet<CustomerCreateEnvironmentRow> CustomerCreateEnvironments => Set<CustomerCreateEnvironmentRow>();
     internal DbSet<SalesAcceptanceRequest> AcceptanceRequests => Set<SalesAcceptanceRequest>();
+    internal DbSet<ClosedAcceptanceKey> ClosedAcceptanceKeys => Set<ClosedAcceptanceKey>();
     internal DbSet<SalesMaterialRequest> MaterialRequests => Set<SalesMaterialRequest>();
     internal DbSet<SalesOrderFact> Facts => Set<SalesOrderFact>();
     internal DbSet<SalesDraftHeader> DraftHeaders => Set<SalesDraftHeader>();
@@ -88,6 +89,16 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         ar.Property(x => x.KeyBytes).HasColumnType("varbinary(max)").IsRequired(); ar.Property(x => x.RequestBytes).HasColumnType("varbinary(max)").IsRequired();
         ar.Property(x => x.OrderId).HasColumnType("varbinary(258)").IsRequired(); ar.Property(x => x.ResultVersion).HasColumnType("binary(8)").IsRequired();
         ar.HasOne<SalesOrderHeader>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
+        var closedAcceptance = model.Entity<ClosedAcceptanceKey>();
+        closedAcceptance.ToTable("ClosedCustomerOrderAcceptanceKeys");
+        closedAcceptance.HasKey(x => new { x.Company, x.KeyHash });
+        closedAcceptance.Property(x => x.Company).HasColumnType("varbinary(258)");
+        closedAcceptance.Property(x => x.KeyHash).HasColumnType("binary(32)");
+        closedAcceptance.Property(x => x.KeyBytes).HasColumnType("varbinary(max)").IsRequired();
+        closedAcceptance.Property(x => x.RequestBytes).HasColumnType("varbinary(max)").IsRequired();
+        closedAcceptance.Property(x => x.OrderId).HasColumnType("varbinary(258)").IsRequired();
+        closedAcceptance.Property(x => x.Actor).HasColumnType("varbinary(258)").IsRequired();
+        closedAcceptance.HasOne<SalesOrderHeader>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
         var mr=model.Entity<SalesMaterialRequest>();
         mr.ToTable("SalesMaterialRequests"); mr.HasKey(x=>new { x.Company,x.Action,x.KeyHash });
         mr.Property(x=>x.Company).HasColumnType("varbinary(258)"); mr.Property(x=>x.KeyHash).HasColumnType("binary(32)");
@@ -177,6 +188,7 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         if (ChangeTracker.Entries<SalesOrderFact>().Any(e => e.State is EntityState.Modified or EntityState.Deleted) ||
             ChangeTracker.Entries<SalesCreateRequest>().Any(e => e.State is EntityState.Modified or EntityState.Deleted) ||
             ChangeTracker.Entries<SalesAcceptanceRequest>().Any(e => e.State is EntityState.Modified or EntityState.Deleted) ||
+            ChangeTracker.Entries<ClosedAcceptanceKey>().Any(e => e.State is EntityState.Modified or EntityState.Deleted) ||
             ChangeTracker.Entries<SalesMaterialRequest>().Any(e => e.State is EntityState.Modified or EntityState.Deleted) ||
             ChangeTracker.Entries<SalesOrderHeader>().Any(e => e.State == EntityState.Deleted ||
                 (e.State == EntityState.Modified && (e.Property(x => x.Company).IsModified || e.Property(x => x.NumberSequence).IsModified))))
@@ -219,6 +231,7 @@ internal sealed class SalesCreateRequest { public byte[] Company { get; set; } =
 internal sealed class CustomerCreateIntentRow { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] Actor { get; set; } = []; public byte[]? RequestBytes { get; set; } public int? BindingVersion { get; set; } public Guid EnvironmentId { get; set; } public long Generation { get; set; } public int State { get; set; } public DateTimeOffset CreatedAt { get; set; } public DateTimeOffset? ReconciledAt { get; set; } public byte[]? ReconciledBy { get; set; } }
 internal sealed class CustomerCreateEnvironmentRow { public int Id { get; set; } public Guid Generation { get; set; } public bool Active { get; set; } public DateTimeOffset UpdatedAt { get; set; } public byte[] UpdatedBy { get; set; } = []; }
 internal sealed class SalesAcceptanceRequest { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] OrderId { get; set; } = []; public byte[] ResultVersion { get; set; } = []; public DateTimeOffset CommittedAt { get; set; } }
+internal sealed class ClosedAcceptanceKey { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] OrderId { get; set; } = []; public byte[] Actor { get; set; } = []; public DateTimeOffset ClosedAt { get; set; } }
 internal sealed class SalesMaterialRequest { public byte[] Company { get; set; } = []; public int Action { get; set; } public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] Outcome { get; set; } = []; public string ResultVersion { get; set; } = ""; public DateTimeOffset CommittedAt { get; set; } public byte[]? Actor { get; set; } }
 internal sealed class SalesOrderFact { public long Id { get; set; } public byte[] OrderId { get; set; } = []; public int State { get; set; } public byte[] Actor { get; set; } = []; public DateTimeOffset At { get; set; } public string? Reason { get; set; } }
 internal sealed class SalesDraftHeader { public byte[] Id { get; set; } = []; public byte[] Company { get; set; } = []; public string Number { get; set; } = ""; public byte[] NumberKeyHash { get; set; } = []; public int SourceKind { get; set; } public byte[]? SourceOrder { get; set; } public byte[] Relationship { get; set; } = []; public int State { get; set; } public byte[] Version { get; set; } = []; }

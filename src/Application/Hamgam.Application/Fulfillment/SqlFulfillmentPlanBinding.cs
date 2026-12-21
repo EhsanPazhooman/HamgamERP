@@ -195,7 +195,7 @@ public sealed class SqlFulfillmentPlanBinding(SqlFulfillmentPlanStore store,IFul
     public async ValueTask<DeliveryHistoryFacts?> ByFulfillmentAsync(CompanyId c,FulfillmentId id,CancellationToken ct) => History(await store.FindDeliveryForFulfillmentAsync(c,id,ct));
     public async ValueTask<DeliveryHistoryFacts?> ByDeliveryAsync(CompanyId c,DeliveryId id,CancellationToken ct) => History(await store.FindDeliveryAsync(c,id.Value,false,ct));
     public async ValueTask<DeliveryHistoryFacts?> ByDocumentAsync(CompanyId c,DeliveryDocumentId id,CancellationToken ct) => History(await store.FindDeliveryAsync(c,id.Value,true,ct));
-    public ValueTask<DeliveryHistoryFacts?> ByNumberAsync(CompanyId c,DeliveryDocumentNumber number,CancellationToken ct) => throw new NotSupportedException("Delivery Document number matching is not approved.");
+    public async ValueTask<DeliveryHistoryFacts?> ByNumberAsync(CompanyId c,DeliveryDocumentNumber number,CancellationToken ct) => History(await store.FindDeliveryByNumberAsync(c,number,ct));
     private static DeliveryHistoryFacts? History(SqlDeliveryMaterial? material)=>material is null ? null : new(material.Delivery,material.Document);
     public async ValueTask<PlanFulfillmentResult> ExecuteAsync(CompanyId company,ActorId actor,SalesOrderId source,SalesOrderVersion expectedSourceVersion,
         Func<SalesOrderDraft,PlanAllocation,CancellationToken,ValueTask<PlanFulfillmentResult>> decide,CancellationToken ct)

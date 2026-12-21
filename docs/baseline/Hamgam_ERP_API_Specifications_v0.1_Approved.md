@@ -344,6 +344,8 @@ These are **shape examples**: the final transport binding must specify canonical
 
 The checkpoint workspace adds scoped selection, a FUL-11 workspace read, advisory FUL-10 preview, and explicit unused-key closure. Closure shares the writer's command lock and establishes `NotApplied` only after a durable Fulfillment-owned record. A committed result always takes precedence. [Endpoint and migration details](../decisions/FUL-10-Successful-Delivery-Workspace.md)
 
+UI-019 binds DOC-01 to the authenticated Fulfillment-owned `GET /candidate/delivery-documents` (literal ordinal prefix `q`, `cursor`, `limit` 1–25) and `GET /candidate/delivery-documents/by-number?number=...` (trimmed ordinal equality with full stored-value confirmation). Both use the existing document-read grant and effective Company. The exact lookup returns the same historical result as `GET /candidate/delivery-documents/{id}`. Selection returns bounded typed document references and stored business numbers. [Approved UI-019 binding](../decisions/UI-019-Delivery-Document-Workspace.md) and [checkpoint OpenAPI](../../prototypes/g12-rtl/contract/checkpoint-delivery.openapi.yaml).
+
 ### 9.4 Termination, Cancellation and Closure
 
 - `SAL-13` can terminate only currently **terminable** Good quantity not bound to open Fulfillments; reason required. Does not release Stock, deliver or auto-close.
@@ -772,6 +774,8 @@ All seven items are **refinement or follow-on design gates**, not permission to 
 - **Deferred Implications:** field path format.
 
 #### API-D024 — Retry & Uncertain Outcome
+
+**SAL-04 checkpoint binding (BUG-003).** `POST /candidate/checkpoint/customer-orders/{id}/accept`, `/recover-acceptance`, and `/close-acceptance-key` use the original `{expectedVersion,idempotencyKey}` request under current acceptance authorization and trusted Company/Actor scope. Exact retry may perform acceptance. Lookup only retrieves evidence. Explicit closure is transactionally fenced with acceptance execution and replays committed results first. A committed closure returns `409 NotApplied`; `409 InProgress` and `IdempotencyConflict` are non-terminal, `503 UnknownOutcome` denotes inconclusive evidence, and `503 RecoveryUnavailable` denotes technical recovery failure. See [BUG-003](../decisions/BUG-003-Command-Recovery-and-Scoped-Blocking.md).
 
 **FUL-01 checkpoint binding (BUG-002-B).** Both `POST /candidate/checkpoint/sales-orders/{id}/recover-fulfillment-key` and `POST /candidate/checkpoint/sales-orders/{id}/close-unused-fulfillment-key` take `{"idempotencyKey":"..."}`. The latter requires explicit confirmation, an owned Sales Order and planning authorization. Neither endpoint can create a Fulfillment.
 

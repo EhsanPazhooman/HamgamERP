@@ -35,7 +35,7 @@ public sealed class SqlCustomerOrderAcceptanceAdapter(SqlCustomerOrderMaintenanc
         var context=await contexts.GetAsync(ct);
         if(context?.Actor is null || context.Company!=company) return new(CustomerOrderActionCode.ContextUnavailable);
         var actor=context.Actor; CustomerOrderActionResult? rejected=null;
-        var result=await writer.AcceptAsync(company,id,version,key,
+        var result=await writer.AcceptAsync(company,actor,id,version,key,
             (tx,token)=>Task.FromResult(true),
             async (order,token)=> { var outcome=await decide(order,token); if(outcome.Code!=CustomerOrderActionCode.Success || outcome.Order?.Acceptance?.Actor!=actor) { rejected=outcome.Code==CustomerOrderActionCode.Success?new(CustomerOrderActionCode.UnknownOutcome):new(outcome.Code); return null; } return outcome.Order; },
             async (tx,order,token)=>await references.ValidateAcceptanceAsync(tx,order,token,requireGood:checkpointGoodOnly) && await coordinator.ValidateAsync(tx,company,order,token),
@@ -44,6 +44,8 @@ public sealed class SqlCustomerOrderAcceptanceAdapter(SqlCustomerOrderMaintenanc
             SqlMaintenanceStatus.Committed when result.Order is not null && result.Version is not null=>new(CustomerOrderActionCode.Success,result.Order,Version:result.Version),
             SqlMaintenanceStatus.Replayed when result.Order is not null && result.Version is not null && result.Order.Acceptance?.Actor==actor=>new(CustomerOrderActionCode.Success,result.Order,true,result.Version),
             SqlMaintenanceStatus.IdempotencyConflict=>new(CustomerOrderActionCode.IdempotencyConflict),
+            SqlMaintenanceStatus.NotApplied=>new(CustomerOrderActionCode.NotApplied),
+            SqlMaintenanceStatus.InProgress=>new(CustomerOrderActionCode.InProgress),
             SqlMaintenanceStatus.NotFound=>new(CustomerOrderActionCode.NotFound),SqlMaintenanceStatus.Stale=>new(CustomerOrderActionCode.StaleConflict),
             SqlMaintenanceStatus.Rejected when rejected?.Code==CustomerOrderActionCode.Success && (rejected.Version is null || string.IsNullOrWhiteSpace(rejected.Version.OpaqueValue))=>new(CustomerOrderActionCode.UnknownOutcome),
             SqlMaintenanceStatus.Rejected=>rejected??new(CustomerOrderActionCode.BusinessPrecondition),SqlMaintenanceStatus.InvalidReference=>new(CustomerOrderActionCode.BusinessPrecondition),

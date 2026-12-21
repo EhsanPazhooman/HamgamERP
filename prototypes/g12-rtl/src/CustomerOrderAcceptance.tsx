@@ -168,7 +168,7 @@ export function CustomerAcceptanceSummary({order,evidence}:{order:OrderView<Cust
   </>;
 }
 
-export function CustomerAcceptanceConditions({order,evidence,allowed}:{order:OrderView<CustomerOrderFacts>;evidence?:Evidence;allowed:boolean}){
+export function CustomerAcceptanceConditions({order,evidence,allowed,hasPending=false}:{order:OrderView<CustomerOrderFacts>;evidence?:Evidence;allowed:boolean;hasPending?:boolean}){
   const approval=evidence?.approval;
   return <>
     <ul className="acceptance-conditions">
@@ -177,6 +177,7 @@ export function CustomerAcceptanceConditions({order,evidence,allowed}:{order:Ord
       <li>{evidence?.relationshipActive===true?'رابطهٔ مشتری فعال است.':evidence?.relationshipActive===false?'رابطهٔ مشتری برای پذیرش فعال نیست.':
         evidence?'وضعیت فعال بودن رابطهٔ مشتری قابل بررسی نیست.':'در حال بررسی رابطهٔ مشتری…'}</li>
       <li>{allowed?'مجوز اقدام پذیرش در دسترس است.':'مجوز اقدام پذیرش در دسترس نیست.'}</li>
+      {hasPending && <li>درخواست پذیرش این سفارش نیازمند بازیابی است.</li>}
     </ul>
     {order.facts.state==='Open' && <>
       {evidence?.readiness?<ActionReadiness value={evidence.readiness}/>:<p>{evidence?'بررسی آمادگی پذیرش در دسترس نیست.':'در حال خواندن آمادگی پذیرش…'}</p>}

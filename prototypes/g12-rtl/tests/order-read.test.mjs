@@ -53,4 +53,9 @@ test('delivery document read preserves scope and actual historical references',a
   assert.equal((await read({...document,delivery:{...document.delivery,companyId:'other'}})).code,'TechnicalFailure');
   assert.equal((await read({...document,lines:[]})).code,'TechnicalFailure');
   assert.equal((await read({...document,businessNumber:''})).code,'TechnicalFailure');
+  const paths=[];
+  const client=new OrderReadClient(async path=>{paths.push(path);return Response.json(document);},'c');
+  assert.equal((await client.documentByNumber('DOC-1')).kind,'success');
+  assert.equal(paths[0],'/candidate/delivery-documents/by-number?number=DOC-1');
+  assert.equal((await client.documentByNumber('DOC-2')).code,'TechnicalFailure');
 });

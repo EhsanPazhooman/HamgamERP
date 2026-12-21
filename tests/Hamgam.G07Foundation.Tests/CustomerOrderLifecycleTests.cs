@@ -52,7 +52,7 @@ public sealed class CustomerOrderLifecycleTests
     // Test-only serialized model: it does not establish SQL concurrency or durable replay.
     private sealed class Store : ICustomerOrderStore, ICustomerOrderReader, ICustomerOrderMaintenanceTransaction, ICustomerOrderAcceptanceTransaction
     {
-        public CustomerOrder? Order; public int Version = 1; public bool Malformed; public bool Unknown; public bool Leak; public bool OmitAcceptanceVersion; public int Calls;
+        public CustomerOrder? Order; public int Version = 1; public bool Malformed; public bool Unknown; public bool Leak; public bool OmitAcceptanceVersion; public string? ClosedAcceptanceKey; public int Calls;
         private readonly Dictionary<string, (CustomerOrderId Id, CustomerOrderVersion Version, CustomerOrderActionResult Result)> outcomes = new();
         public ValueTask<CreateOrderStoreResult> TryCreateAsync(CustomerOrder o, CancellationToken ct) { Order = o; return ValueTask.FromResult(CreateOrderStoreResult.Created); }
         public ValueTask<CustomerOrder?> FindByIdAsync(CompanyId c, CustomerOrderId id, CancellationToken ct) => ValueTask.FromResult(Order?.Company == c && Order.Id == id ? Order : null);
@@ -72,6 +72,7 @@ public sealed class CustomerOrderLifecycleTests
         }
         public async ValueTask<CustomerOrderActionResult> ExecuteAsync(CompanyId c, CustomerOrderId id, CustomerOrderVersion version, string key, Func<CustomerOrder, CancellationToken, ValueTask<CustomerOrderActionResult>> action, CancellationToken ct)
         {
+            if(key==ClosedAcceptanceKey) return new(CustomerOrderActionCode.NotApplied);
             var scoped = c.Value + ":" + key;
             if (outcomes.TryGetValue(scoped, out var previous)) return previous.Id == id && previous.Version == version ? previous.Result with { Replayed = true } : new(CustomerOrderActionCode.IdempotencyConflict);
             var result = await ExecuteAsync(c, id, version, action, ct);
@@ -87,6 +88,17 @@ public sealed class CustomerOrderLifecycleTests
         public CreateEmptyCustomerOrder Create() => new(Access, Auth, Party, Issuer, new Ids(), Store, Products);
     }
     private static CustomerOrderLine Line(string id, decimal amount = 1) => new(new(id), new("product"), new(amount, new("unit")));
+    [Fact] public async Task Closed_acceptance_key_keeps_the_authoritative_terminal_outcome()
+    {
+        var f=new Fixture(); var ct=TestContext.Current.CancellationToken;
+        await f.Create().ExecuteAsync(new("rel"),new[] { Line("line") },ct);
+        f.Store.ClosedAcceptanceKey="closed-key";
+        var result=await f.Actions(new Prerequisites(true)).AcceptAsync(new("order"),new("1"),"closed-key",ct);
+        Assert.Equal(CustomerOrderActionCode.NotApplied,result.Code);
+        Assert.Null(result.Order);
+        Assert.Equal(CustomerOrderState.Open,f.Store.Order!.State);
+        Assert.Equal(0,f.Store.Calls);
+    }
     [Fact] public async Task Acceptance_without_authoritative_version_remains_unknown()
     {
         var f=new Fixture(); var ct=TestContext.Current.CancellationToken;

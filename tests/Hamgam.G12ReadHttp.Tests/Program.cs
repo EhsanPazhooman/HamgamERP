@@ -6,9 +6,11 @@ using Hamgam.Application.Fulfillment;
 using Hamgam.Application.Party;
 using Hamgam.Application.Security;
 using Hamgam.Fulfillment.Domain;
+using Hamgam.Fulfillment.Persistence;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Sales.Domain;
 using Hamgam.Sales.Contracts;
+using Hamgam.Sales.Persistence;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
@@ -35,7 +37,7 @@ if (args.Length == 1 && args[0] == "--verify-command-guard")
     using var provider=new ServiceCollection().BuildServiceProvider();
     var commands=new G12CheckpointCommands(provider); var ct=CancellationToken.None;
     var versioned=new VersionedCommand("v","key"); var line=new CheckpointLine("line","source","1","kg");
-    var results=new[] { await commands.Create(new("relationship","key",[line]),ct),await commands.RecoverCreate(new("relationship","key",[line]),ct),await commands.Accept("co",versioned,ct),await commands.RecoverAcceptance("co",versioned,ct),
+    var results=new[] { await commands.Create(new("relationship","key",[line]),ct),await commands.RecoverCreate(new("relationship","key",[line]),ct),await commands.Accept("co",versioned,ct),await commands.RecoverAcceptance("co",versioned,ct),await commands.RecoverAcceptance("co",versioned,ct,true),
         await commands.Derive("co",versioned,ct),await commands.RecoverDerivation("co",versioned,ct),await commands.SetPrice("so",new("v","line","1","IRR","key"),ct),await commands.Commit("so",versioned,ct),await commands.Plan(new("so","v","warehouse",[line]),ct),
         await commands.Destination("f",new("v","context","locality","address","key"),ct),await commands.Depart("f",new("v","key","line","warehouse","1","kg",DateTimeOffset.UnixEpoch),ct),
         await commands.Deliver("f",new("v","key","receiver",DateTimeOffset.UnixEpoch),ct) };
@@ -44,6 +46,12 @@ if (args.Length == 1 && args[0] == "--verify-command-guard")
         .AddSingleton(new RecordSuccessfulDelivery(new TestCommandContext(),null,null,null)).BuildServiceProvider();
     var denied=await new G12CheckpointCommands(authorizedContext).Deliver("f",new("v","key","receiver",DateTimeOffset.UnixEpoch),ct);
     if(denied is not ObjectResult { StatusCode:403 }) Environment.ExitCode=1;
+    using var deniedAcceptance = new ServiceCollection().AddSingleton<IEffectiveContextAccessor,TestCommandContext>()
+        .AddSingleton<ISalesOrderActionAuthorizer,DeniedAcceptance>()
+        .AddSingleton(new SqlCustomerOrderMaintenance(new SalesOrderPersistenceContext(new DbContextOptionsBuilder<SalesOrderPersistenceContext>().Options))).BuildServiceProvider();
+    var acceptanceController=new G12CheckpointCommands(deniedAcceptance);
+    if(await acceptanceController.RecoverAcceptance("co",versioned,ct) is not ObjectResult {StatusCode:403} ||
+       await acceptanceController.RecoverAcceptance("co",versioned,ct,true) is not ObjectResult {StatusCode:403})Environment.ExitCode=1;
     return;
 }
 if (args.Length == 1 && args[0] == "--verify-departure-contract")
@@ -92,9 +100,19 @@ if (args.Length == 1 && args[0] == "--verify-delivery-contract")
         await controller.DeliveryWorkspace("f",null,ct),
         await controller.DeliveryWorkspace("f",new("v","Receiver",at),ct),
         await controller.RecoverDeliveryByKey("f",new("key"),ct),
-        await controller.RecoverDeliveryByKey("f",new("key"),ct,true)
+        await controller.RecoverDeliveryByKey("f",new("key"),ct,true),
+        await controller.ListDocuments(null,null,25,ct),
+        await controller.ReadDocumentByNumber("DOC-000001",ct)
     };
     if (unavailable.Any(x=>x is not ObjectResult {StatusCode:503})) Environment.ExitCode=1;
+    using var deniedServices = new ServiceCollection()
+        .AddSingleton<IEffectiveContextAccessor,TestCommandContext>()
+        .AddSingleton<IDeliveryHistoryAuthorizer,DeniedDocumentHistory>()
+        .AddSingleton(new SqlFulfillmentPlanStore(new FulfillmentDbContext(new DbContextOptionsBuilder<FulfillmentDbContext>().Options)))
+        .BuildServiceProvider();
+    var deniedController = new G12CheckpointCommands(deniedServices);
+    if(await deniedController.ListDocuments("DOC-000001",null,25,ct) is not ObjectResult {StatusCode:403} ||
+       await deniedController.ListDocuments("DOC-999999",null,0,ct) is not ObjectResult {StatusCode:403}) Environment.ExitCode=1;
     return;
 }
 if (args.Length == 1 && args[0] == "--verify-command-security")
@@ -222,6 +240,15 @@ await app.WaitForShutdownAsync();
 sealed class ExplicitControllers : IApplicationFeatureProvider<ControllerFeature>
 {
     public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) { feature.Controllers.Add(typeof(CustomerOrderReadController).GetTypeInfo()); feature.Controllers.Add(typeof(SalesOrderReadController).GetTypeInfo()); feature.Controllers.Add(typeof(DeliveryDocumentReadController).GetTypeInfo()); }
+}
+sealed class DeniedDocumentHistory : IDeliveryHistoryAuthorizer
+{
+    public ValueTask<bool> CanReadAsync(IEffectiveContext context,CancellationToken ct) => ValueTask.FromResult(false);
+}
+sealed class DeniedAcceptance : ISalesOrderActionAuthorizer
+{
+    public ValueTask<bool> CanAcceptAsync(IEffectiveContext context,CancellationToken ct)=>ValueTask.FromResult(false);
+    public ValueTask<bool> CanMaintainAsync(IEffectiveContext context,CancellationToken ct)=>ValueTask.FromResult(false);
 }
 sealed class TestCommandContext : IEffectiveContextAccessor
 {

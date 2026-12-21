@@ -1,0 +1,98 @@
+openapi: 3.0.3
+info:
+  title: SAL-04 Customer Order Acceptance checkpoint recovery
+  version: 0.1.0
+  description: Existing Sales acceptance authorization and trusted Company and Actor context apply to all operations.
+security:
+  - bearer: []
+paths:
+  /candidate/checkpoint/customer-orders/{id}/accept:
+    parameters: [{$ref: '#/components/parameters/Target'}]
+    post:
+      operationId: submitOrRetryAcceptance
+      description: Exact same-key retry may execute the original acceptance; a closed key cannot execute.
+      requestBody: {$ref: '#/components/requestBodies/OriginalRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /candidate/checkpoint/customer-orders/{id}/recover-acceptance:
+    parameters: [{$ref: '#/components/parameters/Target'}]
+    post:
+      operationId: recoverOriginalAcceptance
+      description: Read original result or existing terminal closure under the same command-key lock.
+      requestBody: {$ref: '#/components/requestBodies/OriginalRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+  /candidate/checkpoint/customer-orders/{id}/close-acceptance-key:
+    parameters: [{$ref: '#/components/parameters/Target'}]
+    post:
+      operationId: closeUnusedAcceptanceKey
+      description: Explicitly confirmed closure. A committed original result takes precedence; otherwise a durable fenced closure establishes NotApplied. Does not accept the order.
+      requestBody: {$ref: '#/components/requestBodies/OriginalRequest'}
+      responses:
+        '200': {$ref: '#/components/responses/Accepted'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    Target: {name: id, in: path, required: true, schema: {type: string, minLength: 1}}
+  requestBodies:
+    OriginalRequest:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [expectedVersion, idempotencyKey]
+            properties:
+              expectedVersion: {type: string, minLength: 1}
+              idempotencyKey: {type: string, minLength: 1}
+  responses:
+    Accepted:
+      description: Original accepted Business Result. Recovery and closure replay set replayed to true.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, number, version, replayed, acceptance, lines]
+            properties:
+              id: {type: string}
+              number: {type: string}
+              version: {type: string}
+              replayed: {type: boolean}
+              acceptance:
+                type: object
+                required: [actorId, occurredAt]
+                properties:
+                  actorId: {type: string}
+                  occurredAt: {type: string, format: date-time}
+              lines:
+                type: array
+                items:
+                  type: object
+                  required: [lineId, productId, quantity]
+                  properties:
+                    lineId: {type: string}
+                    productId: {type: string}
+                    quantity:
+                      type: object
+                      required: [amount, uom]
+                      properties:
+                        amount: {type: string}
+                        uom: {type: string}
+    Conflict:
+      description: InProgress and IdempotencyConflict remain non-terminal. NotApplied is durable closure evidence. StaleConflict applies to the submitted acceptance.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: {type: string, enum: [InProgress, IdempotencyConflict, NotApplied, StaleConflict]}
+    Error:
+      description: Authentication, authorization, input, scoped absence, business rejection or unavailable/unknown outcome. Absence of a receipt is UnknownOutcome, not NotApplied.

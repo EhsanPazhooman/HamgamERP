@@ -5,7 +5,7 @@ import {optionalRead} from './CustomerOrderAcceptance';
 import {ReferenceLookupError,ReferencePicker,type ReferencePage} from './CustomerOrderReferenceSelector';
 import {useSalesOrderPricing} from './SalesOrderPricing';
 import {clearResolved,isOperationBlocked,listPending,registerPending,resolvePending,type PendingRecord,type PendingScope} from './PendingOperationRegistryV2';
-import {usePendingSelection} from './usePendingSelection';
+import {usePendingSelection,matchingPending} from './usePendingSelection';
 import {useWorkflow} from './workflow';
 import {choicePath,DestinationReadError,destinationCommand,destinationFingerprint,destinationStates,emptyDestination,readDestination,text,validDestination,
   type Destination,type DestinationOutcome,type DestinationTransport,type DestinationWorkspace,type FulfillmentChoice} from './destination-client';
@@ -55,7 +55,7 @@ export function FulfillmentDestination({send,scope,active,entry,initialId,allowe
   const value=draft?.id===id?draft?.value ?? emptyDestination:retryMode?emptyDestination:view?.destination ?? emptyDestination;
   const eligible=allowed && view?.canEdit===true && view.state==='Planned' && view.destinationStatus!=='Unavailable';
   const locked=busy || disabled || !!pending || !!review;
-  const canEdit=eligible && !locked && !!id && !isOperationBlocked(scope,'FulfillmentDestination',id);
+  const canEdit=eligible && !locked && !!id && !(workflow?.blocks?.('FulfillmentDestination',id,{customerOrderId:order?order.facts.source?.id ?? null:undefined}) ?? isOperationBlocked(scope,'FulfillmentDestination',id,{customerOrderId:order?order.facts.source?.id ?? null:undefined}));
   const canPropose=retryMode?allowed && !!pending && !!view && !disabled && !busy && !review:canEdit;
   const selectionValue=view?{reference:view.reference,displayName:view.number}:selection?.option?.reference.id===id?selection?.option ?? null:null;
   const salesLines=order?.facts.commitment?.lines ?? order?.facts.lines ?? [];
@@ -195,8 +195,8 @@ export function FulfillmentDestination({send,scope,active,entry,initialId,allowe
       if(!review.retry){
         const fresh=await readDestination(send,scope.companyId,review.view.reference.id);
         if(fresh.version!==review.view.version || !fresh.canEdit){refresh();setMessage(stale);return;}
-        if(isOperationBlocked(scope,'FulfillmentDestination',fresh.reference.id))throw Error();
-        saved=registerPending({...scope,operation:'FulfillmentDestination',target:fresh.reference.id,key:crypto.randomUUID(),
+        if((workflow?.blocks?.('FulfillmentDestination',fresh.reference.id,{customerOrderId:order?order.facts.source?.id ?? null:undefined}) ?? isOperationBlocked(scope,'FulfillmentDestination',fresh.reference.id,{customerOrderId:order?order.facts.source?.id ?? null:undefined})))throw Error();
+        saved=registerPending({...scope,operation:'FulfillmentDestination',target:fresh.reference.id,key:crypto.randomUUID(),customerOrderId:order?order.facts.source?.id ?? null:undefined,businessNumber:fresh.number,
           expectedVersion:fresh.version,submittedAt:new Date().toISOString(),contextIdentity:await destinationFingerprint(fresh.reference.id,fresh.version,review.value)});
         outcomeInput.current=review.value;setPending(saved);workflow?.setUncertain('destination');
       }
@@ -224,8 +224,12 @@ export function FulfillmentDestination({send,scope,active,entry,initialId,allowe
   return <div dir="rtl" hidden={!active} className="acceptance-form fulfillment-destination">
     <h3>{heading}</h3>
     <ReferencePicker label="اجرا" searchLabel="جست‌وجو با شمارهٔ اجرا" placeholder="مانند FUL-000001" fallback="شماره در دسترس نیست"
-      noResults="اجرای قابل انتخابی با این شماره یافت نشد." load={load} value={selectionValue} disabled={locked}
+      noResults="اجرای قابل انتخابی با این شماره یافت نشد." load={load} value={selectionValue} disabled={busy || disabled || !!review || retryMode}
       onSelect={option=>{
+        if(option?.reference.id!==pending?.target){
+          const selected=matchingPending(listPending(scope),scope,'FulfillmentDestination',option?.reference.id);
+          setPending(selected ?? null);setCanRetry(false);setRetryMode(false);outcomeInput.current=null;
+        }
         if(!option && workflow?.current.fulfillmentId===id)workflow?.update({fulfillmentId:undefined,fulfillmentVersion:undefined,
           warehouseId:undefined,lineId:undefined,uom:undefined,reservationId:undefined,reservationVersion:undefined,departureId:undefined,
           shipmentId:undefined,deliveryId:undefined,documentId:undefined});
@@ -278,7 +282,7 @@ export function FulfillmentDestination({send,scope,active,entry,initialId,allowe
       </button>{' '}<button type="button" disabled={busy} onClick={()=>setReview(null)}>بازگشت به ویرایش</button>
     </section>}
     {pending && !busy && <div>
-      <p>تا روشن‌شدن نتیجه، ثبت درخواست تازه برای این اجرا متوقف است.</p>
+      <p>تا روشن‌شدن نتیجه، ثبت درخواست تازه برای اجرای <bdi>{pending.businessNumber ?? view?.number ?? pending.target}</bdi> متوقف است.</p>
       <button id="destination-recovery" type="button" onClick={()=>void recover()}>بازیابی نتیجهٔ ثبت مقصد</button>
       {canRetry && allowed && !review && !retryMode && <> {' '}<button type="button" onClick={()=>{
         setRetryMode(true);setDraft({id:pending.target,value:outcomeInput.current ?? emptyDestination});setShowValidation(false);
