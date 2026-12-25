@@ -20,15 +20,21 @@ public sealed class CoordinatedCustomerOrderCreator(SqlCustomerOrderCreator sale
     private sealed class GuardedAdapter(CoordinatedCustomerOrderCreator owner,CustomerCreateExecutionGuard guard) : IAtomicCustomerOrderCreator
     {
         public Task<AtomicOrderCreateResult> CreateAsync(CompanyId company,CustomerOrderId orderId,CustomerRelationshipReference relationship,IReadOnlyList<CustomerOrderLine> lines,string key,Func<CancellationToken,Task<bool>> validateOwnerReferences,CancellationToken ct=default)
-            => owner.CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,guard,ct);
+            => owner.CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,guard,ct,null);
+        public Task<AtomicOrderCreateResult> CreateAsync(CompanyId company,CustomerOrderId orderId,CustomerRelationshipReference relationship,IReadOnlyList<CustomerOrderLine> lines,string key,Func<CancellationToken,Task<bool>> validateOwnerReferences,CancellationToken ct,string? notes)
+            => owner.CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,guard,ct,notes);
     }
     public async Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId orderId,
         CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
         Func<CancellationToken, Task<bool>> validateOwnerReferences, CancellationToken ct = default)
-        => await CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,null,ct);
+        => await CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,null,ct,null);
+    public Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId orderId,
+        CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
+        Func<CancellationToken, Task<bool>> validateOwnerReferences, CancellationToken ct, string? notes)
+        => CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,null,ct,notes);
     private async Task<AtomicOrderCreateResult> CreateCoreAsync(CompanyId company, CustomerOrderId orderId,
         CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
-        Func<CancellationToken, Task<bool>> validateOwnerReferences,CustomerCreateExecutionGuard? guard,CancellationToken ct)
+        Func<CancellationToken, Task<bool>> validateOwnerReferences,CustomerCreateExecutionGuard? guard,CancellationToken ct,string? notes)
     {
         ArgumentNullException.ThrowIfNull(validateOwnerReferences);
         ArgumentNullException.ThrowIfNull(lines);
@@ -38,11 +44,11 @@ public sealed class CoordinatedCustomerOrderCreator(SqlCustomerOrderCreator sale
         var snapshot = lines.ToArray();
         async Task<bool> Validate(CancellationToken token) => await new SqlCustomerOrderMaintenanceReferenceValidator(units).ValidateReferencesAsync(
                 transactionContext.Database.CurrentTransaction?.GetDbTransaction() ?? throw new InvalidOperationException("A Sales transaction is required."),
-                company, relationship, snapshot, token,requireActive:checkpointGoodOnly,requireGood:checkpointGoodOnly)
+                company, relationship, snapshot, token,requireActive:checkpointGoodOnly,requireGood:checkpointGoodOnly,requireConfiguredUnit:true)
                 && await validateOwnerReferences(token);
         return guard is null
-            ? await sales.CreateWithActorAsync(company,orderId,relationship,snapshot,key,Validate,context.Actor,ct)
-            : await sales.CreateGuardedWithActorAsync(company,orderId,relationship,snapshot,key,Validate,context.Actor,guard,ct);
+            ? await sales.CreateWithActorAsync(company,orderId,relationship,snapshot,key,Validate,context.Actor,ct,notes)
+            : await sales.CreateGuardedWithActorAsync(company,orderId,relationship,snapshot,key,Validate,context.Actor,guard,ct,notes);
     }
 
     public static async Task<bool> PartyExistsWithinTransactionAsync(SalesOrderPersistenceContext salesContext,

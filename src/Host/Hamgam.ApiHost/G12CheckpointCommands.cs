@@ -21,12 +21,12 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Hamgam.ApiHost.G12;
 
-public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,string Amount,string Uom);
-public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines);
-public sealed record CustomerCreateIntentRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines,Guid EnvironmentId,long Generation);
+public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,string Amount,string? Uom=null);
+public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines,string? Notes=null);
+public sealed record CustomerCreateIntentRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines,Guid EnvironmentId,long Generation,string? Notes=null);
 public sealed record CustomerCreateIntentRecoveryRequest(string IdempotencyKey,Guid EnvironmentId);
 public sealed record CustomerCreateKeyRecoveryRequest(string IdempotencyKey);
-public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey);
+public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey,AcceptancePriceRequest? Pricing=null);
 public sealed record CustomerRejectionRequest(string ExpectedVersion,string IdempotencyKey,string? Reason);
 public sealed record FulfillmentCancellationRequest(string ExpectedVersion,string IdempotencyKey,string Reason);
 public sealed record RelationshipLifecycleRequest(string ExpectedVersion,string IdempotencyKey,string Target);
@@ -83,8 +83,8 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             var context=await contexts.GetAsync(ct);if(context?.Actor is null || context.Company is null)return Result("ContextUnavailable");
             if(!await authorizer.CanCreateCustomerOrderAsync(context,ct))return Result("Unauthorized");
             if(request is null || request.Lines is null || request.Generation!=0 || string.IsNullOrWhiteSpace(request.IdempotencyKey))return Result("InvalidInput");
-            var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
-            var outcome=await writer.PrepareGuardedAsync(context.Company,context.Actor,new(request.RelationshipId),lines,request.IdempotencyKey,request.EnvironmentId,ct);
+            var lines=await ResolveCustomerLines(request.Lines,ct);
+            var outcome=await writer.PrepareGuardedAsync(context.Company,context.Actor,new(request.RelationshipId),lines,request.IdempotencyKey,request.EnvironmentId,ct,request.Notes);
             if(outcome==AtomicOrderCreateStatus.Prepared)return Ok(new {state="Prepared",generation=0});
             return Result(outcome==AtomicOrderCreateStatus.Conflict?"IdempotencyConflict":"UnknownOutcome");
         } catch(OperationCanceledException){throw;} catch(Exception e) when(Invalid(e)){return Result("InvalidInput");} catch(Exception){return Result("UnknownOutcome");}
@@ -96,10 +96,10 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         if(service is null || coordinator is null || !coordinator.CheckpointGoodOnly)return Result("TechnicalFailure");
         try {
             if(request is null || request.Lines is null || request.Generation<0)return Result("InvalidInput");
-            var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
-            var result=await service.ExecuteAtomicAsync(new(request.RelationshipId),lines,request.IdempotencyKey,coordinator.ForGuard(new(request.EnvironmentId,request.Generation,1)),ct);
-            return Result(result.Code.ToString(),result.Order is null || result.Version is null?null:new {id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue});
-        } catch(OperationCanceledException){throw;} catch(Exception e) when(Invalid(e)){return Result("InvalidInput");} catch(Exception){return Result("UnknownOutcome");}
+            var lines=await ResolveCustomerLines(request.Lines,ct);
+            var result=await service.ExecuteAtomicAsync(new(request.RelationshipId),lines,request.IdempotencyKey,coordinator.ForGuard(new(request.EnvironmentId,request.Generation,1)),ct,request.Notes);
+            return Result(result.Code.ToString(),result.Order is null || result.Version is null?null:new {id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue,notes=result.Order.Notes});
+        } catch(OperationCanceledException){throw;} catch(UnauthorizedAccessException){return Result("Unauthorized");} catch(Exception e) when(Invalid(e)){return Result("InvalidInput");} catch(Exception){return Result("UnknownOutcome");}
     }
     public async Task<IActionResult> RecoverCustomerCreateIntent(CustomerCreateIntentRecoveryRequest request,CancellationToken ct)
     {
@@ -113,7 +113,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             if(result.Status==AtomicOrderCreateStatus.Prepared)return Ok(new {state="Prepared"});
             if(result.Status==AtomicOrderCreateStatus.Fenced)return Ok(new {state="Fenced"});
             if(result.Status!=AtomicOrderCreateStatus.Replayed || result.Order is null || result.Version is null)return Result("UnknownOutcome");
-            return Ok(new {state="Committed",id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue,replayed=true});
+            return Ok(new {state="Committed",id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue,notes=result.Order.Notes,replayed=true});
         } catch(OperationCanceledException){throw;} catch(Exception e) when(Invalid(e)){return Result("InvalidInput");} catch(Exception){return Result("UnknownOutcome");}
     }
     public async Task<IActionResult> RecoverSalesOutcome(string id,SalesOutcomeRecoveryRequest request,bool termination,CancellationToken ct)
@@ -314,14 +314,14 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         "Success" when body is not null => Ok(body), "Success" => StatusCode(503,new { code="UnknownOutcome" }), "InvalidInput" => BadRequest(new { code }),
         "Unauthorized" => StatusCode(403,new { code }), "NotFound" or "RelationshipNotFound" => NotFound(new { code="NotFound" }),
         "StaleConflict" or "IdempotencyConflict" or "CorrelationConflict" or "DuplicateSource" or "IdentityConflict" or "DuplicateNumber" or "InProgress" => Conflict(new { code }),
-        "BusinessPrecondition" or "BusinessRuleViolation" or "DestinationUnavailable" or "InsufficientStock" or
+        "MissingProductPrice" or "BusinessPrecondition" or "BusinessRuleViolation" or "DestinationUnavailable" or "InsufficientStock" or
             "ReservationConflict" or "InvalidFulfillmentState" or "InvalidOccurrence" or "InvalidReceiver" or "OverDeparture" or "WarehouseMismatch" => UnprocessableEntity(new { code }),
         "LegacyRecoveryUnavailable" => StatusCode(503,new {code}),
         "UnknownOutcome" or "PersistenceOutcomeUnknown" => StatusCode(503,new { code="UnknownOutcome" }),
         "RecoveryUnavailable" => StatusCode(503,new { code }),
         "NotApplied" => Conflict(new { code }),
         _ => StatusCode(503,new { code="TechnicalFailure" }) };
-    private static Quantity Quantity(string amount,string uom) => new(decimal.Parse(amount,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new(uom));
+    private static Quantity Quantity(string amount,string? uom) => new(decimal.Parse(amount,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture),new(uom ?? throw new ArgumentException("Unit is required.")));
     private static bool Invalid(Exception e) => e is ArgumentException or FormatException or OverflowException;
     private static object DerivedResult(SalesOrderDraft order,SalesOrderVersion version,bool replayed) => new {
         id=order.Id.Value,number=order.BusinessNumber.Value,version=version.OpaqueValue,replayed,sourceOrderId=order.Source?.Value,
@@ -329,7 +329,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             quantity=new { amount=line.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value } }).ToArray() };
     private static object AcceptedResult(CustomerOrder order,CustomerOrderVersion version,bool replayed) => new {
         id=order.Id.Value,number=order.BusinessNumber.Value,version=version.OpaqueValue,replayed,
-        acceptance=new { actorId=order.Acceptance!.Actor.Value,occurredAt=order.Acceptance.At },
+        acceptance=new { actorId=order.Acceptance!.Actor.Value,occurredAt=order.Acceptance.At },pricing=G12AcceptancePricing.Accepted(order),
         lines=order.Lines.Select(line=>new { lineId=line.Id.Value,productId=line.Product.Value,
             quantity=new { amount=line.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value } }).ToArray() };
     private static object CommittedResult(SalesOrderDraft order,SalesOrderVersion version,bool replayed) => new {
@@ -344,6 +344,27 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         lines=plan.Lines.Select(line=>new { lineId=line.Id.Value,salesOrderLineId=line.SalesOrderLineId,
             quantity=new { amount=line.Quantity.Amount.ToString(CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value } }).ToArray() };
 
+    private async Task<CustomerOrderLine[]> ResolveCustomerLines(CheckpointLine[] lines,CancellationToken ct)
+    {
+        var context=await services.GetRequiredService<IEffectiveContextAccessor>().GetAsync(ct);
+        if(context?.Actor is null || context.Company is null || lines is null) throw new ArgumentException("Missing order material.");
+        var authorizer=services.GetService<ISalesCreateAuthorizer>();
+        if(authorizer is null || !await authorizer.CanCreateCustomerOrderAsync(context,ct)) throw new UnauthorizedAccessException();
+        var products=services.GetRequiredService<Hamgam.Product.Contracts.IProductStore>();
+        var result=new List<CustomerOrderLine>();
+        foreach(var line in lines)
+        {
+            // Expected unit is retained for receipt matching. New writes validate it
+            // against Product in the serializable owner transaction.
+            var product=await products.FindAsync(context.Company,new Hamgam.Product.Domain.ProductId(line.ProductOrSalesLineId),ct);
+            var current=product?.Kind==Hamgam.Product.Domain.ProductKind.Good ? product.Uom?.Value : null;
+            var unit=string.IsNullOrWhiteSpace(line.Uom) || line.Uom==current
+                ? current ?? throw new ArgumentException("Product unit is not configured.")
+                : line.Uom;
+            result.Add(new(new(line.LineId),new(line.ProductOrSalesLineId),Quantity(line.Amount,unit)));
+        }
+        return result.ToArray();
+    }
     [HttpPost("customer-orders")]
     public async Task<IActionResult> Create(CustomerCreateRequest request,CancellationToken ct)
     {
@@ -351,10 +372,10 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         var service=services.GetService<CreateEmptyCustomerOrder>(); var writer=services.GetService<IAtomicCustomerOrderCreator>();
         if(service is null || writer is not CoordinatedCustomerOrderCreator { CheckpointGoodOnly:true }) return Result("TechnicalFailure");
         try {
-            var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
-            var r=await service.ExecuteAtomicAsync(new CustomerRelationshipId(request.RelationshipId),lines,request.IdempotencyKey,writer,ct);
-            return Result(r.Code.ToString(),r.Order is null || r.Version is null || string.IsNullOrWhiteSpace(r.Version.OpaqueValue) ? null : new { id=r.Order.Id.Value,number=r.Order.BusinessNumber.Value,version=r.Version.OpaqueValue });
-        } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
+            var lines=await ResolveCustomerLines(request.Lines,ct);
+            var r=await service.ExecuteAtomicAsync(new CustomerRelationshipId(request.RelationshipId),lines,request.IdempotencyKey,writer,ct,request.Notes);
+            return Result(r.Code.ToString(),r.Order is null || r.Version is null || string.IsNullOrWhiteSpace(r.Version.OpaqueValue) ? null : new { id=r.Order.Id.Value,number=r.Order.BusinessNumber.Value,version=r.Version.OpaqueValue,notes=r.Order.Notes });
+        } catch(UnauthorizedAccessException) { return Result("Unauthorized"); } catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     // Recovery only reads the original evidence; missing evidence is never
     // treated as permission to execute creation again.
@@ -371,11 +392,11 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             if(!await authorizer.CanCreateCustomerOrderAsync(context,ct)) return Result("Unauthorized");
             if(request.Lines is null || string.IsNullOrWhiteSpace(request.IdempotencyKey)) return Result("InvalidInput");
             var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
-            var result=await writer.RecoverMatchingAsync(context.Company,context.Actor,new(request.RelationshipId),lines,request.IdempotencyKey,ct);
+            var result=await writer.RecoverMatchingAsync(context.Company,context.Actor,new(request.RelationshipId),lines,request.IdempotencyKey,ct,request.Notes);
             if(result.Status==AtomicOrderCreateStatus.Conflict) return Result("IdempotencyConflict");
             if(result.Status==AtomicOrderCreateStatus.LegacyRecoveryUnavailable) return Result("LegacyRecoveryUnavailable");
             if(result.Status!=AtomicOrderCreateStatus.Replayed || result.Order is null || result.Version is null || result.Order.Company!=context.Company || string.IsNullOrWhiteSpace(result.Version.OpaqueValue)) return Result("UnknownOutcome");
-            return Result("Success",new { id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue,replayed=true });
+            return Result("Success",new { id=result.Order.Id.Value,number=result.Order.BusinessNumber.Value,version=result.Version.OpaqueValue,notes=result.Order.Notes,replayed=true });
         } catch(OperationCanceledException) { throw; }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
         catch(Exception) { return Result("UnknownOutcome"); }
@@ -391,14 +412,14 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             var result=await writer.RecoverByActorAndKeyAsync(context.Company,context.Actor,request.IdempotencyKey,ct);
             if(result.Status==AtomicOrderCreateStatus.LegacyRecoveryUnavailable)return Result("LegacyRecoveryUnavailable");
             if(result.Status!=AtomicOrderCreateStatus.Replayed || result.Order is null || result.Version is null)return Result("UnknownOutcome");
-            var order=result.Order;return Result("Success",new {id=order.Id.Value,number=order.BusinessNumber.Value,version=result.Version.OpaqueValue,actorId=context.Actor.Value,relationshipId=order.Relationship.Value,lines=order.Lines.Select(x=>new {lineId=x.Id.Value,productId=x.Product.Value,amount=x.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value}).ToArray(),replayed=true});
+            var order=result.Order;return Result("Success",new {id=order.Id.Value,number=order.BusinessNumber.Value,version=result.Version.OpaqueValue,actorId=context.Actor.Value,relationshipId=order.Relationship.Value,notes=order.Notes,lines=order.Lines.Select(x=>new {lineId=x.Id.Value,productId=x.Product.Value,amount=x.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value}).ToArray(),replayed=true});
         } catch(OperationCanceledException){throw;} catch(Exception e) when(Invalid(e)){return Result("InvalidInput");} catch(Exception){return Result("UnknownOutcome");}
     }
     [HttpPost("customer-orders/{id}/accept")]
     public async Task<IActionResult> Accept(string id,VersionedCommand request,CancellationToken ct)
     {
         if(!await HasContext(ct)) return Result("ContextUnavailable"); var service=services.GetService<CustomerOrderActions>(); if(service is null) return Result("TechnicalFailure");
-        try { var r=await service.AcceptAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct); return Result(r.Code.ToString(),r.Order?.Acceptance is null || r.Version is null?null:AcceptedResult(r.Order,r.Version,r.Replayed)); }
+        try { if(request.Pricing is null)return await RecoverAcceptance(id,request,ct); var r=await service.AcceptAsync(new(id),new(request.ExpectedVersion),request.IdempotencyKey,ct,request.Pricing.Parse()); return Result(r.Code.ToString(),r.Order?.Acceptance is null || r.Version is null?null:AcceptedResult(r.Order,r.Version,r.Replayed)); }
         catch(Exception e) when(Invalid(e)) { return Result("InvalidInput"); }
     }
     [HttpPost("customer-orders/{id}/recover-acceptance")]
@@ -413,7 +434,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             if(!await authorizer.CanAcceptAsync(context,ct)) return Result("Unauthorized");
             var orderId=new CustomerOrderId(id);
             if(string.IsNullOrWhiteSpace(request.ExpectedVersion) || string.IsNullOrWhiteSpace(request.IdempotencyKey)) return Result("InvalidInput");
-            var result=await writer.RecoverAcceptanceAsync(context.Company,context.Actor,orderId,new(request.ExpectedVersion),request.IdempotencyKey,ct,closeUnused);
+            var result=await writer.RecoverAcceptanceAsync(context.Company,context.Actor,orderId,new(request.ExpectedVersion),request.IdempotencyKey,ct,closeUnused,request.Pricing?.Parse());
             if(result.Status==SqlMaintenanceStatus.IdempotencyConflict) return Result("IdempotencyConflict");
             if(result.Status==SqlMaintenanceStatus.InProgress) return Result("InProgress");
             if(result.Status==SqlMaintenanceStatus.RecoveryUnavailable) return Result("RecoveryUnavailable");
@@ -484,8 +505,8 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
     [HttpPost("sales-orders/{id}/line-price")]
     public async Task<IActionResult> SetPrice(string id,SalesPriceRequest request,CancellationToken ct)
     {
-        // The legacy URL remains supported, but no longer performs an untracked
-        // write. Clients must supply their own durable idempotency key.
+        // Retired URL: a correlated historical result may be replayed.
+        // Every new manual pricing request is rejected.
         if(string.IsNullOrWhiteSpace(request.IdempotencyKey))return Result("InvalidInput");
         return await CorrelatedPrice(id,new(request.ExpectedVersion,request.IdempotencyKey,request.LineId,request.Amount,request.Currency),ct);
     }

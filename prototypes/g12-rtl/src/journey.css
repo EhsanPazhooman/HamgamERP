@@ -12,8 +12,23 @@
 @media(max-width:600px){.journey-fields{grid-template-columns:1fr}.journey-context{align-items:flex-start;flex-direction:column;gap:6px}}
 .journey-context[hidden],.order-create[hidden],.order-reference-panel[hidden]{display:none}
 .order-create{display:grid;gap:14px;margin:12px 0 18px;max-inline-size:640px}
+.order-create-stepper{direction:rtl;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));list-style:none;padding:12px 0;margin:0;--step-circle-size:36px}
+.order-create-stepper li{position:relative;display:grid;justify-items:center;align-content:start;gap:8px;min-inline-size:0;text-align:center;color:#596d79}
+.order-create-stepper li:not(:last-child)::after{content:"";position:absolute;inset-inline-start:50%;inset-block-start:calc(var(--step-circle-size) / 2 - 1px);inline-size:100%;block-size:2px;background:#dce4e7}
+.order-create-stepper li[data-state="completed"]::after{background:var(--accent,#176f69)}
+.order-stepper-circle{position:relative;z-index:1;display:grid;place-items:center;inline-size:var(--step-circle-size);block-size:var(--step-circle-size);border-radius:50%;background:#e7ecee;color:#566b76;border:1px solid #d5dfe3;font-size:15px;font-weight:700;line-height:1}
+.order-create-stepper li[data-state="completed"] .order-stepper-circle,.order-create-stepper li[data-state="current"] .order-stepper-circle{background:var(--accent,#176f69);border-color:var(--accent,#176f69);color:#fff}
+.order-create-stepper li[data-state="current"] .order-stepper-circle{box-shadow:0 0 0 3px #fff,0 0 0 5px var(--accent,#176f69)}
+.order-stepper-label{font-size:13px;font-weight:600;line-height:1.55;padding-inline:4px}
+.order-create-stepper li[data-state="current"] .order-stepper-label{color:var(--accent,#176f69);font-weight:700}
+.order-create-stepper li[data-state="completed"] .order-stepper-label{color:#31535b}
+@media(max-width:480px){.order-create-stepper{--step-circle-size:32px}.order-stepper-label{font-size:12px;padding-inline:2px}}
 .order-create fieldset{min-inline-size:0;margin:0;padding:12px 16px 16px;border:1px solid #dceae7;border-radius:10px}
 .order-create legend{padding-inline:6px;font-weight:700;color:#244b49}
+.order-create fieldset fieldset{margin-block:12px}
+.order-create textarea{display:block;width:100%;margin-block-start:6px;resize:vertical}
+.order-notes{white-space:pre-wrap;overflow-wrap:anywhere}
+.order-create-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-block-start:16px}
 .order-create-quantity{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-block-start:12px}
 .order-reference-label,.order-create-quantity label{display:block;color:#3f5965;font-weight:700}
 .order-create-quantity input,.order-create-quantity select,.order-reference-panel input{display:block;inline-size:100%;margin-block-start:5px}

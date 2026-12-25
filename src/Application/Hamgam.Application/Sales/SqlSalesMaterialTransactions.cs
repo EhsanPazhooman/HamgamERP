@@ -43,7 +43,7 @@ public interface ISalesMaterialTransactionGuard
 public sealed class SqlSalesMaterialReplayStore(SalesOrderPersistenceContext db) : ISalesMaterialReplayStore
 {
     private sealed record Line(string Id,string? Source,string Product,decimal Quantity,string Uom,decimal? Price,string? Currency,int? Kind);
-    private sealed record Snapshot(int Schema,string Id,string Company,string Number,string? Source,string Relationship,Line[] Lines,string? Actor,DateTimeOffset? At,int? PartyKind,string? PartyId,Line[]? Committed);
+    private sealed record Snapshot(int Schema,string Id,string Company,string Number,string? Source,string Relationship,Line[] Lines,string? Actor,DateTimeOffset? At,int? PartyKind,string? PartyId,Line[]? Committed,decimal? Discount=null,decimal? CommittedDiscount=null);
 
     public async Task<SalesMaterialReplay> BeginAsync(DbTransaction tx,SalesMaterialAction action,CompanyId company,ActorId actor,string target,string version,string key,CancellationToken ct)
     {
@@ -92,7 +92,7 @@ public sealed class SqlSalesMaterialReplayStore(SalesOrderPersistenceContext db)
         return new(1,order.Id.Value,order.Company.Value,order.BusinessNumber.Value,order.Source?.Value,order.Relationship.Value,
             order.Lines.Select(x=>new Line(x.Id.Value,x.SourceLineId?.Value,x.Product.Value,x.Quantity.Amount,x.Quantity.Uom.Value,x.Price?.Amount,x.Price?.Currency.Value,null)).ToArray(),
             commitment?.Actor.Value,commitment?.At,(int?)commitment?.Party?.Kind,commitment?.Party?.Id,
-            commitment?.Lines.Select(x=>new Line(x.Id.Value,x.SourceLineId?.Value,x.Product.Value,x.Quantity.Amount,x.Quantity.Uom.Value,x.Price.Amount,x.Price.Currency.Value,(int?)x.ProductKind)).ToArray());
+            commitment?.Lines.Select(x=>new Line(x.Id.Value,x.SourceLineId?.Value,x.Product.Value,x.Quantity.Amount,x.Quantity.Uom.Value,x.Price.Amount,x.Price.Currency.Value,(int?)x.ProductKind)).ToArray(),order.Discount,commitment?.Discount);
     }
     internal static byte[] CaptureSnapshot(SalesOrderDraft order) => JsonSerializer.SerializeToUtf8Bytes(Capture(order));
     internal static SalesOrderDraft RestoreSnapshot(byte[] bytes)
@@ -110,7 +110,7 @@ public sealed class SqlSalesMaterialReplayStore(SalesOrderPersistenceContext db)
             x.Price is not null && x.Currency is not null?new(x.Price.Value,new(x.Currency)):throw new InvalidOperationException("Replay commitment price is incomplete."),
             x.Kind is null?null:(CommittedProductKind)x.Kind.Value)).ToArray();
         return SalesOrderDraft.Restore(new(value.Id),new(value.Company),new(value.Number),value.Source is null?null:new(value.Source),new(value.Relationship),lines,
-            value.Actor is null?null:new(value.Actor),value.At,value.PartyKind is null || value.PartyId is null?null:new((CommittedPartyKind)value.PartyKind.Value,value.PartyId),committed);
+            value.Actor is null?null:new(value.Actor),value.At,value.PartyKind is null || value.PartyId is null?null:new((CommittedPartyKind)value.PartyKind.Value,value.PartyId),committed,discount:value.Discount,committedDiscount:value.CommittedDiscount);
     }
 }
 
@@ -147,13 +147,15 @@ public sealed class SqlDeriveSalesOrderTransaction(SalesOrderPersistenceContext 
             var lineIds = current.Order.Lines.ToDictionary(x => x.Id, _ => new SalesOrderLineId(Guid.NewGuid().ToString("N")));
             var decision = await decide(current.Order, new(id, allocation.Number, lineIds), ct);
             if (decision.Code != DerivedOrderCode.Success) return new(decision.Code);
-            var expected = SalesOrderDraft.Derive(id, company, allocation.Number, current.Order, lineIds);
+            if (decision.Order is null || decision.Order.Lines.Any(x => x.SourceLineId is null || x.Price is null)) return new(DerivedOrderCode.MissingProductPrice);
+            var prices = decision.Order.Lines.ToDictionary(x => x.SourceLineId!, x => x.Price!);
+            var expected = SalesOrderDraft.Derive(id, company, allocation.Number, current.Order, lineIds, prices);
             if (!SalesOrderFacts.Equal(expected, decision.Order)) return new(DerivedOrderCode.TechnicalFailure);
             if (!await drafts.ValidateReferencesAsync(sql,expected,ct) || !await guard.ValidateAsync(sql, SalesMaterialAction.Derive, expected, ct)) return new(DerivedOrderCode.BusinessPrecondition);
             var orderId = InternalIdentityKeyV1.Encode(id.Value);
             db.DraftHeaders.Add(new SalesDraftHeader { Id = orderId, Company = companyId, Number = allocation.Number.Value,
                 NumberKeyHash = allocation.EqualityKeyHash.ToArray(), SourceKind = 1, SourceOrder = sourceId,
-                Relationship = InternalIdentityKeyV1.Encode(expected.Relationship.Value), State = 0 });
+                Relationship = InternalIdentityKeyV1.Encode(expected.Relationship.Value), State = 0, DiscountBits=expected.Discount is decimal discount?SqlSalesDraftStore.Bytes(discount):null });
             db.DraftLines.AddRange(expected.Lines.Select((line, position) => SqlSalesDraftStore.Row(orderId, line, position)));
             await db.SaveChangesAsync(ct);
             var saved = await drafts.ReadSavedAsync(company, id, ct);
@@ -199,12 +201,12 @@ public sealed class SqlCommitSalesOrderTransaction(SalesOrderPersistenceContext 
             if (decision.Code != CommitSalesOrderCode.Success) return new(decision.Code);
             var after = decision.Order; var fact = after?.Commitment;
             if (after is null || fact?.Party is null || fact.Actor != actor || after.Id != before.Id || after.Company != before.Company ||
-                after.BusinessNumber != before.BusinessNumber || after.Source != before.Source || after.Relationship != before.Relationship || !after.Lines.SequenceEqual(before.Lines))
+                after.BusinessNumber != before.BusinessNumber || after.Source != before.Source || after.Relationship != before.Relationship || !after.Lines.SequenceEqual(before.Lines) || after.Discount!=before.Discount || fact.Discount!=before.Discount)
                 return new(CommitSalesOrderCode.TechnicalFailure);
             if (!await drafts.ValidateReferencesAsync(sql,after,ct) || !await guard.ValidateAsync(sql, SalesMaterialAction.Commit, after, ct)) return new(CommitSalesOrderCode.BusinessPrecondition);
             header.State = 1;
             db.Commitments.Add(new SalesCommitmentRow { OrderId = orderId, Actor = InternalIdentityKeyV1.Encode(fact.Actor.Value), At = fact.At,
-                PartyKind = (int)fact.Party.Kind, PartyId = InternalIdentityKeyV1.Encode(fact.Party.Id) });
+                PartyKind = (int)fact.Party.Kind, PartyId = InternalIdentityKeyV1.Encode(fact.Party.Id), DiscountBits=fact.Discount is decimal discount?SqlSalesDraftStore.Bytes(discount):null });
             db.CommitmentLines.AddRange(fact.Lines.Select(line => new SalesCommitmentLineRow { OrderId = orderId,
                 LineId = InternalIdentityKeyV1.Encode(line.Id.Value), SourceLine = line.SourceLineId is null ? null : InternalIdentityKeyV1.Encode(line.SourceLineId.Value),
                 Product = InternalIdentityKeyV1.Encode(line.Product.Value), QuantityBits = SqlSalesDraftStore.Bytes(line.Quantity.Amount),

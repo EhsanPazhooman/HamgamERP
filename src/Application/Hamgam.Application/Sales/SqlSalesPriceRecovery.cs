@@ -27,7 +27,7 @@ public sealed class SqlSalesPriceRecovery(SalesOrderPersistenceContext db,SqlSal
             if(id is null || version is null || string.IsNullOrWhiteSpace(version.OpaqueValue) || line is null || string.IsNullOrWhiteSpace(key) || key.Length>200)return new("InvalidInput");
             var owner=InternalIdentityKeyV1.Encode(context.Company.Value);var actor=InternalIdentityKeyV1.Encode(context.Actor.Value);var keyBytes=SqlSalesMaterialReplayStore.Encode(context.Actor.Value,key);var hash=SHA256.HashData(keyBytes);
             var request=JsonSerializer.SerializeToUtf8Bytes(new {schema=1,id=id.Value,version=version.OpaqueValue,line=line.Value,amount=price?.Amount.ToString("G29",CultureInfo.InvariantCulture),currency=price?.Currency.Value});
-            var result=await store.MaintainAsync(context.Company,id,version.OpaqueValue,order=>order.SetPrice(line,price),ct,
+            var result=await store.MaintainAsync(context.Company,id,version.OpaqueValue,order=>null,ct,
                 async (tx,token)=>{var row=await db.MaterialRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Action==Action && x.KeyHash==hash,token);
                     if(row is null)return null;if(!row.KeyBytes.SequenceEqual(keyBytes) || !row.RequestBytes.SequenceEqual(request))return new(SqlSalesDraftStatus.IdempotencyConflict);
                     if(row.Actor is null || !row.Actor.SequenceEqual(actor))return new(SqlSalesDraftStatus.UnknownOutcome);

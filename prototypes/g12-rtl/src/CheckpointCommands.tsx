@@ -1,3 +1,4 @@
+import {AcceptanceDiscount,FinancialTotals,matchesAcceptedPricing,netAmount,reviewedPricing,type ReviewPricing} from './AcceptancePricing';
 import {positiveQuantity} from './quantity-input';
 import {useEffect,useRef,useState} from 'react';
 import {recoveryDecimal,recoveryFingerprint,useWorkflow,type WorkflowPending,type StoredWorkflowPending} from './workflow';
@@ -12,14 +13,16 @@ import {SuccessfulDelivery} from './SuccessfulDelivery';
 import {CustomerOrderReferenceSelector,type OrderCreateReference} from './CustomerOrderReferenceSelector';
 import {CustomerAcceptanceConditions,CustomerAcceptanceResult,CustomerAcceptanceSelector,CustomerAcceptanceSummary,readAcceptedResult,useCustomerOrderAcceptance} from './CustomerOrderAcceptance';
 import {DerivationConditions,DerivationResult,DerivationReview,matchesDerivedScope,type DerivedSalesOutcome} from './DerivedSalesCreation';
-import {PricingContext,PricingLines,PricingOrderSelector,PricingProposal,SavedPriceResult,useSalesOrderPricing,type PricingEdit} from './SalesOrderPricing';
-import {canonicalMoney,inputMoney,savedMoney} from './sales-money';
+import {PricingContext,PricingLines,PricingOrderSelector,SavedPriceResult,useSalesOrderPricing} from './SalesOrderPricing';
+import {canonicalMoney} from './sales-money';
 import {CommitmentConditions,CommitmentEffects,CommitmentResult,commitmentConditions,readCommitment,useCommitmentChecks,type CommitmentOutcome} from './SalesCommitment';
-import {UnitReferenceSelector} from './UnitReferenceSelector';
 import './journey.css';
 
 export type CheckpointAction = 'create'|'accept'|'derive'|'price'|'commit'|'plan'|'destination'|'depart'|'deliver';
-type Fields = {relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;reservationId:string;reservedAmount:string;reservations:ReadonlyArray<{id:string;amount:string}>;price:string;currency:string;version:string;key:string;context:string;locality:string;address:string;receiver:string;occurredAt:string};
+type CustomerCreateLine = {lineId:string;productOrSalesLineId:string;amount:string;uom:string};
+type CreateLine = {id:string;product:OrderCreateReference|null;quantity:string};
+const newCreateLine=():CreateLine=>({id:crypto.randomUUID(),product:null,quantity:""});
+type Fields = {acceptancePricing?:ReviewPricing;customerLines?:CustomerCreateLine[];notes?:string|null;relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;reservationId:string;reservedAmount:string;reservations:ReadonlyArray<{id:string;amount:string}>;price:string;currency:string;version:string;key:string;context:string;locality:string;address:string;receiver:string;occurredAt:string};
 export type CheckpointCommandResult = {kind:'success';body:Record<string,unknown>} | {kind:'failure';code:string};
 export interface CheckpointCommandService {
   enabled(action:CheckpointAction):boolean;
@@ -32,19 +35,19 @@ export interface CheckpointCommandService {
   recoverDeparture?(fields:Fields):Promise<CheckpointCommandResult>;
   recoverDelivery?(fields:Fields):Promise<CheckpointCommandResult>;
 }
-const actions:ReadonlyArray<[CheckpointAction,string]>=[['create','ایجاد سفارش مشتری'],['accept','پذیرش سفارش مشتری'],['derive','ایجاد سفارش فروش از سفارش مشتری'],['price','قیمت‌گذاری سفارش فروش'],['commit','ثبت تعهد فروش'],['plan','برنامه‌ریزی اجرا'],['destination','ثبت مقصد تحویل'],['depart','ثبت خروج فیزیکی کالا'],['deliver','ثبت تحویل موفق']];
-const fields:ReadonlyArray<[Exclude<keyof Fields,'reservations'>,string]>=[['relationship','رابطهٔ مشتری'],['customer','شناسهٔ سفارش مشتری'],['sales','شناسهٔ سفارش فروش'],['fulfillment','شناسهٔ اجرا'],['line','شناسهٔ خط'],['sourceLine','شناسهٔ خط فروش'],['product','شناسهٔ کالا'],['warehouse','شناسهٔ انبار'],['amount','مقدار'],['uom','واحد'],['reservationId','شناسهٔ رزرو'],['reservedAmount','مقدار مصرف رزرو'],['price','قیمت واحد'],['currency','ارز'],['version','نسخهٔ مورد انتظار'],['key','کلید فرمان'],['context','زمینهٔ مقصد'],['locality','شهر یا محدوده مقصد'],['address','نشانی کامل مقصد'],['receiver','دریافت‌کننده'],['occurredAt','زمان وقوع (ISO 8601)']];
+const actions:ReadonlyArray<[CheckpointAction,string]>=[['create','ایجاد سفارش مشتری'],['accept','پذیرش سفارش مشتری'],['derive','ایجاد سفارش فروش از سفارش مشتری'],['commit','ثبت تعهد فروش'],['plan','برنامه‌ریزی اجرا'],['destination','ثبت مقصد تحویل'],['depart','ثبت خروج فیزیکی کالا'],['deliver','ثبت تحویل موفق']];
+const fields:ReadonlyArray<[Exclude<keyof Fields,'reservations'|'customerLines'|'notes'|'acceptancePricing'>,string]>=[['relationship','رابطهٔ مشتری'],['customer','شناسهٔ سفارش مشتری'],['sales','شناسهٔ سفارش فروش'],['fulfillment','شناسهٔ اجرا'],['line','شناسهٔ خط'],['sourceLine','شناسهٔ خط فروش'],['product','شناسهٔ کالا'],['warehouse','شناسهٔ انبار'],['amount','مقدار'],['uom','واحد'],['reservationId','شناسهٔ رزرو'],['reservedAmount','مقدار مصرف رزرو'],['price','قیمت واحد'],['currency','ارز'],['version','نسخهٔ مورد انتظار'],['key','کلید فرمان'],['context','زمینهٔ مقصد'],['locality','شهر یا محدوده مقصد'],['address','نشانی کامل مقصد'],['receiver','دریافت‌کننده'],['occurredAt','زمان وقوع (ISO 8601)']];
 const actionHelp:Record<CheckpointAction,string>={
-  create:'مشتری را انتخاب کنید. افزودن کالا در زمان ایجاد سفارش اختیاری است.',
+  create:'مشتری را انتخاب کنید، اقلام سفارش را وارد کنید و پس از بازبینی نهایی سفارش را ثبت کنید.',
   accept:'اطلاعات سفارش و شرایط پذیرش را پیش از ثبت تصمیم بررسی کنید.',
-  derive:'از سفارش مشتری پذیرفته‌شده، پیش‌نویس فروش ایجاد کنید. قیمت و تعهد جداگانه ثبت می‌شوند.',
-  price:'یک ردیف پیش‌نویس را برای ثبت یا ویرایش قیمت انتخاب کنید.',commit:'پیش از تعهد، خطوط، قیمت و موانع اعلام‌شده را بررسی کنید.',
+  derive:'از سفارش مشتری پذیرفته‌شده، پیش‌نویس فروش با مبالغ پذیرفته‌شده ایجاد کنید. ثبت تعهد اقدامی جداگانه است.',
+  price:'بازیابی نتیجهٔ درخواست قدیمی قیمت',commit:'پیش از تعهد، خطوط، قیمت ثبت‌شده و موانع اعلام‌شده را بررسی کنید.',
   plan:'برای تعهد فروش، اجرا و مقدار تخصیص را ثبت کنید. برنامه‌ریزی به معنی خروج کالا نیست.',
   destination:'',depart:'',
   deliver:'پس از خروج کامل، دریافت‌کننده و زمان تحویل را ثبت کنید. ارسال جداگانه اختیاری است.'
 };
-const suggestedAction:Partial<Record<CheckpointAction,CheckpointAction>>={create:'accept',accept:'derive',derive:'price',price:'commit',commit:'plan'};
-const actionErrors:Record<string,string>={InvalidInput:'اطلاعات واردشده معتبر نیست؛ فیلدها را بررسی کنید.',BusinessPrecondition:'شرایط لازم برای این اقدام برقرار نیست. موانع نمایش‌داده‌شده را بررسی کنید.',BusinessRuleViolation:'این درخواست با شرایط سفارش سازگار نیست.',Unauthorized:'مجوز این اقدام در دسترس نیست.',NotFound:'مرجع مورد نظر یافت نشد.',StaleConflict:'اطلاعات تغییر کرده است؛ نسخه جاری را دوباره بخوانید و درخواست را بررسی کنید.',IdempotencyConflict:'این درخواست نیازمند بررسی و بازیابی نتیجه قبلی است.',TechnicalFailure:'ارتباط با خدمت در دسترس نیست.',UnknownOutcome:'نتیجه درخواست مشخص نیست؛ ابتدا نتیجه اصلی را بازیابی کنید.'};
+const suggestedAction:Partial<Record<CheckpointAction,CheckpointAction>>={create:'accept',accept:'derive',derive:'commit',commit:'plan'};
+const actionErrors:Record<string,string>={MissingProductPrice:'قیمت فروش واحد کالا تنظیم نشده است. ابتدا قیمت کالا را در اطلاعات پایه ثبت کنید.',InvalidInput:'اطلاعات واردشده معتبر نیست؛ فیلدها را بررسی کنید.',BusinessPrecondition:'شرایط لازم برای این اقدام برقرار نیست. موانع نمایش‌داده‌شده را بررسی کنید.',BusinessRuleViolation:'این درخواست با شرایط سفارش سازگار نیست.',Unauthorized:'مجوز این اقدام در دسترس نیست.',NotFound:'مرجع مورد نظر یافت نشد.',StaleConflict:'اطلاعات تغییر کرده است؛ نسخه جاری را دوباره بخوانید و درخواست را بررسی کنید.',IdempotencyConflict:'این درخواست نیازمند بررسی و بازیابی نتیجه قبلی است.',TechnicalFailure:'ارتباط با خدمت در دسترس نیست.',UnknownOutcome:'نتیجه درخواست مشخص نیست؛ ابتدا نتیجه اصلی را بازیابی کنید.'};
 function JourneyResult({value,showDetails}:{value:string;showDetails:boolean}) {
   let data:Record<string,unknown>|null=null;
   try {const parsed:unknown=JSON.parse(value);if(parsed && typeof parsed==='object' && !Array.isArray(parsed))data=parsed as Record<string,unknown>;}catch{/* Most results are already user-facing messages. */}
@@ -52,17 +55,22 @@ function JourneyResult({value,showDetails}:{value:string;showDetails:boolean}) {
   return <div role="status" className="journey-result"><strong>نتیجه ثبت شد</strong>{typeof data.number==='string' && <p>شماره: <bdi dir="ltr">{data.number}</bdi></p>}{showDetails && <details><summary>جزئیات مرجع و نتیجه</summary><pre dir="auto">{value}</pre></details>}</div>;
 }
 const initial={...Object.fromEntries(fields.map(([name])=>[name,''])),reservations:[]} as unknown as Fields;
+const normalizedNotes=(notes?:string|null)=>notes && !/^\p{White_Space}*$/u.test(notes)?notes:null;
 function createPayload(f:Fields) {
-  return {relationshipId:f.relationship,idempotencyKey:f.key,lines:f.line?[{lineId:f.line,productOrSalesLineId:f.product,amount:f.amount,uom:f.uom}]:[]};
+  const notes=normalizedNotes(f.notes);
+  return {relationshipId:f.relationship,idempotencyKey:f.key,...(notes===null?{}:{notes}),lines:f.customerLines ?? (f.line?[{lineId:f.line,productOrSalesLineId:f.product,amount:f.amount,uom:f.uom}]:[])};
 }
 
-function createEvidence(relationship:string, lines:{lineId:string;productId:string;amount:string;uom:string}[]) {
-  if(lines.length===0)return recoveryFingerprint([relationship,[]]);
+function createEvidence(relationship:string, lines:{lineId:string;productId:string;amount:string;uom:string}[], notes?:string|null) {
   // Keep the existing single-line fingerprint so pending requests survive upgrades.
-  const [line]=lines;
-  const amount=typeof line?.amount==='string'?recoveryDecimal(line.amount):null;
-  if(lines.length!==1 || !line?.lineId || !line.productId || !amount || amount==='0' || !line.uom)throw Error('Invalid order line evidence');
-  return recoveryFingerprint([relationship,line.lineId,line.productId,amount,line.uom]);
+  const material=lines.map(line=>{
+    const amount=typeof line?.amount==='string'?recoveryDecimal(line.amount):null;
+    if(!line?.lineId || !line.productId || !amount || amount==='0' || !line.uom)throw Error('Invalid order line evidence');
+    return [line.lineId,line.productId,amount,line.uom];
+  });
+  const evidence=material.length===1?[relationship,...material[0]]:[relationship,material];
+  const normalized=normalizedNotes(notes);
+  return recoveryFingerprint(normalized===null?evidence:[...evidence,normalized]);
 }
 function validDerivation(value:Record<string,unknown>,customer:string):value is Record<string,unknown> & DerivedSalesOutcome {
   const lines=value.lines;
@@ -94,13 +102,13 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
     } catch { /* An unavailable capability source grants nothing. */ }
     return new CheckpointHttpCommands(send,new Set<CheckpointAction>());
   }
-  enabled(action:CheckpointAction) { return this.available.has(action); }
+  enabled(action:CheckpointAction) { return action!=='price' && this.available.has(action); }
   async recoverCreate(f:Fields):Promise<CheckpointCommandResult> {
     if(!this.enabled('create')) return {kind:'failure',code:'Unavailable'};
     try {
       const response=await this.send('/candidate/checkpoint/customer-orders/recover-create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(createPayload(f))});
       const value=await response.json().catch(()=>null) as Record<string,unknown>|null;
-      if(response.ok && value && ['id','number','version'].every(name=>typeof value[name]==='string' && (value[name] as string).trim()) && value.replayed===true) return {kind:'success',body:value};
+      if(response.ok && value && ['id','number','version'].every(name=>typeof value[name]==='string' && (value[name] as string).trim()) && value.replayed===true && (value.notes ?? null)===normalizedNotes(f.notes)) return {kind:'success',body:value};
       return {kind:'failure',code:typeof value?.code==='string'?value.code:response.status===403?'Unauthorized':'UnknownOutcome'};
     } catch { return {kind:'failure',code:'UnknownOutcome'}; }
   }
@@ -116,7 +124,7 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
   async recoverAccept(f:Fields):Promise<CheckpointCommandResult> {
     if(!this.enabled('accept')) return {kind:'failure',code:'Unavailable'};
     try {
-      const response=await this.send(`/candidate/checkpoint/customer-orders/${encodeURIComponent(f.customer)}/recover-acceptance`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:f.version,idempotencyKey:f.key})});
+      const response=await this.send(`/candidate/checkpoint/customer-orders/${encodeURIComponent(f.customer)}/recover-acceptance`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:f.version,idempotencyKey:f.key,pricing:f.acceptancePricing})});
       const value=await response.json().catch(()=>null) as Record<string,unknown>|null;
       if(response.ok && value && value.replayed===true && value.id===f.customer && typeof value.version==='string' && value.version.trim()) return {kind:'success',body:value};
       return {kind:'failure',code:typeof value?.code==='string'?value.code:response.status===403?'Unauthorized':'UnknownOutcome'};
@@ -160,13 +168,12 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
     } catch { return {kind:'failure',code:'UnknownOutcome'}; }
   }
   async execute(action:CheckpointAction,f:Fields):Promise<CheckpointCommandResult> {
-    if(!this.enabled(action)) return {kind:'failure',code:'Unavailable'};
+    if(action==='price' || !this.enabled(action)) return {kind:'failure',code:'Unavailable'};
     const version={expectedVersion:f.version,idempotencyKey:f.key};
     const line={lineId:f.line,productOrSalesLineId:action==='create'?f.product:f.sourceLine,amount:f.amount,uom:f.uom};
-    const routes:Record<CheckpointAction,[string,object]>={
+    const routes:Record<Exclude<CheckpointAction,'price'>,[string,object]>={
       create:['customer-orders',createPayload(f)],
-      accept:[`customer-orders/${encodeURIComponent(f.customer)}/accept`,version],derive:[`customer-orders/${encodeURIComponent(f.customer)}/derive-sales-order`,version],
-      price:[`sales-orders/${encodeURIComponent(f.sales)}/line-price-correlated`,{expectedVersion:f.version,idempotencyKey:f.key,lineId:f.sourceLine,amount:f.price||null,currency:f.currency||null}],
+      accept:[`customer-orders/${encodeURIComponent(f.customer)}/accept`,{...version,pricing:f.acceptancePricing}],derive:[`customer-orders/${encodeURIComponent(f.customer)}/derive-sales-order`,version],
       commit:[`sales-orders/${encodeURIComponent(f.sales)}/commit`,version],plan:['fulfillments',{salesOrderId:f.sales,expectedVersion:f.version,warehouseId:f.warehouse,requestKey:f.key,lines:[line]}],
       destination:[`fulfillments/${encodeURIComponent(f.fulfillment)}/destination-correlated`,{expectedVersion:f.version,idempotencyKey:f.key,context:f.context,locality:f.locality,fullAddress:f.address}],
       depart:[`fulfillments/${encodeURIComponent(f.fulfillment)}/departures`,this.departureBody(f)],
@@ -177,7 +184,8 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
       if(response.ok && value && typeof value==='object') {
         const required=action==='deliver'?['deliveryId','documentId','number','version']:action==='create' || action==='derive' || action==='plan'?['id','number','version']:['id','version'];
         const validFields=required.every(name=>typeof value[name]==='string' && (value[name] as string).trim());
-        if((action==='accept' && value.id!==f.customer) || ((action==='price' || action==='commit') && value.id!==f.sales) || (action==='destination' && value.id!==f.fulfillment)) return {kind:'failure',code:'UnknownOutcome'};
+        if((action==='accept' && value.id!==f.customer) || (action==='commit' && value.id!==f.sales) || (action==='destination' && value.id!==f.fulfillment)) return {kind:'failure',code:'UnknownOutcome'};
+        if(action==='create' && (value.notes ?? null)!==normalizedNotes(f.notes)) return {kind:'failure',code:'UnknownOutcome'};
         if(action==='derive' && !validDerivation(value,f.customer)) return {kind:'failure',code:'UnknownOutcome'};
         if(action==='plan' && !validPlan(value,f)) return {kind:'failure',code:'UnknownOutcome'};
         if(validFields) return {kind:'success',body:value};
@@ -213,9 +221,19 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
   },[departureEntry]);
   const [values,setValues]=useState<Fields>(initial); const [pending,setPending]=useState(false); const [result,setResult]=useState(''); const [uncertain,setUncertain]=useState(false);
   const [customerSelection,setCustomerSelection]=useState<OrderCreateReference|null>(null);
-  const [productSelection,setProductSelection]=useState<OrderCreateReference|null>(null);
-  const [createQuantity,setCreateQuantity]=useState('');
-  const [createUnit,setCreateUnit]=useState({code:'',label:''});
+  const [createStep,setCreateStep]=useState<1|2|3|4>(1);
+  const [createNotes,setCreateNotes]=useState('');
+  const [createLines,setCreateLines]=useState<CreateLine[]>(()=>[newCreateLine()]);
+  const changeLine=(id:string,change:Partial<CreateLine>)=>setCreateLines(lines=>lines.map(line=>line.id===id?{...line,...change}:line));
+  function resetCreateForm() {
+    setCustomerSelection(null);
+    setCreateLines([newCreateLine()]);
+    setCreateNotes('');
+    setCreateStep(1);
+    setReview(false);
+    setReviewedValues('');
+    setCreateRecoveryTarget(undefined);
+  }
   const [acceptanceOverride,setAcceptanceOverride]=useState<string|null|undefined>(undefined);
   const [acceptanceRevision,setAcceptanceRevision]=useState(0);
   const [acceptedResult,setAcceptedResult]=useState<ReturnType<typeof readAcceptedResult>>(null);
@@ -226,7 +244,6 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
   const [commitOverride,setCommitOverride]=useState<string|null|undefined>(undefined);
   const [commitRevision,setCommitRevision]=useState(0);
   const [committedResult,setCommittedResult]=useState<{value:CommitmentOutcome;recovered:boolean}|null>(null);
-  const [pricingEdit,setPricingEdit]=useState<PricingEdit|null>(null);
   const [savedPrice,setSavedPrice]=useState<{amount:string|null;currency:string|null}|null>(null);
   const [derivedResult,setDerivedResult]=useState<(DerivedSalesOutcome & {
     source:NonNullable<ReturnType<typeof useCustomerOrderAcceptance>['order']>;
@@ -252,9 +269,12 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
     bindRecovery(saved);
     if(saved.operation==='CO-accept'){setAcceptanceOverride(saved.target);setAcceptanceRevision(x=>x+1);setAcceptedResult(null);}
     else if(saved.operation==='DerivedSalesCreate'){setDerivationOverride(saved.target);setDerivationRevision(x=>x+1);setDerivedResult(null);}
-    else if(saved.operation==='SalesPrice'){setPricingOverride(saved.target);setPricingRevision(x=>x+1);setPricingEdit(null);setSavedPrice(null);}
+    else if(saved.operation==='SalesPrice'){setPricingOverride(saved.target);setPricingRevision(x=>x+1);setSavedPrice(null);}
     else if(saved.operation==='SalesCommit'){setCommitOverride(saved.target);setCommitRevision(x=>x+1);setCommittedResult(null);}
-    else {setCustomerSelection(null);setCreateRecoveryTarget(saved.target);}
+    else {
+      if(customerSelection?.reference.id!==saved.target){setCustomerSelection(null);setCreateStep(1);}
+      setCreateRecoveryTarget(saved.target);
+    }
     setAction(recoveryAction.current!);setReview(false);setSuggested(null);setResult('');workflow?.setUncertain('checkpoint');return true;
   }
   usePendingSelection(scope,['CO-create','CO-accept','DerivedSalesCreate','SalesCommit','SalesPrice'],selectRecovery,'checkpoint-recovery');
@@ -277,21 +297,18 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
   useEffect(()=>{if(workflow?.current.fulfillmentId && !uncertainRef.current && !pendingRef.current) setValues(current=>({...current,fulfillment:workflow.current.fulfillmentId!,version:workflow.current.fulfillmentVersion ?? current.version,warehouse:workflow.current.warehouseId ?? current.warehouse,line:workflow.current.lineId ?? current.line,uom:workflow.current.uom ?? current.uom,reservationId:workflow.current.reservationId ?? current.reservationId}));},[workflow?.current.fulfillmentId,workflow?.current.fulfillmentVersion,workflow?.current.warehouseId,workflow?.current.lineId,workflow?.current.uom,workflow?.current.reservationId]);
   const acceptanceId=acceptanceOverride===undefined?workflow?.current.customerId:acceptanceOverride ?? undefined;
   const acceptance=useCustomerOrderAcceptance(send,scope?.companyId,action==='accept'?acceptanceId:undefined,acceptanceRevision);
-  const canAccept=acceptance.eligible && acceptedResult?.id!==acceptanceId;
+  const [discountEnabled,setDiscountEnabled]=useState(false);
+  const [discountInput,setDiscountInput]=useState('0');
+  useEffect(()=>{setDiscountEnabled(false);setDiscountInput('0');},[acceptanceId]);
+  const acceptancePricing=reviewedPricing(acceptance.evidence?.quote,discountEnabled,discountInput);
+  const canAccept=acceptance.eligible && acceptedResult?.id!==acceptanceId && !!acceptancePricing;
   const derivationId=derivationOverride===undefined?workflow?.current.customerId:derivationOverride ?? undefined;
   const derivation=useCustomerOrderAcceptance(send,scope?.companyId,action==='derive'?derivationId:undefined,derivationRevision,'derive');
   const canDerive=derivation.order?.facts.state==='Accepted' && derivation.order.facts.lines.length>0 &&
     derivation.evidence?.derivation?.exists===false && derivedResult?.sourceOrderId!==derivationId;
   const pricingId=pricingOverride===undefined?workflow?.current.salesId:pricingOverride ?? undefined;
   const pricing=useSalesOrderPricing(send,scope?.companyId,action==='price'?pricingId:undefined,pricingRevision);
-  const pricingLine=pricing.order?.facts.lines.find(line=>line.lineId===pricingEdit?.lineId);
-  const proposedAmount=pricingEdit?inputMoney(pricingEdit.amount):null;
-  const priorPrice=savedMoney(pricingLine?.price);
-  const priceChanged=!!pricingEdit && (pricingEdit.clear?!!priorPrice:proposedAmount!==null && !!pricingEdit.currency.trim() &&
-    (proposedAmount!==priorPrice?.amount || pricingEdit.currency!==priorPrice?.currency));
-  const canPrice=pricing.order?.facts.state==='Draft' && !!pricing.evidence && !!pricingLine && priceChanged;
-  const fullyPriced=pricing.order?.facts.state==='Draft' && pricing.order.facts.lines.length>0 &&
-    pricing.order.facts.lines.every(line=>savedMoney(line.price)!==null);
+  const capturedDerived=useSalesOrderPricing(send,scope?.companyId,action==='derive'?derivedResult?.id:undefined,0);
   const commitId=commitOverride===undefined?workflow?.current.salesId:commitOverride ?? undefined;
   const commitment=useSalesOrderPricing(send,scope?.companyId,action==='commit'?commitId:undefined,commitRevision);
   const commitChecks=useCommitmentChecks(send,commitment.order);
@@ -330,14 +347,14 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
       return isOperationBlocked(scope,operation,target,deps);
     } catch{return true;}
   }
-  const createAmount=positiveQuantity(createQuantity);
-  const createHasItem=!!productSelection || !!createQuantity.trim();
-  const validCreate=!!scope && customerSelection?.reference.companyId===scope.companyId &&
-    (!createHasItem || (productSelection?.reference.companyId===scope.companyId && !!createAmount && !!createUnit.code));
-  const reviewSnapshot=()=>JSON.stringify(action==='create'?[scope,customerSelection,productSelection,createQuantity,createUnit]:
-    action==='accept'?[scope,acceptance.order?.ref,acceptance.order?.version]:
+  const validCustomer=!!send && !!scope && customerSelection?.reference.companyId===scope.companyId;
+  const displayedCreateStep=validCustomer?createStep:1;
+  const validCreate=validCustomer &&
+    createLines.length>0 && createLines.every(line=>line.product?.reference.companyId===scope.companyId && !!line.product.uom && !!positiveQuantity(line.quantity));
+  const reviewSnapshot=()=>JSON.stringify(action==='create'?[scope,customerSelection,createLines,createNotes]:
+    action==='accept'?[scope,acceptance.order?.ref,acceptance.order?.version,acceptancePricing]:
     action==='derive'?[scope,derivation.order?.ref,derivation.order?.version]:
-    action==='price'?[scope,pricing.order?.ref,pricing.order?.version,pricingEdit]:
+    action==='price'?[scope,pricing.order?.ref,pricing.order?.version]:
     action==='commit'?[scope,commitment.order?.ref,commitment.order?.version,commitChecks]:values);
   function showCommitment(value:CommitmentOutcome,recovered:boolean) {
     setCommittedResult({value,recovered});setCommitOverride(value.id);
@@ -357,7 +374,7 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
     setDerivationOverride(undefined);setDerivedResult(null);
   }
   function showDerivation(value:DerivedSalesOutcome,source:NonNullable<typeof derivation.order>,currentVersion?:string) {
-    setPricingOverride(undefined);setPricingEdit(null);setSavedPrice(null);
+    setPricingOverride(undefined);setSavedPrice(null);
     setDerivedResult({...value,source,evidence:derivation.order?.ref.id===source.ref.id?derivation.evidence:undefined});
     setDerivationOverride(source.ref.id);
     setDerivationRevision(current=>current+1);
@@ -365,11 +382,12 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
       sourceLine:value.lines.length===1?value.lines[0].lineId:''}));
     workflow?.update({customerId:source.ref.id,customerVersion:source.version,customerNumber:{id:source.ref.id,value:source.facts.businessNumber},
       salesId:value.id,salesVersion:currentVersion,salesNumber:{id:value.id,value:value.number},fulfillmentId:undefined,fulfillmentVersion:undefined});
-    setResult('');setSuggested(currentVersion?'price':null);
+    setResult('');setSuggested(currentVersion?'commit':null);
   }
   async function run(action:CheckpointAction) {
     if(action==='depart')return;
     if(!commands?.enabled(action) || pendingRef.current || pendingBlocks(action)) return;
+    if(action==='create' && (createStep!==4 || !validCreate || reviewedValues!==reviewSnapshot()))return;
     // A prior independent command stays in the registry; only the selected recovery pointers change.
     durableCreate.current=null;durableAccept.current=null;durableDerive.current=null;durableCommit.current=null;durablePrice.current=null;
     recoveryRequest.current=null;uncertainRef.current=false;setUncertain(false);
@@ -381,10 +399,10 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         if(!send || !scope || !validCreate || !customerSelection)return;
         try {
           request={...values,relationship:customerSelection.reference.id,key:crypto.randomUUID(),
-            line:createHasItem?crypto.randomUUID():'',product:productSelection?.reference.id ?? '',amount:createAmount ?? '',uom:createUnit.code};
+            notes:normalizedNotes(createNotes),customerLines:createLines.map(line=>({lineId:line.id,productOrSalesLineId:line.product!.reference.id,amount:positiveQuantity(line.quantity)!,uom:line.product!.uom!}))};
           const lines=createPayload(request).lines.map(line=>({...line,productId:line.productOrSalesLineId}));
           const saved:WorkflowPending={...scope,operation:'CO-create',key:request.key,target:request.relationship,
-            submittedAt:new Date().toISOString(),contextIdentity:await createEvidence(request.relationship,lines)};
+            submittedAt:new Date().toISOString(),contextIdentity:await createEvidence(request.relationship,lines,request.notes)};
           durableCreate.current=registerPending(saved);
           workflow?.setUncertain('checkpoint');
         } catch {
@@ -396,10 +414,10 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
       if(action==='accept'){
         if(!send || !scope || !canAccept || !acceptance.order)return;
         try {
-          request={...values,customer:acceptance.order.ref.id,version:acceptance.order.version,key:crypto.randomUUID()};
+          request={...values,customer:acceptance.order.ref.id,version:acceptance.order.version,key:crypto.randomUUID(),acceptancePricing:acceptancePricing!};
           recoveryRequest.current=request;
           durableAccept.current=registerPending({...scope,operation:'CO-accept',key:request.key,target:request.customer,
-            expectedVersion:request.version,businessNumber:acceptance.order.facts.businessNumber,submittedAt:new Date().toISOString()});
+            expectedVersion:request.version,businessNumber:acceptance.order.facts.businessNumber,acceptanceRequest:JSON.stringify(request.acceptancePricing),submittedAt:new Date().toISOString()});
           workflow?.setUncertain('checkpoint');
         } catch {
           recoveryRequest.current=null;recoveryAction.current=null;
@@ -432,23 +450,6 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
           setResult('ذخیره اطلاعات بازیابی ممکن نیست؛ درخواست ارسال نشد.');return;
         }
       }
-      if(action==='price'){
-        if(!send || !scope || !canPrice || !pricing.order || !pricingLine || !pricingEdit)return;
-        const amount=pricingEdit.clear?null:proposedAmount;
-        const currency=pricingEdit.clear?null:pricingEdit.currency;
-        setSavedPrice(null);
-        try {
-          request={...values,sales:pricing.order.ref.id,sourceLine:pricingLine.lineId,version:pricing.order.version,key:crypto.randomUUID(),
-            price:amount ?? '',currency:currency ?? ''};
-          durablePrice.current=registerPending({...scope,operation:'SalesPrice',target:request.sales,key:request.key,expectedVersion:request.version,customerOrderId:pricing.order.facts.source?.id ?? null,businessNumber:pricing.order.facts.businessNumber,
-            submittedAt:new Date().toISOString(),contextIdentity:await recoveryFingerprint([request.sales,request.version,request.sourceLine,amount,currency])});
-          recoveryRequest.current=request;
-          workflow?.setUncertain('checkpoint');
-        } catch {
-          recoveryRequest.current=null;recoveryAction.current=null;
-          setResult('ذخیره اطلاعات بازیابی ممکن نیست؛ درخواست ارسال نشد.');return;
-        }
-      }
       const outcome=await commands.execute(action,request);
       if(outcome.kind==='success') {
         const body=outcome.body;
@@ -465,7 +466,7 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         if(action==='accept' && durableAccept.current){
           const saved=durableAccept.current;
           const accepted=readAcceptedResult(body,saved.target,saved.actorId);
-          if(!accepted || accepted.number!==acceptance.order?.facts.businessNumber){
+          if(!accepted || accepted.number!==acceptance.order?.facts.businessNumber || !matchesAcceptedPricing(body.pricing,request.acceptancePricing)){
             markRecoveryNeeded(saved,saved.recordId);
             uncertainRef.current=true;setUncertain(true);workflow?.setUncertain('checkpoint');setResult('نتیجه پذیرش قابل تأیید نیست.');return;
           }
@@ -493,6 +494,7 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         if(action==='create' && durableCreate.current){resolvePending(durableCreate.current!,durableCreate.current!.recordId);clearResolved(durableCreate.current!,durableCreate.current!.recordId);durableCreate.current=null;workflow?.setUncertain(null);setAcceptanceOverride(undefined);setAcceptedResult(null);}
         if(action==='derive' && durableDerive.current){resolvePending(durableDerive.current,durableDerive.current.recordId);clearResolved(durableDerive.current,durableDerive.current.recordId);durableDerive.current=null;workflow?.setUncertain(null);}
         recoveryRequest.current=null;recoveryAction.current=null;
+        if(action==='create')resetCreateForm();
         setResult(JSON.stringify(body));setSuggested(suggestedAction[action] ?? null);
       }
       else { if(['UnknownOutcome','TechnicalFailure','AuthenticationRequired','RecoveryUnavailable'].includes(outcome.code) || ((action==='create' && durableCreate.current || action==='accept' && durableAccept.current || action==='derive' && durableDerive.current || action==='commit' && durableCommit.current || action==='price' && durablePrice.current) && (outcome.code==='IdempotencyConflict' || outcome.code==='LegacyRecoveryUnavailable' || outcome.code==='InProgress'))){if(action==='accept' && durableAccept.current)markRecoveryNeeded(durableAccept.current,durableAccept.current.recordId);uncertainRef.current=true;setUncertain(true);workflow?.setUncertain('checkpoint');} else if(action==='create' && durableCreate.current || action==='accept' && durableAccept.current || action==='derive' && durableDerive.current || action==='commit' && durableCommit.current || action==='price' && durablePrice.current){const saved=durableCreate.current ?? durableAccept.current ?? durableDerive.current ?? durableCommit.current ?? durablePrice.current;if(saved){resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);}durableCreate.current=null;durableAccept.current=null;durableDerive.current=null;durableCommit.current=null;durablePrice.current=null;workflow?.setUncertain(null);} setResult(`عملیات انجام نشد یا نتیجه قابل تأیید نیست: ${outcome.code}`); }
@@ -508,15 +510,11 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         if(outcome.code==='StaleConflict')setResult('سفارش مبدأ تغییر کرده است. اطلاعات تازه را بازبینی و دوباره تأیید کنید.');
         if(outcome.code==='DuplicateSource')setResult('برای این مبدأ قبلاً سفارش فروش ایجاد شده است.');
       }
-      if(action==='price' && outcome.kind==='failure' && ['StaleConflict','BusinessPrecondition','NotFound'].includes(outcome.code)){
-        setPricingRevision(current=>current+1);
-        if(outcome.code==='StaleConflict')setResult('سفارش پس از بازبینی تغییر کرد. ورودی شما حفظ شد. قیمت را با اطلاعات تازه بازبینی و دوباره تأیید کنید.');
-      }
       if(action==='commit' && outcome.kind==='failure' && ['StaleConflict','BusinessPrecondition','BusinessRuleViolation','NotFound'].includes(outcome.code)){
         setCommitRevision(current=>current+1);
         if(outcome.code==='StaleConflict')setResult('سفارش پس از بازبینی تغییر کرد. اطلاعات و شرایط تازه را بازبینی و دوباره تأیید کنید.');
       }
-    } catch { uncertainRef.current=true;setUncertain(true);workflow?.setUncertain('checkpoint');setResult('نتیجه نامشخص است؛ تا بازیابی نتیجه فرمان دیگری ارسال نکنید.'); } finally { pendingRef.current=false;setPending(false); }
+    } catch { uncertainRef.current=true;setUncertain(true);workflow?.setUncertain('checkpoint');setResult('نتیجه نامشخص است؛ تا بازیابی نتیجه فرمان دیگری ارسال نکنید.'); } finally { pendingRef.current=false;setPending(false);if(action==='create')setCreateStep(step=>step===4?2:step); }
   }
   async function finishPrice(saved:StoredWorkflowPending) {
     if(!send || !scope || saved.companyId!==scope.companyId || saved.actorId!==scope.actorId || !saved.expectedVersion)throw Error('Invalid scope');
@@ -534,7 +532,7 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
     uncertainRef.current=false;setUncertain(false);workflow?.setUncertain(null);
     workflow?.update({salesId:saved.target,salesVersion:currentVersion,
       salesNumber:current.kind==='success'?{id:saved.target,value:current.value.facts.businessNumber}:undefined});
-    setPricingOverride(saved.target);setPricingEdit(null);setPricingRevision(current=>current+1);
+    setPricingOverride(saved.target);setPricingRevision(current=>current+1);
     setAction('price');setSavedPrice({amount,currency});setResult('');
   }
   async function recoverCommand(mode:'lookup'|'retry'|'close'='lookup',selected=inlinePending) {
@@ -584,9 +582,10 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         if(mode==='retry' && !window.confirm(`درخواست اصلی پذیرش سفارش ${inlineNumber} بدون تغییر دوباره ارسال می‌شود و ممکن است پذیرش ثبت شود. ادامه می‌دهید؟`))return;
         if(mode==='close' && !window.confirm(`درخواست اصلی پذیرش سفارش ${inlineNumber} در صورت امکان بدون ثبت عملیات بسته می‌شود. اگر قبلاً پذیرش ثبت شده باشد، همان نتیجه بازیابی می‌شود. ادامه می‌دهید؟`))return;
         const route=mode==='retry'?'accept':mode==='close'?'close-acceptance-key':'recover-acceptance';
-        const response=await send(`/candidate/checkpoint/customer-orders/${encodeURIComponent(saved.target)}/${route}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:saved.expectedVersion,idempotencyKey:saved.key})});const value=await response.json().catch(()=>null);
+        const originalPricing=saved.acceptanceRequest?JSON.parse(saved.acceptanceRequest) as ReviewPricing:undefined;
+        const response=await send(`/candidate/checkpoint/customer-orders/${encodeURIComponent(saved.target)}/${route}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expectedVersion:saved.expectedVersion,idempotencyKey:saved.key,pricing:originalPricing})});const value=await response.json().catch(()=>null);
         setRecoveryChecks(previous=>({...previous,[saved.recordId]:new Date().toISOString()}));
-        const accepted=response.ok && (mode==='retry' || value?.replayed===true)?readAcceptedResult(value,saved.target,saved.actorId):null;
+        const accepted=response.ok && (mode==='retry' || value?.replayed===true) && matchesAcceptedPricing(value?.pricing,originalPricing)?readAcceptedResult(value,saved.target,saved.actorId):null;
         const closed=response.status===409 && value?.code==='NotApplied';
         if(!accepted && !closed){
           markRecoveryNeeded(saved,saved.recordId);
@@ -602,8 +601,8 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
     if(recoveryAction.current==='create' && durableCreate.current && send) {
       if(pendingRef.current || !uncertainRef.current)return;const saved=durableCreate.current;pendingRef.current=true;setPending(true);
       try{const response=await send('/candidate/checkpoint/customer-orders/recover-create-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idempotencyKey:saved.key})});const value=await response.json().catch(()=>null);
-        if(!response.ok || value?.replayed!==true || value.actorId!==saved.actorId || value.relationshipId!==saved.target || typeof value.id!=='string' || !value.id || typeof value.number!=='string' || !value.number || typeof value.version!=='string' || !value.version || !Array.isArray(value.lines) || await createEvidence(value.relationshipId,value.lines)!==saved.contextIdentity){setResult('نتیجه ایجاد سفارش تأیید نشد و همچنان نامشخص است. درخواست جدید ثبت نکنید؛ برای بررسی با پشتیبانی تماس بگیرید.');return;}
-        resolvePending(durableCreate.current!,durableCreate.current!.recordId);clearResolved(durableCreate.current!,durableCreate.current!.recordId);durableCreate.current=null;recoveryRequest.current=null;recoveryAction.current=null;uncertainRef.current=false;setUncertain(false);workflow?.setUncertain(null);setValues(current=>({...current,customer:value.id,version:value.version,key:'',sales:'',fulfillment:'',sourceLine:''}));publish('create',value);setAcceptanceOverride(undefined);setAcceptedResult(null);setSuggested('accept');setResult('نتیجه اصلی ایجاد سفارش بازیابی شد.');
+        if(!response.ok || value?.replayed!==true || value.actorId!==saved.actorId || value.relationshipId!==saved.target || typeof value.id!=='string' || !value.id || typeof value.number!=='string' || !value.number || typeof value.version!=='string' || !value.version || !Array.isArray(value.lines) || (value.notes!=null && typeof value.notes!=='string') || await createEvidence(value.relationshipId,value.lines,value.notes)!==saved.contextIdentity){setResult('نتیجه ایجاد سفارش تأیید نشد و همچنان نامشخص است. درخواست جدید ثبت نکنید؛ برای بررسی با پشتیبانی تماس بگیرید.');return;}
+        resolvePending(durableCreate.current!,durableCreate.current!.recordId);clearResolved(durableCreate.current!,durableCreate.current!.recordId);durableCreate.current=null;recoveryRequest.current=null;recoveryAction.current=null;uncertainRef.current=false;setUncertain(false);workflow?.setUncertain(null);setValues(current=>({...current,customer:value.id,version:value.version,key:'',sales:'',fulfillment:'',sourceLine:''}));publish('create',value);setAcceptanceOverride(undefined);setAcceptedResult(null);resetCreateForm();setSuggested('accept');setResult('نتیجه اصلی ایجاد سفارش بازیابی شد.');
       }catch{setResult('بازیابی نتیجه در دسترس نیست و نتیجه همچنان نامشخص است. اتصال را بررسی کنید؛ اگر مشکل ادامه داشت با پشتیبانی تماس بگیرید.');}finally{pendingRef.current=false;setPending(false);}return;
     }
     const action=recoveryAction.current; const recover=action==='create'?commands?.recoverCreate?.bind(commands):action==='accept'?commands?.recoverAccept?.bind(commands):action==='derive'?commands?.recoverDerive?.bind(commands):action==='commit'?commands?.recoverCommit?.bind(commands):undefined;
@@ -619,13 +618,16 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
           if(action==='derive') { next.sales=outcome.body.id as string;next.line=''; const lines=outcome.body.lines;next.sourceLine=Array.isArray(lines) && lines.length===1 && typeof lines[0]?.lineId==='string'?lines[0].lineId:''; }
           return next;
         });
-        if(action) publish(action,outcome.body); recoveryRequest.current=null;recoveryAction.current=null;uncertainRef.current=false;setUncertain(false);workflow?.setUncertain(null);setResult(JSON.stringify(outcome.body));
+        if(action) publish(action,outcome.body); recoveryRequest.current=null;recoveryAction.current=null;uncertainRef.current=false;setUncertain(false);workflow?.setUncertain(null);
+        if(action==='create')resetCreateForm();
+        setResult(JSON.stringify(outcome.body));
       } else setResult(`بازیابی نتیجه را تأیید نکرد: ${outcome.kind==='failure'?outcome.code:'UnknownOutcome'}`);
     } catch { setResult('نتیجه بازیابی نامشخص است.'); }
     finally { pendingRef.current=false;setPending(false); }
   }
   function chooseAction(next:CheckpointAction, departureId?:string) {
     setAction(next);setReview(false);setSuggested(null);
+    if(next!==action && createStep===4)setCreateStep(3);
     if(next==='depart' && next!==action){setDepartureStart(previous=>({entry:previous.entry+1,id:departureId ?? workflow?.current.fulfillmentId}));setResult('');}
     if(next==='deliver' && next!==action){setDeliveryStart(previous=>({entry:previous.entry+1,id:departureId ?? workflow?.current.fulfillmentId}));setResult('');}
     if(next==='destination' && next!==action){setDestinationEntry(count=>count+1);setResult('');}
@@ -645,12 +647,12 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
     }
 
   }
-  const actionLabel=actions.find(([id])=>id===action)![1];
+  const actionLabel=actions.find(([id])=>id===action)?.[1] ?? 'بازیابی سابقهٔ قیمت';
   const createDisabled=pending || review;
-  const canReview=commands?.enabled(action) && !pending && !pendingBlocks(action) &&
+  const canReview=action!=='price' && commands?.enabled(action) && !pending && !pendingBlocks(action) &&
     (action!=='create' || validCreate) && (action!=='accept' || canAccept) && (action!=='derive' || canDerive) &&
-    (action!=='price' || canPrice) && (action!=='commit' || canCommit);
-  const reviewLabel=action==='price'?'ثبت قیمت':action==='derive'?'ایجاد سفارش فروش':actionLabel;
+    (action!=='commit' || canCommit);
+  const reviewLabel=action==='derive'?'ایجاد سفارش فروش':actionLabel;
   const current=workflow?.current;
   const currentCustomerNumber=action==='accept'?acceptance.order?.facts.businessNumber ??
     (current?.customerNumber?.id===acceptanceId?current?.customerNumber?.value:undefined):
@@ -700,26 +702,70 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
       onDestination={commands?.enabled('destination')?()=>chooseAction('destination'):undefined} onOperations={onOpenOperations}/>}
     {action==='plan' && (!send || !scope) && <><p role="status">زمینهٔ شرکت برای برنامه‌ریزی در دسترس نیست.</p>
       <button type="button" disabled>بازبینی برنامه‌ریزی اجرا</button></>}
-    {send && scope && <div className="order-create" hidden={action!=='create' || review}>
-      <fieldset><legend>اطلاعات مشتری</legend>
+    {action==='create' && <div className="order-create" dir="rtl">
+      {createStep===1 || !validCustomer || !send || !scope ? <fieldset><legend>مرحلهٔ ۱ از ۴ — انتخاب مشتری</legend>
+        {send && scope ?
         <CustomerOrderReferenceSelector send={send} companyId={scope.companyId} type="CustomerRelationship" value={customerSelection}
-          disabled={createDisabled || action!=='create'} onSelect={item=>{setCreateRecoveryTarget(undefined);setCustomerSelection(item);setResult('');}}/>
-      </fieldset>
-      <fieldset><legend>اقلام سفارش</legend>
-        <CustomerOrderReferenceSelector send={send} companyId={scope.companyId} type="Product" value={productSelection}
-          disabled={createDisabled || action!=='create'} onSelect={item=>{
-            if(item?.reference.id!==productSelection?.reference.id)setCreateUnit({code:'',label:''});
-            if(!item)setCreateQuantity('');
-            setProductSelection(item);
-          }}/>
-        <div className="order-create-quantity">
-          <label>مقدار<input dir="ltr" inputMode="decimal" maxLength={40} disabled={!productSelection || createDisabled}
-            value={createQuantity} onChange={event=>setCreateQuantity(event.target.value)} /></label>
-          <UnitReferenceSelector key={productSelection?.reference.id ?? ''} send={send} productId={productSelection?.reference.id ?? ''}
-            businessLabel value={createUnit.code} disabled={createDisabled} onSelect={(code,label)=>setCreateUnit({code,label})}/>
+          disabled={createDisabled} onSelect={item=>{setCreateRecoveryTarget(undefined);setCustomerSelection(item);setResult('');}}/>
+          : <p role="status">زمینهٔ شرکت برای انتخاب مشتری در دسترس نیست.</p>}
+        <div className="order-create-actions"><button type="button" className="button" disabled={!validCustomer || createDisabled} onClick={()=>setCreateStep(2)}>ادامه به اقلام سفارش</button></div>
+      </fieldset> : createStep===2 ? <fieldset><legend>مرحلهٔ ۲ از ۴ — اقلام سفارش</legend>
+        <p>مشتری: {customerSelection?.displayName || customerSelection?.reference.id}</p>
+        {createLines.map((line,index)=><fieldset key={line.id}><legend>قلم {index+1}</legend>
+          <CustomerOrderReferenceSelector send={send} companyId={scope.companyId} type="Product" value={line.product}
+            disabled={createDisabled} onSelect={item=>changeLine(line.id,{product:item})}/>
+          <div className="order-create-quantity">
+            <label>مقدار<input dir="ltr" inputMode="decimal" maxLength={40} disabled={!line.product?.uom || createDisabled}
+              value={line.quantity} onChange={event=>changeLine(line.id,{quantity:event.target.value})}/></label>
+            <span aria-label="واحد اندازه‌گیری">{line.product?.uom==='EA'?'عدد':line.product?.uom ?? '—'}</span>
+          </div>
+          {line.product && !line.product.uom && <p role="status">واحد کالا در اطلاعات پایه تنظیم نشده است.</p>}
+          {line.quantity.trim() && !positiveQuantity(line.quantity) && <p role="status">مقدار معتبر و بزرگ‌تر از صفر وارد کنید.</p>}
+          <button type="button" disabled={createDisabled} onClick={()=>setCreateLines(lines=>lines.filter(item=>item.id!==line.id))}>حذف قلم</button>
+        </fieldset>)}
+        <button type="button" disabled={createDisabled} onClick={()=>setCreateLines(lines=>[...lines,newCreateLine()])}>افزودن قلم</button>
+        <div className="order-create-actions">
+          <button type="button" disabled={createDisabled} onClick={()=>setCreateStep(1)}>بازگشت به انتخاب مشتری</button>
+          <button type="button" className="button" disabled={!canReview} onClick={()=>setCreateStep(3)}>ادامه به توضیحات</button>
         </div>
-        {createQuantity.trim() && !createAmount && <p role="status">مقدار معتبر و بزرگ‌تر از صفر وارد کنید.</p>}
-      </fieldset>
+      </fieldset> : createStep===3 ? <fieldset><legend>مرحلهٔ ۳ از ۴ — توضیحات</legend>
+        <label>توضیحات سفارش (اختیاری)<textarea rows={5} value={createNotes} disabled={createDisabled} onChange={event=>setCreateNotes(event.target.value)}/></label>
+        <div className="order-create-actions">
+          <button type="button" disabled={createDisabled} onClick={()=>setCreateStep(2)}>بازگشت به اقلام سفارش</button>
+          <button type="button" className="button" disabled={!canReview} onClick={()=>{setReviewedValues(reviewSnapshot());setCreateStep(4);}}>ادامه به بازبینی سفارش</button>
+        </div>
+      </fieldset> : <fieldset><legend>مرحلهٔ ۴ از ۴ — بازبینی و ایجاد سفارش</legend>
+        <dl className="order-create-summary">
+          <dt>مشتری</dt><dd>{customerSelection?.displayName?.trim() || customerSelection?.reference.id}</dd>
+          <dt>توضیحات</dt><dd className="order-notes">{normalizedNotes(createNotes) ?? "—"}</dd>
+        </dl>
+        <div className="acceptance-lines"><table aria-label="اقلام سفارش برای بازبینی">
+          <thead><tr><th scope="col">کالا</th><th scope="col">مقدار</th><th scope="col">واحد اندازه‌گیری</th></tr></thead>
+          <tbody>{createLines.map(line=><tr key={line.id}>
+            <td>{line.product?.displayName || line.product?.reference.id}</td>
+            <td><bdi>{positiveQuantity(line.quantity)}</bdi></td>
+            <td>{line.product?.uom==='EA'?'عدد':line.product?.uom}</td>
+          </tr>)}</tbody>
+        </table></div>
+        <div className="order-create-actions">
+          <button type="button" disabled={pending} onClick={()=>setCreateStep(3)}>بازگشت به توضیحات</button>
+          <button type="button" className="button" disabled={!canReview} onClick={()=>{
+            if(reviewedValues!==reviewSnapshot()){setCreateStep(2);setResult('اطلاعات تغییر کرده است؛ لطفاً دوباره بازبینی کنید.');return;}
+            void run('create');
+          }}>تأیید و ایجاد سفارش مشتری</button>
+        </div>
+      </fieldset>}
+      <ol className="order-create-stepper" aria-label="مراحل ایجاد سفارش مشتری">
+        {(['انتخاب مشتری','انتخاب اقلام','توضیحات','بازبینی و ثبت'] as const).map((label,index)=>{
+          const step=index+1;
+          const status=step<displayedCreateStep?'completed':step===displayedCreateStep?'current':'future';
+          return <li key={label} data-state={status} aria-current={status==='current'?'step':undefined}
+            aria-label={status==='completed'?`${label}، تکمیل شده`:label}>
+            <span className="order-stepper-circle" aria-hidden="true">{status==='completed'?'✓':['۱','۲','۳','۴'][index]}</span>
+            <span className="order-stepper-label">{label}</span>
+          </li>;
+        })}
+      </ol>
     </div>}
     {action==='accept' && <div className="acceptance-form">
       <section aria-label="سفارش مورد بررسی"><h4>سفارش مورد بررسی</h4>
@@ -737,6 +783,7 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
       </section>
       {acceptance.order && !review && <section aria-label="اطلاعات و اقلام سفارش"><h4>اطلاعات و اقلام سفارش</h4>
         <CustomerAcceptanceSummary order={acceptance.order} evidence={acceptance.evidence}/>
+        {acceptance.order.facts.state==='Open' && <AcceptanceDiscount quote={acceptance.evidence?.quote} enabled={discountEnabled} input={discountInput} disabled={pending} onToggle={setDiscountEnabled} onInput={setDiscountInput}/>}
       </section>}
       {acceptance.order && <section aria-label="شرایط پذیرش سفارش"><h4>شرایط پذیرش سفارش</h4>
         <CustomerAcceptanceConditions order={acceptance.order} evidence={acceptance.evidence} allowed={!!commands?.enabled('accept')} hasPending={inlinePending?.operation==='CO-accept'}/>
@@ -764,45 +811,6 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         <DerivationConditions source={derivation.order} evidence={derivation.evidence} allowed={!!commands?.enabled('derive')} onOpenSales={onOpenSales}/>
       </section>}
     </div>}
-    {action==='price' && <div className="acceptance-form">
-      <section aria-label="سفارش فروش"><h4>سفارش فروش</h4>
-        {send && scope && <PricingOrderSelector send={send} companyId={scope.companyId} canBrowse={lookupGrants.has('visibility-sales-orders')}
-          order={pricing.order} disabled={pending || review} onSelect={ref=>{
-            if(ref && (ref.companyId!==scope.companyId || ref.objectType!=='SalesOrder'))return;
-            setPricingOverride(ref?.id ?? null);setPricingRevision(current=>current+1);
-            setPricingEdit(null);setSavedPrice(null);setResult('');
-          }}/>}
-        {!scope && <p role="status">زمینهٔ شرکت برای خواندن سفارش در دسترس نیست.</p>}
-        {pricingId && <button type="button" disabled={pending || review || pricing.busy}
-          onClick={()=>setPricingRevision(current=>current+1)}>خواندن دوبارهٔ سفارش فروش</button>}
-        {pricing.busy && <p role="status">در حال خواندن سفارش فروش…</p>}
-        {pricing.error && <p role="alert">{pricing.error}</p>}
-        {pricing.order && <PricingContext order={pricing.order} evidence={pricing.evidence}/>}
-        {pricing.order && pricing.order.facts.state!=='Draft' && <p role="status">قیمت‌گذاری برای سفارش فروش پیش‌نویس در دسترس است.</p>}
-      </section>
-      {pricing.order && !review && <section aria-label="اقلام سفارش"><h4>اقلام سفارش</h4>
-        <PricingLines order={pricing.order} evidence={pricing.evidence} selected={pricingEdit?.lineId}
-          disabled={pending || pendingBlocks('price') || !commands?.enabled('price')} onSelect={line=>{
-            const price=savedMoney(line.price);
-            setPricingEdit({lineId:line.lineId,amount:price?.amount ?? '',currency:price?.currency ?? '',clear:false});
-            setSavedPrice(null);setResult('');
-          }}/>
-      </section>}
-      {pricing.order?.facts.state==='Draft' && pricingEdit && pricingLine && !review && <section aria-label="ویرایش قیمت ردیف"><h4>ویرایش قیمت ردیف</h4>
-        <PricingProposal line={pricingLine} evidence={pricing.evidence} amount={proposedAmount} currency={pricingEdit.currency} clear={pricingEdit.clear}/>
-        <fieldset disabled={pending || pendingBlocks('price')} className="pricing-editor">
-          {priorPrice && <label><input type="checkbox" checked={pricingEdit.clear} onChange={event=>setPricingEdit({...pricingEdit,clear:event.target.checked})}/> پاک کردن قیمت ثبت‌شده</label>}
-          {!pricingEdit.clear && <div className="order-create-quantity">
-            <label>قیمت واحد<input dir="ltr" inputMode="decimal" value={pricingEdit.amount}
-              onChange={event=>setPricingEdit({...pricingEdit,amount:event.target.value})}/></label>
-            <label>ارز معامله<input dir="ltr" value={pricingEdit.currency} onChange={event=>setPricingEdit({...pricingEdit,currency:event.target.value})} placeholder="IRR"/></label>
-          </div>}
-          {!pricingEdit.clear && <p className="hint">کد ارز معامله را وارد کنید. IRR کد ریال ایران است.</p>}
-          {!pricingEdit.clear && proposedAmount===null && <p role="status">{pricingEdit.amount.trim()?'قیمت در قالب یا دامنهٔ اعشاری معتبر نیست.':'قیمت واحد را وارد کنید.'}</p>}
-          {!pricingEdit.clear && !pricingEdit.currency.trim() && <p role="status">ارز معامله را وارد کنید.</p>}
-        </fieldset>
-      </section>}
-    </div>}
     {action==='commit' && <div className="acceptance-form">
       <section aria-label="سفارش مورد بررسی"><h4>سفارش مورد بررسی</h4>
         {send && scope && <PricingOrderSelector send={send} companyId={scope.companyId} canBrowse={lookupGrants.has('visibility-sales-orders')}
@@ -822,27 +830,16 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
       </section>}
       {commitment.order && !committedResult && <section aria-label="شرایط ثبت تعهد فروش"><h4>شرایط ثبت تعهد فروش</h4>
         <CommitmentConditions order={commitment.order} evidence={commitment.evidence} checks={commitChecks} allowed={!!commands?.enabled('commit')}
-          onPricing={!pending && !review && commands?.enabled('price')?()=>{
-            setPricingOverride(commitment.order!.ref.id);setPricingEdit(null);setSavedPrice(null);chooseAction('price');
-          }:undefined}
           onApproval={!pending && !review && onOpenApproval && (lookupGrants.has('workflow-record') || lookupGrants.has('workflow-applicability'))
             ?()=>onOpenApproval(commitment.order!.ref.id):undefined}/>
       </section>}
       {commitment.order?.facts.state==='Draft' && !committedResult && <section aria-label="آثار ثبت تعهد"><h4>آثار ثبت تعهد</h4><CommitmentEffects/></section>}
     </div>}
     {!commands?.enabled(action) && <p role="status">این اقدام در دسترسی فعلی در دسترس نیست.</p>}
-    {action!=='plan' && action!=='destination' && action!=='depart' && action!=='deliver' && (!review ? (!acceptedResult || action!=='accept' || acceptedResult.id!==acceptanceId) && (action!=='derive' || !derivedResult) && (action!=='commit' || !committedResult) &&
+    {action!=='create' && action!=='price' && action!=='plan' && action!=='destination' && action!=='depart' && action!=='deliver' && (!review ? (!acceptedResult || action!=='accept' || acceptedResult.id!==acceptanceId) && (action!=='derive' || !derivedResult) && (action!=='commit' || !committedResult) &&
       <button type="button" className="button" disabled={!canReview} onClick={()=>{setReviewedValues(reviewSnapshot());setReview(true);}}>بازبینی {reviewLabel}</button> : <div className="journey-confirm" role="group" aria-label="بازبینی و تأیید اقدام"><strong>{action==='derive' || action==='commit'?'بازبینی و تأیید':`تأیید ${reviewLabel}`}</strong>
-      {action==='create' ? <dl className="order-create-summary">
-        <dt>مشتری</dt><dd>{customerSelection?.displayName?.trim() || 'مشتری بدون نام'}</dd>
-        {productSelection ? <><dt>کالا</dt><dd>{productSelection.displayName?.trim() || 'کالای بدون نام'}</dd><dt>مقدار</dt><dd>{createAmount}</dd><dt>واحد اندازه‌گیری</dt><dd>{createUnit.label}</dd></>
-          : <><dt>اقلام سفارش</dt><dd>بدون کالا</dd></>}
-      </dl> : action==='accept' && acceptance.order ? <CustomerAcceptanceSummary order={acceptance.order} evidence={acceptance.evidence}/>
+      {action==='accept' && acceptance.order ? <><CustomerAcceptanceSummary order={acceptance.order} evidence={acceptance.evidence}/><FinancialTotals gross={acceptance.evidence?.quote?.grossTotal??null} discount={acceptancePricing?.discount??null} net={acceptancePricing && acceptance.evidence?.quote?.grossTotal!=null?netAmount(acceptance.evidence.quote.grossTotal,acceptancePricing.discount):null}/></>
         : action==='derive' && derivation.order ? <DerivationReview source={derivation.order} evidence={derivation.evidence}/>
-        : action==='price' && pricing.order && pricingLine && pricingEdit ? <>
-          <PricingContext order={pricing.order} evidence={pricing.evidence}/>
-          <PricingProposal line={pricingLine} evidence={pricing.evidence} amount={proposedAmount} currency={pricingEdit.currency} clear={pricingEdit.clear}/>
-          <p>این تغییر در پیش‌نویس ثبت می‌شود. تعهد فروش مرحله‌ای جداگانه است.</p></>
         : action==='commit' && commitment.order ? <>
           <PricingContext order={commitment.order} evidence={commitment.evidence}/>
           <PricingLines order={commitment.order} evidence={commitment.evidence}/>
@@ -870,13 +867,10 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
       {commitment.order?.facts.state==='Committed' && commands?.enabled('plan') && !pending &&
         <div className="journey-next"><button type="button" onClick={()=>chooseAction('plan')}>بررسی برنامه‌ریزی اجرا</button></div>}
     </>}
-    {action==='price' && fullyPriced && !pending && !review && !priceChanged && commands?.enabled('commit') &&
-      <div className="journey-next"><p>برای همهٔ اقلام قیمت ثبت شده است. شرایط تعهد در مرحلهٔ بعد جداگانه بررسی می‌شود.</p>
-        <button type="button" onClick={()=>chooseAction('commit')}>بررسی ثبت تعهد فروش</button></div>}
     {action==='accept' && acceptedResult?.id===acceptanceId && acceptedResult && <CustomerAcceptanceResult value={acceptedResult}/>}
     {action==='derive' && derivedResult?.sourceOrderId===derivationId && derivedResult &&
-      <DerivationResult value={derivedResult} source={derivedResult.source} evidence={derivation.evidence ?? derivedResult.evidence}/>}
-    {suggested && commands?.enabled(suggested) && <div className="journey-next"><div><strong>ادامهٔ مسیر</strong><p>در صورت نیاز، اطلاعات اقدام بعدی را بررسی کنید. هیچ عملی به‌صورت خودکار ثبت نمی‌شود.</p></div><button type="button" disabled={pending} onClick={()=>chooseAction(suggested)}>{suggested==='derive'?'ایجاد سفارش فروش از این سفارش مشتری':action==='derive' && suggested==='price'?'ادامه به قیمت‌گذاری سفارش فروش':`بررسی ${actions.find(([id])=>id===suggested)?.[1]}`}</button></div>}
+      <><DerivationResult value={derivedResult} source={derivedResult.source} evidence={derivation.evidence ?? derivedResult.evidence}/>{capturedDerived.order && <PricingLines order={capturedDerived.order} evidence={capturedDerived.evidence}/>}</>}
+    {suggested && commands?.enabled(suggested) && <div className="journey-next"><div><strong>ادامهٔ مسیر</strong><p>در صورت نیاز، اطلاعات اقدام بعدی را بررسی کنید. هیچ عملی به‌صورت خودکار ثبت نمی‌شود.</p></div><button type="button" disabled={pending} onClick={()=>chooseAction(suggested)}>{suggested==='derive'?'ایجاد سفارش فروش از این سفارش مشتری':`بررسی ${actions.find(([id])=>id===suggested)?.[1]}`}</button></div>}
     {workflow?.current.documentId && onOpenDocument && <div className="journey-next"><div><strong>سند تحویل مرتبط</strong><p>جزئیات سند ثبت‌شده را مشاهده کنید.</p></div><button type="button" onClick={()=>onOpenDocument(workflow.current.documentId!)}>مشاهده سند تحویل</button></div>}
   </section>;
 }

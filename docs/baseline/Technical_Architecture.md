@@ -1256,3 +1256,10 @@ Technical constraints قطعی فعلی:
 این سند از این نقطه مرجع معماری سطح‌بالای توسعه MVP است.
 
 Detailed Technical Designهای بعدی، از جمله persistence design، API design، concurrency mechanism، event publication mechanism، security implementation و technology selection باید با این Architecture سازگار باشند و حق تغییر Business Semantics یا TADهای تأییدشده را بدون Architecture Decision جدید ندارند.
+
+
+### ADR-010 — Product sales pricing
+
+ADR-011: Product owns the current Good UoM and version. Sales validates the unit through a transaction-bound Product owner read. Product UoM maintenance is guarded by a host-composed transaction-bound Sales and Inventory history read.
+
+Product owns the current Good SalesUnitPrice and optimistic version. Sales captures the price through the Product owner contract. The SQL transaction-bound owner read validates the price at creation/line replacement; Sales retains captured values and historical commitment snapshots. No new module or cross-module persistence write is introduced.

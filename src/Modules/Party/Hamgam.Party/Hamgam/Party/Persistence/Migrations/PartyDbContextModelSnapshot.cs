@@ -91,14 +91,28 @@ namespace Hamgam.Party.Persistence.Migrations
                         .HasMaxLength(258)
                         .HasColumnType("varbinary(258)");
 
+                    b.Property<string>("Address")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
                     b.Property<byte[]>("CompanyKey")
                         .IsRequired()
                         .HasMaxLength(258)
                         .HasColumnType("varbinary(258)");
 
+                    b.Property<string>("CustomerCode")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .UseCollation("Latin1_General_100_CI_AS_SC");
+
                     b.Property<string>("DisplayName")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("NationalIdentifier")
+                        .HasMaxLength(11)
+                        .HasColumnType("nvarchar(11)");
 
                     b.Property<byte[]>("PartyKey")
                         .IsRequired()
@@ -107,6 +121,10 @@ namespace Hamgam.Party.Persistence.Migrations
 
                     b.Property<byte>("PartyKind")
                         .HasColumnType("tinyint");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
 
                     b.Property<int>("State")
                         .HasColumnType("int");
@@ -118,6 +136,9 @@ namespace Hamgam.Party.Persistence.Migrations
                         .HasColumnType("rowversion");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CompanyKey", "CustomerCode")
+                        .IsUnique();
 
                     b.HasIndex("CompanyKey", "PartyKind", "PartyKey")
                         .IsUnique();

@@ -554,6 +554,10 @@ Sales
 - Quantity
 - Price
 
+ADR-011: a Good has a current authoritative Product-owned UoM. Transaction quantities retain their captured unit.
+
+SalesUnitPrice is the current positive IRR unit sales price owned by Good master data. The captured Sales Order line unit price is a distinct transactional value (ADR-010).
+
 **Notes**
 
 در Vocabulary فعلی Order Line به Product اشاره می‌کند، نه مستقیماً به Item.

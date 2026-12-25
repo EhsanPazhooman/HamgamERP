@@ -30,6 +30,11 @@ public sealed class PartyDbContext(DbContextOptions<PartyDbContext> options) : D
         modelBuilder.HasDefaultSchema("party");
         var relationship = modelBuilder.Entity<RelationshipRow>();
         relationship.Property(x => x.DisplayName).HasMaxLength(200);
+        relationship.Property(x => x.CustomerCode).HasMaxLength(128).UseCollation("Latin1_General_100_CI_AS_SC").IsRequired();
+        relationship.HasIndex(x => new { x.CompanyKey, x.CustomerCode }).IsUnique();
+        relationship.Property(x => x.Phone).HasMaxLength(50);
+        relationship.Property(x => x.Address).HasMaxLength(2000);
+        relationship.Property(x => x.NationalIdentifier).HasMaxLength(11);
         relationship.ToTable("CustomerRelationships");
         relationship.HasKey(x => x.Id);
         relationship.Property(x => x.Id).HasField("_id").UsePropertyAccessMode(PropertyAccessMode.Field).HasColumnType("varbinary(258)").HasMaxLength(258).ValueGeneratedNever();

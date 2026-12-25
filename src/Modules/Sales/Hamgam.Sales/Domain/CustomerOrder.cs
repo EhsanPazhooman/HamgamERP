@@ -63,21 +63,26 @@ public sealed record CustomerOrderRejection
 public sealed class CustomerOrder
 {
     private readonly ReadOnlyCollection<CustomerOrderLine> lines;
-    public CustomerOrder(CustomerOrderId id, CompanyId company, CustomerRelationshipReference relationship, CustomerOrderBusinessNumber number)
-        : this(id, company, relationship, number, Array.Empty<CustomerOrderLine>(), null, null) { }
-    private CustomerOrder(CustomerOrderId id, CompanyId company, CustomerRelationshipReference relationship, CustomerOrderBusinessNumber number, IEnumerable<CustomerOrderLine> items, CustomerOrderAcceptance? acceptance, CustomerOrderRejection? rejection)
+    public CustomerOrder(CustomerOrderId id, CompanyId company, CustomerRelationshipReference relationship, CustomerOrderBusinessNumber number, string? notes = null)
+        : this(id, company, relationship, number, Array.Empty<CustomerOrderLine>(), null, null, notes) { }
+    private CustomerOrder(CustomerOrderId id, CompanyId company, CustomerRelationshipReference relationship, CustomerOrderBusinessNumber number, IEnumerable<CustomerOrderLine> items, CustomerOrderAcceptance? acceptance, CustomerOrderRejection? rejection, string? notes, AcceptancePricing? pricing = null)
     {
         ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(company);
         ArgumentNullException.ThrowIfNull(relationship); ArgumentNullException.ThrowIfNull(number);
         var copy = items.ToArray();
         if (copy.Any(x => x is null) || copy.Select(x => x.Id).Distinct().Count() != copy.Length) throw new ArgumentException("Invalid or duplicate line identity.", nameof(items));
-        Id = id; Company = company; Relationship = relationship; BusinessNumber = number; Acceptance = acceptance; Rejection = rejection;
+        Id = id; Company = company; Relationship = relationship; BusinessNumber = number; Acceptance = acceptance; Rejection = rejection; Notes = NormalizeNotes(notes);
+        if (pricing is not null) { if (acceptance is null) throw new ArgumentException("Pricing requires acceptance."); _ = pricing.Totals(copy); }
+        Pricing = pricing;
         lines = Array.AsReadOnly(copy);
     }
     public CustomerOrderId Id { get; }
     public CompanyId Company { get; }
     public CustomerRelationshipReference Relationship { get; }
     public CustomerOrderBusinessNumber BusinessNumber { get; }
+    public string? Notes { get; }
+    public AcceptancePricing? Pricing { get; }
+    public static string? NormalizeNotes(string? notes) => string.IsNullOrWhiteSpace(notes) ? null : notes;
     public IReadOnlyList<CustomerOrderLine> Lines => lines;
     public CustomerOrderAcceptance? Acceptance { get; }
     public CustomerOrderState State => Acceptance is not null ? CustomerOrderState.Accepted : Rejection is not null ? CustomerOrderState.Rejected : CustomerOrderState.Open;
@@ -86,7 +91,7 @@ public sealed class CustomerOrder
     // The original decision and material data must be supplied together and remain internally consistent.
     internal static CustomerOrder Restore(CustomerOrderId id, CompanyId company, CustomerRelationshipReference relationship,
         CustomerOrderBusinessNumber number, IEnumerable<CustomerOrderLine> items, CustomerOrderState state,
-        CustomerOrderAcceptance? acceptance, CustomerOrderRejection? rejection)
+        CustomerOrderAcceptance? acceptance, CustomerOrderRejection? rejection, string? notes = null, AcceptancePricing? pricing = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         if (state == CustomerOrderState.Open && (acceptance is not null || rejection is not null) ||
@@ -94,7 +99,7 @@ public sealed class CustomerOrder
             state == CustomerOrderState.Rejected && (rejection is null || acceptance is not null) ||
             state is not CustomerOrderState.Open and not CustomerOrderState.Accepted and not CustomerOrderState.Rejected)
             throw new ArgumentException("State and recorded decision do not match.", nameof(state));
-        var restored = new CustomerOrder(id, company, relationship, number, items, acceptance, rejection);
+        var restored = new CustomerOrder(id, company, relationship, number, items, acceptance, rejection, notes, pricing);
         if (state == CustomerOrderState.Accepted && restored.lines.Count == 0)
             throw new ArgumentException("An Accepted Customer Order requires a line.", nameof(items));
         return restored;
@@ -103,36 +108,36 @@ public sealed class CustomerOrder
     public CustomerOrder ChangeRelationship(CustomerRelationshipReference relationship)
     {
         RequireOpen(); ArgumentNullException.ThrowIfNull(relationship);
-        return new(Id, Company, relationship, BusinessNumber, lines, null, null);
+        return new(Id, Company, relationship, BusinessNumber, lines, null, null, Notes);
     }
     public CustomerOrder AddLine(CustomerOrderLine line)
     {
         RequireOpen(); ArgumentNullException.ThrowIfNull(line);
-        return new(Id, Company, Relationship, BusinessNumber, lines.Append(line), null, null);
+        return new(Id, Company, Relationship, BusinessNumber, lines.Append(line), null, null, Notes);
     }
     public CustomerOrder EditLine(CustomerOrderLine line)
     {
         RequireOpen(); ArgumentNullException.ThrowIfNull(line);
         if (!lines.Any(x => x.Id == line.Id)) throw new ArgumentException("Line not found.", nameof(line));
-        return new(Id, Company, Relationship, BusinessNumber, lines.Select(x => x.Id == line.Id ? line : x), null, null);
+        return new(Id, Company, Relationship, BusinessNumber, lines.Select(x => x.Id == line.Id ? line : x), null, null, Notes);
     }
     public CustomerOrder DeleteLine(CustomerOrderLineId id)
     {
         RequireOpen(); ArgumentNullException.ThrowIfNull(id);
         if (!lines.Any(x => x.Id == id)) throw new ArgumentException("Line not found.", nameof(id));
-        return new(Id, Company, Relationship, BusinessNumber, lines.Where(x => x.Id != id), null, null);
+        return new(Id, Company, Relationship, BusinessNumber, lines.Where(x => x.Id != id), null, null, Notes);
     }
     // Transaction coordinator must validate current Party, Product and CP-02 facts before commit.
-    public CustomerOrder Accept(ActorId actor, DateTimeOffset at)
+    public CustomerOrder Accept(ActorId actor, DateTimeOffset at, AcceptancePricing? pricing = null)
     {
         RequireOpen(); ArgumentNullException.ThrowIfNull(actor);
         if (lines.Count == 0) throw new InvalidOperationException("Acceptance requires at least one line.");
-        return new(Id, Company, Relationship, BusinessNumber, lines, new CustomerOrderAcceptance(actor, at), null);
+        return new(Id, Company, Relationship, BusinessNumber, lines, new CustomerOrderAcceptance(actor, at), null, Notes, pricing);
     }
     public CustomerOrder Reject(ActorId actor, DateTimeOffset at, string? reason = null)
     {
         ArgumentNullException.ThrowIfNull(actor);
         if (State != CustomerOrderState.Open) throw new InvalidOperationException("Only an Open Customer Order can be rejected.");
-        return new CustomerOrder(Id, Company, Relationship, BusinessNumber, lines, null, new CustomerOrderRejection(actor, at, reason));
+        return new CustomerOrder(Id, Company, Relationship, BusinessNumber, lines, null, new CustomerOrderRejection(actor, at, reason), Notes);
     }
 }

@@ -31,7 +31,7 @@ internal static class CustomerOrderWritePreparation
             throw new InvalidOperationException("Order identity or company mismatch.");
         if (!string.Equals(current.Version.OpaqueValue, expectedVersion.OpaqueValue, StringComparison.Ordinal))
             throw new InvalidOperationException("Stale order version.");
-        if (before.State != CustomerOrderState.Open || updated.BusinessNumber != before.BusinessNumber)
+        if (before.State != CustomerOrderState.Open || updated.BusinessNumber != before.BusinessNumber || updated.Notes != before.Notes)
             throw new InvalidOperationException("Only an Open order may be changed, and its number is immutable.");
         if (updated.State != CustomerOrderState.Open &&
             (updated.Relationship != before.Relationship || !updated.Lines.SequenceEqual(before.Lines)))
@@ -60,6 +60,7 @@ internal static class CustomerOrderWritePreparation
 
         header.Relationship = relationship;
         header.State = (int)updated.State;
+        if (updated.State == CustomerOrderState.Accepted && updated.Pricing is not null) header.AcceptedPricing = updated.Pricing.Encode();
         // Even line-only edits must update the header so SQL rowversion advances.
         db.Entry(header).Property(x => x.Relationship).IsModified = true;
         var newIds = updated.Lines.Select(line => line.Id.Value).ToHashSet(StringComparer.Ordinal);

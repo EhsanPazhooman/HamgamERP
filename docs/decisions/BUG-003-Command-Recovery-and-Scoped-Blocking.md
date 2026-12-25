@@ -52,3 +52,8 @@ The Product Owner chose the authorized unused-key closure for CO-000004 and conf
 ## Traceability
 
 BUG-001 / REC-14, BUG-002-B, API-D015, API-D016, API-D024, UI sections 16–17 and UI-AC-018, FSPEC-SALES-003, TAD-D020, GOV-002. The [work item](../../specs/work-items/BUG-003-command-recovery/spec.md) records the specified outcomes and verification. Help Center content and UI-019 changes are preserved. The Product Owner explicitly selected recovery for CO-000004 and confirmed acceptance of BUG-003.
+
+
+### ADR-010 compatibility (2026-12-23)
+
+SalesPrice is now a historical recovery-only operation. Existing pending entries retain exact actor, Company, order, version, request fingerprint and original receipt checks. New manual mutations are retired. Pending recovery and scoped blocking for all other operations remain governed by this decision.

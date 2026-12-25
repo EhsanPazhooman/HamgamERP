@@ -17,7 +17,7 @@ type DocumentFacts = Readonly<{businessNumber:string;delivery:Ref;fulfillment:Re
 type View<T> = Readonly<{ref:Ref;version:string;facts:T}>;
 export type PlanRequest = Readonly<{salesOrderId:string;warehouseId:string;lines:ReadonlyArray<{lineId:string;salesOrderLineId:string;quantity:Quantity}>}>;
 export type DepartureRequest = Readonly<{lineId:string;warehouseId:string;quantity:Quantity;occurredAt:string;reservations:ReadonlyArray<{reservationId:string;quantity:Quantity}>}>;
-const allowed = new Set<FailureCode>(['InvalidInput','Unauthorized','NotFound','BusinessPrecondition','BusinessRuleViolation','StaleConflict','IdempotencyConflict','InProgress','TechnicalFailure','UnknownOutcome']);
+const allowed = new Set<FailureCode>(['InvalidInput','Unauthorized','NotFound','BusinessPrecondition','MissingProductPrice','BusinessRuleViolation','StaleConflict','IdempotencyConflict','InProgress','TechnicalFailure','UnknownOutcome']);
 const failure=(code:FailureCode):Result<never>=>({kind:'failure',code,message:'TEST-ONLY HTTP candidate failure'});
 export class TestHttpPlanClient {
   private readonly base: string;

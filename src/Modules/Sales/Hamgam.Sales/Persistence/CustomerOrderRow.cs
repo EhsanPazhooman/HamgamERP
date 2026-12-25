@@ -14,7 +14,7 @@ public sealed class CustomerOrderRow
         ArgumentNullException.ThrowIfNull(order);
         // This offline row has no line, decision, or version representation. Never
         // silently discard material data while a complete physical mapping is undecided.
-        if (order.State != CustomerOrderState.Open || order.Lines.Count != 0)
+        if (order.State != CustomerOrderState.Open || order.Lines.Count != 0 || order.Notes is not null)
             throw new InvalidOperationException("The offline row only represents empty Open Customer Orders.");
         _id = InternalIdentityKeyV1.Encode(order.Id.Value);
         _companyKey = InternalIdentityKeyV1.Encode(order.Company.Value);

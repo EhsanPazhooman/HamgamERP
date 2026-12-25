@@ -40,6 +40,19 @@ namespace Hamgam.Product.Persistence.Migrations
                     b.Property<int>("Kind")
                         .HasColumnType("int");
 
+                    b.Property<byte[]>("SalesUnitPriceBits")
+                        .HasColumnType("binary(16)");
+
+                    b.Property<string>("Uom")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.HasKey("Id");
 
                     b.ToTable("Products", "product", t =>

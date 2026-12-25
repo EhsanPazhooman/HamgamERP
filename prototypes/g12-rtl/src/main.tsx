@@ -6,6 +6,7 @@ import type {OrderReadService} from './OrderReadScreen';
 import {beginDemoLogin,clearDemoAccessToken,demoLoginMode,demoPasswordLogin,getDemoAccessToken} from './demoOidc';
 import './styles.css';
 import './public.css';
+import './shell-design.css';
 
 declare global { interface Window { hamgamAccessToken?: () => Promise<string|null>; } }
 const unavailable:OrderReadService={customer:async()=>({kind:'failure',code:'Unauthorized'}),sales:async()=>({kind:'failure',code:'Unauthorized'})};

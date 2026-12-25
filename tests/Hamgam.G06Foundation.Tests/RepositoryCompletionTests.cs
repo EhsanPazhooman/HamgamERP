@@ -93,7 +93,7 @@ public sealed class RepositoryCompletionTests
     [Fact] public async Task Failed_store_create_never_reports_success()
     {
         var p = new ProductStore { Fail = true }; var w = new WarehouseStore { Fail = true };
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await new ProductApplicationService(new Access(A), new Auth(true), p, p).CreateAsync(ProductKind.Good, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await new ProductApplicationService(new Access(A), new Auth(true), p, p).CreateAsync(ProductKind.Good,null,new(100,new("IRR")), TestContext.Current.CancellationToken,new("EA")));
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await new WarehouseApplicationService(new Access(A), new Auth(true), w, w).CreateAsync(TestContext.Current.CancellationToken));
         Assert.Empty(p.Rows); Assert.Empty(w.Rows);
     }

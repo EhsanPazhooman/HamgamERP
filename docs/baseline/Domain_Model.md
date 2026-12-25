@@ -190,6 +190,10 @@ Customer خود Person یا Company نیست.
 - می‌تواند Active، Inactive و دوباره Active شود.
 - Transactionهای تاریخی با غیرفعال‌شدن آن از بین نمی‌روند.
 
+**Customer master data (Product Owner authorized, 2026-12-24)**
+
+Customer Relationship owns the Company-scoped customer code and current display name, phone, address and national identifier. Customer code is user-editable, case-insensitively unique within Company across active and inactive relationships, and independent of stable relationship identity. Person/Company comes from the existing typed Party reference. A relationship's Party participant is immutable. Optional contact information remains absent when unknown. Historical transaction facts retain their original meaning.
+
 **Employee**
 
 Employee همچنان Role یک Person در رابطه کاری با Company است.
@@ -246,6 +250,12 @@ Organizational Unit مالک Business Transactionهای Company نیست.
 - در Baseline دقیقاً یکی از دو semantic kind زیر است:
   - Good
   - Service
+
+**SalesUnitPrice — current Good attribute**
+
+Confirmed by ADR-011: Product owns the current authoritative UoM for each Good. Existing Goods remain unconfigured until a compatible unit is explicitly assigned. Historical line units remain captured on each transaction.
+
+Confirmed by ADR-010 for the first production release. Product owns one positive IRR monetary unit price per Good. Existing Goods may have an unconfigured price until explicitly maintained. Direct Sales Order lines capture the current price on creation or Product replacement and retain that captured price through quantity-only edits and Commitment. New Customer Order Acceptance captures current unit prices and order discount, both of which are inherited by derived Sales Orders and their Commitment. Historical missing acceptance pricing remains absent. Existing historical prices remain intact.
 
 **Good / Service**
 

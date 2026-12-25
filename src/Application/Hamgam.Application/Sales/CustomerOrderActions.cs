@@ -43,6 +43,9 @@ public interface ICustomerOrderAcceptanceTransaction
 {
     ValueTask<CustomerOrderActionResult> ExecuteAsync(CompanyId company, CustomerOrderId id, CustomerOrderVersion version, string key,
         Func<CustomerOrder, CancellationToken, ValueTask<CustomerOrderActionResult>> decide, CancellationToken ct);
+    ValueTask<CustomerOrderActionResult> ExecuteAsync(CompanyId company, CustomerOrderId id, CustomerOrderVersion version, string key,
+        Func<CustomerOrder, CancellationToken, ValueTask<CustomerOrderActionResult>> decide, CancellationToken ct, AcceptancePricing? pricing)
+        => pricing is null ? ExecuteAsync(company,id,version,key,decide,ct) : throw new NotSupportedException("Acceptance pricing is unavailable.");
 }
 
 public sealed class CustomerOrderActions(IEffectiveContextAccessor? contexts, ISalesOrderActionAuthorizer? authorizer,
@@ -53,7 +56,7 @@ public sealed class CustomerOrderActions(IEffectiveContextAccessor? contexts, IS
     private static bool SameState(CustomerOrder expected, CustomerOrder actual) =>
         expected.Id == actual.Id && expected.Company == actual.Company && expected.Relationship == actual.Relationship &&
         expected.BusinessNumber == actual.BusinessNumber && expected.State == actual.State && expected.Acceptance == actual.Acceptance &&
-        expected.Rejection == actual.Rejection && expected.Lines.SequenceEqual(actual.Lines);
+        expected.Rejection == actual.Rejection && AcceptancePricing.Equal(expected.Pricing,actual.Pricing) && expected.Lines.SequenceEqual(actual.Lines);
     private static CustomerOrderActionResult FailureOnly(CustomerOrderActionCode code) => code switch
     {
         CustomerOrderActionCode.ContextUnavailable or CustomerOrderActionCode.Unauthorized or CustomerOrderActionCode.InvalidInput or
@@ -92,11 +95,21 @@ public sealed class CustomerOrderActions(IEffectiveContextAccessor? contexts, IS
                 CustomerOrder changed;
                 try
                 {
+                    var material = edit.Line;
+                    if (material is not null && edit.Kind is CustomerOrderEditKind.AddLine or CustomerOrderEditKind.EditLine)
+                    {
+                        var existing = order.Lines.SingleOrDefault(line => line.Id == material.Id && line.Product == material.Product);
+                        var product = await products.FindAsync(context.Company, new ProductId(material.Product.Value), token);
+                        // Quantity-only editing retains the original historical unit.
+                        var unit = existing?.Quantity.Uom ?? product?.Uom;
+                        if (unit is null || (existing is null && product?.Kind != ProductKind.Good)) return new(CustomerOrderActionCode.InvalidInput);
+                        material = new CustomerOrderLine(material.Id, material.Product, new Quantity(material.Quantity.Amount, unit));
+                    }
                     changed = edit.Kind switch
                     {
                         CustomerOrderEditKind.ChangeRelationship when edit.Relationship is not null => order.ChangeRelationship(edit.Relationship),
-                        CustomerOrderEditKind.AddLine when edit.Line is not null => order.AddLine(edit.Line),
-                        CustomerOrderEditKind.EditLine when edit.Line is not null => order.EditLine(edit.Line),
+                        CustomerOrderEditKind.AddLine when material is not null => order.AddLine(material),
+                        CustomerOrderEditKind.EditLine when material is not null => order.EditLine(material),
                         CustomerOrderEditKind.DeleteLine when edit.LineId is not null => order.DeleteLine(edit.LineId),
                         _ => throw new ArgumentException("Invalid edit.")
                     };
@@ -112,7 +125,7 @@ public sealed class CustomerOrderActions(IEffectiveContextAccessor? contexts, IS
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return new(CustomerOrderActionCode.UnknownOutcome); }
     }
-    public async ValueTask<CustomerOrderActionResult> AcceptAsync(CustomerOrderId? id, CustomerOrderVersion? version, string? key, CancellationToken ct = default)
+    public async ValueTask<CustomerOrderActionResult> AcceptAsync(CustomerOrderId? id, CustomerOrderVersion? version, string? key, CancellationToken ct = default, AcceptancePricing? pricing=null)
     {
         var context = await Context(ct);
         if (context?.Actor is null || context.Company is null) return new(CustomerOrderActionCode.ContextUnavailable);
@@ -129,12 +142,13 @@ public sealed class CustomerOrderActions(IEffectiveContextAccessor? contexts, IS
                 if (order.State != CustomerOrderState.Open || order.Lines.Count == 0) return new(CustomerOrderActionCode.BusinessPrecondition);
                 if (prerequisites is null) return new(CustomerOrderActionCode.TechnicalFailure);
                 if (!await RelationshipValid(context.Company, order.Relationship, true, token) || !await ProductsValid(context.Company, order, token) || !await prerequisites.IsSatisfiedAsync(context, order, token)) return new(CustomerOrderActionCode.BusinessPrecondition);
-                expected = order.Accept(context.Actor, clock.GetUtcNow());
+                try { expected = order.Accept(context.Actor, clock.GetUtcNow(),pricing); }
+                catch (ArgumentException) { return new(CustomerOrderActionCode.InvalidInput); }
                 return new(CustomerOrderActionCode.Success, expected);
-            }, ct);
+            }, ct,pricing);
             if (result.Code == CustomerOrderActionCode.NotApplied)
                 return new(decisionInvoked ? CustomerOrderActionCode.UnknownOutcome : CustomerOrderActionCode.NotApplied);
-            if (result.Code == CustomerOrderActionCode.Success && (result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.State != CustomerOrderState.Accepted || result.Order.Acceptance?.Actor != context.Actor || (result.Replayed && decisionInvoked) || (!result.Replayed && (expected is null || !SameState(expected, result.Order))))) return new(CustomerOrderActionCode.UnknownOutcome);
+            if (result.Code == CustomerOrderActionCode.Success && (result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || result.Order is null || result.Order.Company != context.Company || result.Order.Id != id || result.Order.State != CustomerOrderState.Accepted || result.Order.Acceptance?.Actor != context.Actor || !AcceptancePricing.Equal(result.Order.Pricing,pricing) || (result.Replayed && decisionInvoked) || (!result.Replayed && (expected is null || !SameState(expected, result.Order))))) return new(CustomerOrderActionCode.UnknownOutcome);
             return result.Code == CustomerOrderActionCode.Success ? result : FailureOnly(result.Code);
         }
         catch (OperationCanceledException) { throw; }

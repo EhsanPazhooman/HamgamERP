@@ -31,15 +31,24 @@ public sealed class SqlCustomerOrderAcceptanceAdapter(SqlCustomerOrderMaintenanc
 {
     public async ValueTask<CustomerOrderActionResult> ExecuteAsync(CompanyId company,CustomerOrderId id,CustomerOrderVersion version,string key,
         Func<CustomerOrder,CancellationToken,ValueTask<CustomerOrderActionResult>> decide,CancellationToken ct)
+        => await ExecuteAsync(company,id,version,key,decide,ct,null);
+    public async ValueTask<CustomerOrderActionResult> ExecuteAsync(CompanyId company,CustomerOrderId id,CustomerOrderVersion version,string key,
+        Func<CustomerOrder,CancellationToken,ValueTask<CustomerOrderActionResult>> decide,CancellationToken ct,AcceptancePricing? pricing)
     {
         var context=await contexts.GetAsync(ct);
         if(context?.Actor is null || context.Company!=company) return new(CustomerOrderActionCode.ContextUnavailable);
-        var actor=context.Actor; CustomerOrderActionResult? rejected=null;
+        var actor=context.Actor; CustomerOrderActionResult? rejected=null; bool priceChanged=false;
         var result=await writer.AcceptAsync(company,actor,id,version,key,
             (tx,token)=>Task.FromResult(true),
             async (order,token)=> { var outcome=await decide(order,token); if(outcome.Code!=CustomerOrderActionCode.Success || outcome.Order?.Acceptance?.Actor!=actor) { rejected=outcome.Code==CustomerOrderActionCode.Success?new(CustomerOrderActionCode.UnknownOutcome):new(outcome.Code); return null; } return outcome.Order; },
-            async (tx,order,token)=>await references.ValidateAcceptanceAsync(tx,order,token,requireGood:checkpointGoodOnly) && await coordinator.ValidateAsync(tx,company,order,token),
-            (tx,order,resultVersion,token)=>Task.CompletedTask,ct);
+            async (tx,order,token)=> {
+                if(pricing is not null) foreach(var line in order.Lines) {
+                    var current=await references.ReadSalesPriceAsync(tx,company,line.Product,token);
+                    if(current!=pricing.Price(line.Id)){priceChanged=true;return false;}
+                }
+                return await references.ValidateAcceptanceAsync(tx,order,token,requireGood:checkpointGoodOnly) && await coordinator.ValidateAsync(tx,company,order,token);
+            },
+            (tx,order,resultVersion,token)=>Task.CompletedTask,ct,pricing);
         return result.Status switch {
             SqlMaintenanceStatus.Committed when result.Order is not null && result.Version is not null=>new(CustomerOrderActionCode.Success,result.Order,Version:result.Version),
             SqlMaintenanceStatus.Replayed when result.Order is not null && result.Version is not null && result.Order.Acceptance?.Actor==actor=>new(CustomerOrderActionCode.Success,result.Order,true,result.Version),
@@ -48,7 +57,7 @@ public sealed class SqlCustomerOrderAcceptanceAdapter(SqlCustomerOrderMaintenanc
             SqlMaintenanceStatus.InProgress=>new(CustomerOrderActionCode.InProgress),
             SqlMaintenanceStatus.NotFound=>new(CustomerOrderActionCode.NotFound),SqlMaintenanceStatus.Stale=>new(CustomerOrderActionCode.StaleConflict),
             SqlMaintenanceStatus.Rejected when rejected?.Code==CustomerOrderActionCode.Success && (rejected.Version is null || string.IsNullOrWhiteSpace(rejected.Version.OpaqueValue))=>new(CustomerOrderActionCode.UnknownOutcome),
-            SqlMaintenanceStatus.Rejected=>rejected??new(CustomerOrderActionCode.BusinessPrecondition),SqlMaintenanceStatus.InvalidReference=>new(CustomerOrderActionCode.BusinessPrecondition),
+            SqlMaintenanceStatus.Rejected=>rejected??new(CustomerOrderActionCode.BusinessPrecondition),SqlMaintenanceStatus.InvalidReference=>new(priceChanged?CustomerOrderActionCode.StaleConflict:CustomerOrderActionCode.BusinessPrecondition),
             SqlMaintenanceStatus.TechnicalFailure=>new(CustomerOrderActionCode.TechnicalFailure),_=>new(CustomerOrderActionCode.UnknownOutcome) };
     }
 }

@@ -13,9 +13,9 @@ using Hamgam.Foundation.Contracts;
 
 namespace Hamgam.Application.Foundation;
 
-public enum MasterOperation { CreateProduct, ReadProduct, CreateWarehouse, ReadWarehouse }
+public enum MasterOperation { CreateProduct, ReadProduct, CreateWarehouse, ReadWarehouse, MaintainProductPrice, ReadProductPrice }
 public interface IMasterDataAuthorizer { ValueTask<bool> IsAllowedAsync(IEffectiveContext context, MasterOperation operation, CancellationToken ct); }
-public enum MasterResultCode { Success, ContextUnavailable, Forbidden, NotFound, IdentityConflict, InvalidQuery, InvalidInput }
+public enum MasterResultCode { Success, ContextUnavailable, Forbidden, NotFound, IdentityConflict, InvalidQuery, InvalidInput, StaleConflict }
 public sealed record MasterResult<T>(MasterResultCode Code, T? Value = default);
 public sealed record MasterPage<T>(IReadOnlyList<T> Items, string? NextCursor);
 
@@ -62,15 +62,41 @@ internal static class MasterAccess
 public sealed class ProductApplicationService(IEffectiveContextAccessor? contexts, IMasterDataAuthorizer? authorizer, IProductStore store, IProductIdGenerator ids)
 {
     public const int MaximumPageSize = 100;
-    public async ValueTask<MasterResult<Product.Domain.Product>> CreateAsync(ProductKind kind, CancellationToken ct = default)
+    public ValueTask<MasterResult<Product.Domain.Product>> CreateAsync(ProductKind kind, CancellationToken ct = default)
+        => CreateAsync(kind, null, null, ct);
+    public async ValueTask<MasterResult<Product.Domain.Product>> CreateAsync(ProductKind kind, string? displayName, MonetaryAmount? price, CancellationToken ct = default, UomId? uom = null)
     {
         var (context, error) = await MasterAccess.Check(contexts, authorizer, MasterOperation.CreateProduct, ct);
         if (context is null) return new(error);
+        if (kind == ProductKind.Good && (!Product.Domain.Product.IsValidSalesPrice(price) || uom is null)) return new(MasterResultCode.InvalidInput);
         var id = ids.NewId();
         Product.Domain.Product product;
-        try { product = new Product.Domain.Product(id, context.Company, kind); }
-        catch (ArgumentOutOfRangeException ex) when (ex.ParamName == "kind") { return new(MasterResultCode.InvalidInput); }
-        return await store.TryCreateAsync(product, ct) ? new(MasterResultCode.Success, product) : new(MasterResultCode.IdentityConflict);
+        try { product = new Product.Domain.Product(id, context.Company, kind, displayName, price, uom: uom); }
+        catch (ArgumentException) { return new(MasterResultCode.InvalidInput); }
+        if (!await store.TryCreateAsync(product, ct)) return new(MasterResultCode.IdentityConflict);
+        return new(MasterResultCode.Success, await store.FindAsync(context.Company, id, ct) ?? product);
+    }
+    public async ValueTask<MasterResult<Product.Domain.Product>> UpdateSalesPriceAsync(ProductId id, string expectedVersion, MonetaryAmount price, CancellationToken ct = default)
+    {
+        var (context, error) = await MasterAccess.Check(contexts, authorizer, MasterOperation.MaintainProductPrice, ct);
+        if (context is null) return new(error);
+        if (string.IsNullOrWhiteSpace(expectedVersion) || !Product.Domain.Product.IsValidSalesPrice(price)) return new(MasterResultCode.InvalidInput);
+        var existing = await store.FindAsync(context.Company, id, ct);
+        if (existing is null || existing.Company != context.Company || existing.Id != id) return new(MasterResultCode.NotFound);
+        if (existing.Kind != ProductKind.Good) return new(MasterResultCode.InvalidInput);
+        var updated = await store.UpdateSalesPriceAsync(context.Company, id, expectedVersion, price, ct);
+        return updated is null ? new(MasterResultCode.StaleConflict) : new(MasterResultCode.Success, updated);
+    }
+    public async ValueTask<MasterResult<Product.Domain.Product>> UpdateUomAsync(ProductId id, string expectedVersion, UomId uom, CancellationToken ct)
+    {
+        var (context, error) = await MasterAccess.Check(contexts, authorizer, MasterOperation.MaintainProductPrice, ct);
+        if (context is null) return new(error);
+        if (string.IsNullOrWhiteSpace(expectedVersion)) return new(MasterResultCode.InvalidInput);
+        var existing = await store.FindAsync(context.Company, id, ct);
+        if (existing is null || existing.Company != context.Company || existing.Id != id) return new(MasterResultCode.NotFound);
+        if (existing.Kind != ProductKind.Good) return new(MasterResultCode.InvalidInput);
+        var updated = await store.UpdateUomAsync(context.Company, id, expectedVersion, uom, ct);
+        return updated is null ? new(MasterResultCode.StaleConflict) : new(MasterResultCode.Success, updated);
     }
     public async ValueTask<MasterResult<Product.Domain.Product>> ReadAsync(ProductId id, CancellationToken ct = default)
     {

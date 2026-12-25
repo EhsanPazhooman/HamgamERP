@@ -186,6 +186,10 @@ Hamgam باید حداقل capability لازم برای ایجاد، مشاهد�
 
 این Requirement به معنی CRM، Product Management یا Warehouse Administration جامع نیست.
 
+ADR-011 (Confirmed): Goods require an authoritative UoM managed in Product master data.
+
+ADR-010 (Confirmed): Goods require a current positive unit sales price in IRR; authorized users can maintain it as Product master data. Existing Goods with no configured price remain referenceable but cannot supply newly priced Sales Order lines.
+
 **BREQ-SHARED-004 — Human Business Reference**
 
 **Status:** Confirmed  
@@ -296,6 +300,8 @@ Customer Order باید حداقل:
 
 Price یا requested commercial amount در Customer Order قابل ثبت ولی optional است.
 
+ADR-011 (Confirmed): the production-phase creation UI selects Customer first, then captures one or more Good lines using searchable name or reference-code selectors, then optionally captures multiline order notes before final review and explicit create confirmation. Quantity uses the Product-owned unit automatically. (Customer Order notes authorized by the Product Owner, 2026-12-24.)
+
 **BREQ-SALES-004 — Customer Order Decision**
 
 Sales Actor باید بتواند Customer Order واجد شرایط را به‌صورت نهایی:
@@ -340,6 +346,8 @@ Hamgam باید Effective Sales Commitment را به‌صورت مستقل از 
 Sales Actor باید بتواند Sales Order را پیش از Commitment به‌صورت Draft آماده کند.
 
 Draft هنوز execution واقعی Commitment را مجاز نمی‌کند.
+
+ADR-010 (Confirmed): each new direct Sales Order line automatically captures current Product SalesUnitPrice. New Customer Order Acceptance captures reviewed current unit prices and optional order-level discount atomically. Derived Sales Orders and Commitments preserve those accepted facts; legacy accepted orders without pricing evidence retain prior capture behavior for new derivation. Line amount is quantity × captured unit price; total is the sum of line amounts in the common currency. No manual order price operation or override is supported. Changing Product price only affects later line capture; quantity-only edits retain the saved price.
 
 **BREQ-SALES-012 — Effective Commitment Action**
 

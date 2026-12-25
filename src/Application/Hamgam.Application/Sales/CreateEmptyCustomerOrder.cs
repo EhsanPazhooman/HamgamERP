@@ -29,7 +29,7 @@ public sealed class CreateEmptyCustomerOrder(IEffectiveContextAccessor? contexts
     // Separate, unbound candidate; the host remains deny-all. SQL integration and
     // transaction-consistent owner contracts must be verified before registration.
     public async ValueTask<CreateCustomerOrderResult> ExecuteAtomicAsync(CustomerRelationshipId? relationshipId,
-        IReadOnlyList<CustomerOrderLine>? initialLines, string? idempotencyKey, IAtomicCustomerOrderCreator creator, CancellationToken ct = default)
+        IReadOnlyList<CustomerOrderLine>? initialLines, string? idempotencyKey, IAtomicCustomerOrderCreator creator, CancellationToken ct = default, string? notes = null)
     {
         if (contexts is null) return new(CreateCustomerOrderCode.ContextUnavailable);
         var context = await contexts.GetAsync(ct);
@@ -55,12 +55,12 @@ public sealed class CreateEmptyCustomerOrder(IEffectiveContextAccessor? contexts
                     }
                     validationSucceeded = true;
                     return true;
-                }, ct);
+                }, ct, notes);
             if (result.Status is AtomicOrderCreateStatus.Created or AtomicOrderCreateStatus.Replayed)
             {
                 var order = result.Order;
                 if (order is null || result.Version is null || string.IsNullOrWhiteSpace(result.Version.OpaqueValue) || order.Company != context.Company || order.Relationship.Value != relationshipId.Value ||
-                    order.State != CustomerOrderState.Open || !order.Lines.SequenceEqual(lines) ||
+                    order.State != CustomerOrderState.Open || !order.Lines.SequenceEqual(lines) || order.Notes != CustomerOrder.NormalizeNotes(notes) ||
                     !CustomerOrderNumberPolicy.TryParseLookup(order.BusinessNumber.Value, out var sequence) ||
                     !string.Equals(order.BusinessNumber.Value, "CO-" + sequence.ToString("D6", CultureInfo.InvariantCulture), StringComparison.Ordinal) ||
                     (result.Status == AtomicOrderCreateStatus.Created && (order.Id != orderId || !validationSucceeded)))

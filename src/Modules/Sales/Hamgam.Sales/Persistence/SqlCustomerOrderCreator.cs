@@ -30,14 +30,14 @@ public interface ICustomerCreateEnvironmentAuthority
 public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICustomerCreateEnvironmentAuthority? environmentAuthority = null) : IAtomicCustomerOrderCreator
 {
     // Candidate prepare contract. Caller must authenticate and authorize first.
-    public async Task<AtomicOrderCreateStatus> PrepareGuardedAsync(CompanyId company,ActorId actor,CustomerRelationshipReference relationship,IReadOnlyList<CustomerOrderLine> lines,string key,Guid environment,CancellationToken ct=default)
+    public async Task<AtomicOrderCreateStatus> PrepareGuardedAsync(CompanyId company,ActorId actor,CustomerRelationshipReference relationship,IReadOnlyList<CustomerOrderLine> lines,string key,Guid environment,CancellationToken ct=default,string? notes=null)
     {
         ArgumentNullException.ThrowIfNull(company);ArgumentNullException.ThrowIfNull(actor);ArgumentNullException.ThrowIfNull(relationship);ArgumentNullException.ThrowIfNull(lines);ArgumentException.ThrowIfNullOrWhiteSpace(key);
         if(key.Length>200 || environment==Guid.Empty)return AtomicOrderCreateStatus.RecoveryUnavailable;
         var snapshot=ValidateLines(lines);var companyKey=InternalIdentityKeyV1.Encode(company.Value);var keyBytes=EncodeStrings(key);
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         if(environmentAuthority is null || !await environmentAuthority.IsCurrentAsync(environment,ct))return AtomicOrderCreateStatus.RecoveryUnavailable;
-        var intent=new CustomerCreateIntentRow {Company=companyKey,KeyHash=SHA256.HashData(keyBytes),KeyBytes=keyBytes,Actor=InternalIdentityKeyV1.Encode(actor.Value),RequestBytes=EncodeRequest(relationship,snapshot),BindingVersion=1,EnvironmentId=environment,Generation=0,State=0,CreatedAt=DateTimeOffset.UtcNow};
+        var intent=new CustomerCreateIntentRow {Company=companyKey,KeyHash=SHA256.HashData(keyBytes),KeyBytes=keyBytes,Actor=InternalIdentityKeyV1.Encode(actor.Value),RequestBytes=EncodeRequest(relationship,snapshot,notes),BindingVersion=1,EnvironmentId=environment,Generation=0,State=0,CreatedAt=DateTimeOffset.UtcNow};
         if(!await new CustomerCreateIntentStore(db).PrepareAsync(intent,ct))return AtomicOrderCreateStatus.Conflict;
         await tx.CommitAsync(ct);return AtomicOrderCreateStatus.Prepared;
     }
@@ -56,11 +56,11 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
         var prior=await db.Requests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
         if(prior is null || prior.Actor is null || !prior.Actor.SequenceEqual(intent.Actor) || !prior.KeyBytes.SequenceEqual(bytes) || !prior.RequestBytes.SequenceEqual(intent.RequestBytes) || prior.OriginalVersion is not {Length:8})return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         try {
-            var (relationship,lines)=DecodeRequest(prior.RequestBytes);
-            if(!EncodeRequest(relationship,lines).SequenceEqual(prior.RequestBytes))return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+            var (relationship,lines,notes)=DecodeRequest(prior.RequestBytes);
+            if(!EncodeRequest(relationship,lines,notes).SequenceEqual(prior.RequestBytes))return new(AtomicOrderCreateStatus.RecoveryUnavailable);
             var header=await db.Headers.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Id==prior.OrderId,ct);
             if(header is null || header.NumberSequence<1)return new(AtomicOrderCreateStatus.RecoveryUnavailable);
-            var original=Construct(InternalIdentityKeyV1.Decode(header.Id),company,relationship,header.NumberSequence,lines);
+            var original=Construct(InternalIdentityKeyV1.Decode(header.Id),company,relationship,header.NumberSequence,lines,notes);
             await tx.CommitAsync(ct);return new(AtomicOrderCreateStatus.Replayed,original,new(Convert.ToBase64String(prior.OriginalVersion)));
         } catch(Exception e) when(e is ArgumentException or EndOfStreamException or IOException or OverflowException){return new(AtomicOrderCreateStatus.RecoveryUnavailable);}
     }
@@ -81,7 +81,7 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
             if(existing is null || existing.State!=1 || existing.EnvironmentId!=environment || !existing.KeyBytes.SequenceEqual(bytes) || !existing.Actor.SequenceEqual(actorBytes) || existing.RequestBytes is null)return AtomicOrderCreateStatus.RecoveryUnavailable;
             var receipt=await db.Requests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
             if(receipt is null || receipt.Actor is null || !receipt.Actor.SequenceEqual(actorBytes) || !receipt.KeyBytes.SequenceEqual(bytes) || !receipt.RequestBytes.SequenceEqual(existing.RequestBytes) || receipt.OriginalVersion is not {Length:8})return AtomicOrderCreateStatus.RecoveryUnavailable;
-            try {var (relationship,lines)=DecodeRequest(receipt.RequestBytes);if(!EncodeRequest(relationship,lines).SequenceEqual(receipt.RequestBytes))return AtomicOrderCreateStatus.RecoveryUnavailable;}
+            try {var (relationship,lines,notes)=DecodeRequest(receipt.RequestBytes);if(!EncodeRequest(relationship,lines,notes).SequenceEqual(receipt.RequestBytes))return AtomicOrderCreateStatus.RecoveryUnavailable;}
             catch(Exception e) when(e is ArgumentException or EndOfStreamException or IOException or OverflowException){return AtomicOrderCreateStatus.RecoveryUnavailable;}
             if(!await db.Headers.AsNoTracking().AnyAsync(x=>x.Company==owner && x.Id==receipt.OrderId,ct))return AtomicOrderCreateStatus.RecoveryUnavailable;
             await tx.CommitAsync(ct);return AtomicOrderCreateStatus.Replayed;
@@ -101,14 +101,15 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
         => await RecoverMatchingAsync(company,null,relationship,lines,key,ct);
 
     public async Task<AtomicOrderCreateResult> RecoverMatchingAsync(CompanyId company,ActorId? actor,
-        CustomerRelationshipReference relationship,IReadOnlyList<CustomerOrderLine> lines,string key,CancellationToken ct=default)
+        CustomerRelationshipReference relationship,IReadOnlyList<CustomerOrderLine> lines,string key,CancellationToken ct=default,string? notes=null)
     {
         ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(relationship);
         ArgumentNullException.ThrowIfNull(lines); ArgumentException.ThrowIfNullOrWhiteSpace(key);
         var snapshot = ValidateLines(lines);
+        notes = CustomerOrder.NormalizeNotes(notes);
         var companyKey = InternalIdentityKeyV1.Encode(company.Value);
         var keyBytes = EncodeStrings(key); var hash = SHA256.HashData(keyBytes);
-        var requestBytes = EncodeRequest(relationship, snapshot);
+        var requestBytes = EncodeRequest(relationship, snapshot, notes);
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var previous = await db.Requests.AsNoTracking().SingleOrDefaultAsync(x => x.Company == companyKey && x.KeyHash == hash, ct);
         if (previous is null) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
@@ -119,7 +120,7 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
         if(previous.OriginalVersion is not {Length:8}) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         var original = await db.Headers.AsNoTracking().SingleOrDefaultAsync(x => x.Id == previous.OrderId && x.Company == companyKey, ct);
         if (original is null) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
-        var replay = Construct(InternalIdentityKeyV1.Decode(original.Id), company, relationship, original.NumberSequence, snapshot);
+        var replay = Construct(InternalIdentityKeyV1.Decode(original.Id), company, relationship, original.NumberSequence, snapshot, notes);
         await transaction.CommitAsync(ct);
         return new(AtomicOrderCreateStatus.Replayed, replay,new(Convert.ToBase64String(previous.OriginalVersion)));
     }
@@ -135,11 +136,11 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
         if(prior.Actor is null)return new(AtomicOrderCreateStatus.LegacyRecoveryUnavailable);
         if(!prior.Actor.SequenceEqual(InternalIdentityKeyV1.Encode(actor.Value)) || prior.OriginalVersion is not {Length:8})return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         try {
-            var (relationship,lines)=DecodeRequest(prior.RequestBytes);
-            if(!EncodeRequest(relationship,lines).SequenceEqual(prior.RequestBytes))return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+            var (relationship,lines,notes)=DecodeRequest(prior.RequestBytes);
+            if(!EncodeRequest(relationship,lines,notes).SequenceEqual(prior.RequestBytes))return new(AtomicOrderCreateStatus.RecoveryUnavailable);
             var header=await db.Headers.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.Id==prior.OrderId,ct);
             if(header is null || header.NumberSequence<1)return new(AtomicOrderCreateStatus.RecoveryUnavailable);
-            var order=Construct(InternalIdentityKeyV1.Decode(header.Id),company,relationship,header.NumberSequence,lines);
+            var order=Construct(InternalIdentityKeyV1.Decode(header.Id),company,relationship,header.NumberSequence,lines,notes);
             await tx.CommitAsync(ct);return new(AtomicOrderCreateStatus.Replayed,order,new(Convert.ToBase64String(prior.OriginalVersion)));
         } catch(Exception ex) when(ex is ArgumentException or EndOfStreamException or IOException or OverflowException) {return new(AtomicOrderCreateStatus.RecoveryUnavailable);}
     }
@@ -162,7 +163,7 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
             return new CustomerOrderLine(new(InternalIdentityKeyV1.Decode(row.LineId)), new(InternalIdentityKeyV1.Decode(row.Product)),
                 new Quantity(amount, new UomId(InternalIdentityKeyV1.Decode(row.Uom))));
         }).ToArray();
-        return Construct(id.Value, company, new(InternalIdentityKeyV1.Decode(header.Relationship)), header.NumberSequence, lines);
+        return Construct(id.Value, company, new(InternalIdentityKeyV1.Decode(header.Relationship)), header.NumberSequence, lines, header.Notes);
     }
 
     public async Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId orderId,
@@ -170,26 +171,32 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
         Func<CancellationToken, Task<bool>> validateOwnerReferences, CancellationToken ct = default)
         => await CreateWithActorAsync(company,orderId,relationship,lines,key,validateOwnerReferences,null,ct);
 
+    public Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId orderId,
+        CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
+        Func<CancellationToken, Task<bool>> validateOwnerReferences, CancellationToken ct, string? notes)
+        => CreateWithActorAsync(company,orderId,relationship,lines,key,validateOwnerReferences,null,ct,notes);
+
     public async Task<AtomicOrderCreateResult> CreateWithActorAsync(CompanyId company, CustomerOrderId orderId,
         CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
-        Func<CancellationToken, Task<bool>> validateOwnerReferences,ActorId? actor,CancellationToken ct = default)
-        => await CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,actor,null,ct);
+        Func<CancellationToken, Task<bool>> validateOwnerReferences,ActorId? actor,CancellationToken ct = default,string? notes=null)
+        => await CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,actor,null,ct,notes);
 
     public async Task<AtomicOrderCreateResult> CreateGuardedWithActorAsync(CompanyId company, CustomerOrderId orderId,
         CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
-        Func<CancellationToken, Task<bool>> validateOwnerReferences,ActorId actor,CustomerCreateExecutionGuard guard,CancellationToken ct = default)
-        => await CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,actor,guard,ct);
+        Func<CancellationToken, Task<bool>> validateOwnerReferences,ActorId actor,CustomerCreateExecutionGuard guard,CancellationToken ct = default,string? notes=null)
+        => await CreateCoreAsync(company,orderId,relationship,lines,key,validateOwnerReferences,actor,guard,ct,notes);
 
     private async Task<AtomicOrderCreateResult> CreateCoreAsync(CompanyId company, CustomerOrderId orderId,
         CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
-        Func<CancellationToken, Task<bool>> validateOwnerReferences,ActorId? actor,CustomerCreateExecutionGuard? guard,CancellationToken ct)
+        Func<CancellationToken, Task<bool>> validateOwnerReferences,ActorId? actor,CustomerCreateExecutionGuard? guard,CancellationToken ct,string? notes)
     {
         ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(orderId);
         ArgumentNullException.ThrowIfNull(relationship); ArgumentNullException.ThrowIfNull(lines);
         ArgumentException.ThrowIfNullOrWhiteSpace(key); ArgumentNullException.ThrowIfNull(validateOwnerReferences);
         var snapshot = ValidateLines(lines);
+        notes = CustomerOrder.NormalizeNotes(notes);
         var companyKey = InternalIdentityKeyV1.Encode(company.Value);
-        var keyBytes = EncodeStrings(key); var requestBytes = EncodeRequest(relationship, snapshot);
+        var keyBytes = EncodeStrings(key); var requestBytes = EncodeRequest(relationship, snapshot, notes);
         var hash = SHA256.HashData(keyBytes);
         // Caller-owned EF transactions are never committed or disposed here.
         await using var owned = db.Database.CurrentTransaction is null
@@ -232,7 +239,7 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
                 return new(AtomicOrderCreateStatus.Conflict);
             if(previous.OriginalVersion is not {Length:8}) return new(AtomicOrderCreateStatus.RecoveryUnavailable);
             var original = await db.Headers.SingleAsync(x => x.Id == previous.OrderId && x.Company == companyKey, ct);
-            var replay = Construct(InternalIdentityKeyV1.Decode(original.Id), company, relationship, original.NumberSequence, snapshot);
+            var replay = Construct(InternalIdentityKeyV1.Decode(original.Id), company, relationship, original.NumberSequence, snapshot, notes);
             if (owned is null) return new(AtomicOrderCreateStatus.PendingCommit);
             try { await owned.CommitAsync(ct); }
             catch(OperationCanceledException) { return new(AtomicOrderCreateStatus.PendingCommit); }
@@ -245,7 +252,7 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
         if (counter is null) db.Counters.Add(new SalesNumberCounter { Company = companyKey, LastNumber = number });
         else counter.LastNumber = number;
         var idBytes = InternalIdentityKeyV1.Encode(orderId.Value);
-        var newHeader=new SalesOrderHeader { Id = idBytes, Company = companyKey, Relationship = InternalIdentityKeyV1.Encode(relationship.Value), NumberSequence = number, State = 0 };
+        var newHeader=new SalesOrderHeader { Id = idBytes, Company = companyKey, Relationship = InternalIdentityKeyV1.Encode(relationship.Value), NumberSequence = number, State = 0, Notes = notes };
         db.Headers.Add(newHeader);
         for (var i = 0; i < snapshot.Length; i++)
         {
@@ -257,10 +264,10 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
         // Read the owner's rows within the same transaction before committing.
         // This establishes that the staged header and complete line set agree with
         // the decided result; it is not evidence that the later commit succeeded.
-        var expected=Construct(orderId.Value, company, relationship, number, snapshot);
+        var expected=Construct(orderId.Value, company, relationship, number, snapshot, notes);
         var saved=await FindOpenByIdAsync(company,orderId,ct);
         if(saved is null || saved.Id!=expected.Id || saved.Company!=expected.Company || saved.Relationship!=expected.Relationship ||
-            saved.BusinessNumber!=expected.BusinessNumber || saved.State!=CustomerOrderState.Open || !saved.Lines.SequenceEqual(expected.Lines))
+            saved.BusinessNumber!=expected.BusinessNumber || saved.State!=CustomerOrderState.Open || saved.Notes!=expected.Notes || !saved.Lines.SequenceEqual(expected.Lines))
             throw new InvalidOperationException("Customer Order owner readback differs from the creation result.");
         if(newHeader.Version is not {Length:8}) throw new InvalidOperationException("Customer Order version is unavailable.");
         var originalVersion=newHeader.Version.ToArray();
@@ -278,9 +285,9 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
         return new(AtomicOrderCreateStatus.Created, saved,new(Convert.ToBase64String(originalVersion)));
     }
 
-    private static CustomerOrder Construct(string id, CompanyId company, CustomerRelationshipReference relationship, long number, CustomerOrderLine[] lines)
+    private static CustomerOrder Construct(string id, CompanyId company, CustomerRelationshipReference relationship, long number, CustomerOrderLine[] lines, string? notes)
     {
-        var order = new CustomerOrder(new(id), company, relationship, new(CustomerOrderNumberPolicy.Format(number)));
+        var order = new CustomerOrder(new(id), company, relationship, new(CustomerOrderNumberPolicy.Format(number)), notes);
         foreach (var line in lines) order = order.AddLine(line);
         return order;
     }
@@ -293,21 +300,26 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
         return snapshot;
     }
 
-    internal static byte[] EncodeRequest(CustomerRelationshipReference relationship, CustomerOrderLine[] lines)
+    internal static byte[] EncodeRequest(CustomerRelationshipReference relationship, CustomerOrderLine[] lines, string? notes = null)
     {
         using var stream = new MemoryStream(); using var writer = new BinaryWriter(stream);
-        writer.Write((byte)1); WriteString(writer, relationship.Value); writer.Write(lines.Length);
+        notes = CustomerOrder.NormalizeNotes(notes);
+        // Preserve the original byte encoding for every existing no-notes request.
+        writer.Write((byte)(notes is null ? 1 : 2)); WriteString(writer, relationship.Value); writer.Write(lines.Length);
         foreach (var line in lines) { WriteString(writer, line.Id.Value); WriteString(writer, line.Product.Value); WriteString(writer, line.Quantity.Uom.Value); writer.Write(DecimalBytes(line.Quantity.Amount)); }
+        if (notes is not null) WriteString(writer, notes);
         return stream.ToArray();
     }
-    private static (CustomerRelationshipReference Relationship,CustomerOrderLine[] Lines) DecodeRequest(byte[] value)
+    private static (CustomerRelationshipReference Relationship,CustomerOrderLine[] Lines,string? Notes) DecodeRequest(byte[] value)
     {
         using var stream=new MemoryStream(value,false);using var reader=new BinaryReader(stream);
-        if(reader.ReadByte()!=1)throw new InvalidDataException("Unsupported request encoding.");
-        string ReadString() {var length=reader.ReadInt32();if(length is <1 or >128 || length>(stream.Length-stream.Position)/2)throw new InvalidDataException("Invalid identity.");var chars=new char[length];for(var i=0;i<length;i++)chars[i]=(char)reader.ReadUInt16();return new string(chars);}
+        var version=reader.ReadByte();
+        if(version is not (1 or 2))throw new InvalidDataException("Unsupported request encoding.");
+        string ReadString(int max=128) {var length=reader.ReadInt32();if(length<1 || length>max || length>(stream.Length-stream.Position)/2)throw new InvalidDataException("Invalid identity.");var chars=new char[length];for(var i=0;i<length;i++)chars[i]=(char)reader.ReadUInt16();return new string(chars);}
         var relationship=new CustomerRelationshipReference(ReadString());var count=reader.ReadInt32();if(count<0 || count>10000 || count>(stream.Length-stream.Position)/28)throw new InvalidDataException("Invalid line count.");
         var lines=new CustomerOrderLine[count];for(var i=0;i<count;i++){var id=new CustomerOrderLineId(ReadString());var product=new CustomerOrderProductReference(ReadString());var uom=new UomId(ReadString());var amount=new decimal([reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32()]);lines[i]=new(id,product,new Quantity(amount,uom));}
-        if(stream.Position!=stream.Length)throw new InvalidDataException("Unexpected request data.");return (relationship,ValidateLines(lines));
+        var notes=version==2?ReadString(int.MaxValue):null;
+        if(stream.Position!=stream.Length)throw new InvalidDataException("Unexpected request data.");return (relationship,ValidateLines(lines),notes);
     }
     private static byte[] EncodeStrings(string value) { using var stream = new MemoryStream(); using var writer = new BinaryWriter(stream); WriteString(writer, value); return stream.ToArray(); }
     private static void WriteString(BinaryWriter writer, string value) { writer.Write(value.Length); foreach (var c in value) writer.Write((ushort)c); }

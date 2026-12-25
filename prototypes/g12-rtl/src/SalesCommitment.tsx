@@ -69,7 +69,7 @@ export function CommitmentConditions({order,evidence,checks,allowed,onPricing,on
     <ul className="acceptance-conditions">
       <li>{order.facts.state==='Draft'?'سفارش در وضعیت پیش‌نویس است.':'ثبت تعهد فقط برای پیش‌نویس امکان‌پذیر است.'}</li>
       <li>{order.facts.lines.length?'سفارش دارای اقلام است. اعتبار کالا، مقدار و واحد هنگام ثبت دوباره بررسی می‌شود.':'سفارش فروش هیچ قلمی ندارد.'}</li>
-      {missing && <li>برای همهٔ اقلام قیمت و ارز معتبر ثبت نشده است.</li>}
+      {missing && <li>این پیش‌نویس قدیمی دارای اقلام بدون قیمت ثبت‌شده است؛ تعیین تکلیف آن برای ثبت تعهد لازم است.</li>}
       {mixed && <li>ثبت تعهد به یک ارز مشترک برای همهٔ اقلام نیاز دارد.</li>}
       <li>{evidence?.relationshipActive===true?'رابطهٔ مشتری فعال است.':evidence?.relationshipActive===false?'رابطهٔ مشتری غیرفعال است.':
         evidence?'فعال بودن رابطهٔ مشتری قابل بررسی نیست.':'در حال بررسی رابطهٔ مشتری…'}</li>
@@ -84,7 +84,6 @@ export function CommitmentConditions({order,evidence,checks,allowed,onPricing,on
         </li>)}</ul>}
         {approval?.eligible===false && onApproval && <button type="button" onClick={onApproval}>رفتن به بررسی تأییدها</button>}
       </div>
-      {(missing || mixed) && onPricing && <button type="button" onClick={onPricing}>رفتن به قیمت‌گذاری این سفارش</button>}
       {checks?.stale && <p role="alert">نسخهٔ سفارش هنگام بررسی تغییر کرد. سفارش و شرایط آن را دوباره بخوانید.</p>}
       {!checks?.readiness && <p className="hint">اعتبارسنجی نهایی شرایط در زمان ثبت تعهد انجام می‌شود.</p>}
     </>}

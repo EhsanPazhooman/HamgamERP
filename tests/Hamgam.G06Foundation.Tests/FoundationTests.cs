@@ -53,7 +53,7 @@ public sealed class FoundationTests
     [Fact] public async Task Product_access_create_conflict_and_scoped_listing()
     {
         var db = new Products(); var service = new ProductApplicationService(new Access(A), new Auth(true), db, db);
-        Assert.Equal(MasterResultCode.Success, (await service.CreateAsync(ProductKind.Good, TestContext.Current.CancellationToken)).Code);
+        Assert.Equal(MasterResultCode.Success, (await service.CreateAsync(ProductKind.Good,null,new(100,new("IRR")), TestContext.Current.CancellationToken,new("EA"))).Code);
         Assert.Equal(MasterResultCode.IdentityConflict, (await service.CreateAsync(ProductKind.Service, TestContext.Current.CancellationToken)).Code);
         Assert.Equal(MasterResultCode.Success, (await service.ReadAsync(new("id"), TestContext.Current.CancellationToken)).Code);
         db.Rows.Add(new(new("foreign"), B, ProductKind.Good));

@@ -30,6 +30,7 @@ builder.Services.AddDbContext<ProductDbContext>(options => options.UseSqlServer(
 builder.Services.AddDbContext<InventoryDbContext>(options => options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "inventory")));
 builder.Services.AddDbContext<SalesOrderPersistenceContext>(options => options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "sales")));
 builder.Services.AddScoped<ICustomerRelationshipStore,EfCustomerRelationshipStore>();
+builder.Services.AddScoped<IProductUomHistoryGuard,SqlProductUomHistoryGuard>();
 builder.Services.AddScoped<IProductStore,EfProductStore>();
 builder.Services.AddScoped<IWarehouseStore,EfWarehouseStore>();
 // Concrete services are available for controlled composition only; no writer contract or route is bound.
@@ -286,6 +287,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
 #pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
     app.UseEndpoints(endpoints => {
         G12MasterReferenceLookups.Map(endpoints);
+        G12CustomerMaster.Map(endpoints);
         if(uomConfigured) endpoints.MapGet("/candidate/reference/units", DevelopmentUnitReferences.ReadAsync);
         endpoints.MapGet("/candidate/reference/customer-relationships",G12RelationshipReferences.ReadAsync);
         endpoints.MapGet("/candidate/checkpoint/capabilities",async (HttpContext http,KeycloakCustomerOrderSecurity security,CancellationToken ct) => {
@@ -293,6 +295,16 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             try {
                 var context=await security.GetAsync(ct); if(context is null) return Results.Unauthorized();
                 var actions=new List<string>();
+                if(await security.IsAllowedAsync(context,PartyOperation.ReadRelationships,ct)) actions.Add("customer-master-read");
+                if(await security.IsAllowedAsync(context,PartyOperation.CreateRelationship,ct)) actions.Add("customer-master-create");
+                if(await security.IsAllowedAsync(context,PartyOperation.MaintainCustomerMaster,ct)) actions.Add("customer-master-maintain");
+                if(await security.IsAllowedAsync(context,PartyOperation.InactivateRelationship,ct)) actions.Add("customer-master-delete");
+                var master=http.RequestServices.GetService<Hamgam.Application.Foundation.IMasterDataAuthorizer>();
+                if(master is not null) {
+                    if(await master.IsAllowedAsync(context,Hamgam.Application.Foundation.MasterOperation.ReadProductPrice,ct)) actions.Add("product-price-read");
+                    if(await master.IsAllowedAsync(context,Hamgam.Application.Foundation.MasterOperation.CreateProduct,ct)) actions.Add("product-create");
+                    if(await master.IsAllowedAsync(context,Hamgam.Application.Foundation.MasterOperation.MaintainProductPrice,ct)) actions.Add("product-price-maintain");
+                }
                 if(reservationEnabled && departureReadEnabled && deliveryReadEnabled && await security.CanReadOperationsAttentionAsync(context,ct) && await ((IReservationAuthorizer)security).CanReadAsync(context,ct) && await ((IStockDepartureHistoryAuthorizer)security).CanReadAsync(context,ct) && await ((IDeliveryHistoryAuthorizer)security).CanReadAsync(context,ct)) actions.Add("visibility-operations-attention");
                 if(departureReadEnabled && deliveryReadEnabled && await security.CanReadDeliveryAttentionAsync(context,ct) && await ((IStockDepartureHistoryAuthorizer)security).CanReadAsync(context,ct) && await ((IDeliveryHistoryAuthorizer)security).CanReadAsync(context,ct)) actions.Add("visibility-delivery-attention");
                 if(reservationEnabled && await security.CanReadWarehouseAttentionAsync(context,ct) && await ((IReservationAuthorizer)security).CanReadAsync(context,ct)) actions.Add("visibility-warehouse-attention");
@@ -314,7 +326,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                     if(await party.IsAllowedAsync(context,PartyOperation.InactivateRelationship,ct)) actions.Add("relationship-inactivate");
                     if(await party.IsAllowedAsync(context,PartyOperation.ReactivateRelationship,ct)) actions.Add("relationship-reactivate"); }
                 if(deriveEnabled && await http.RequestServices.GetRequiredService<IDerivedOrderAuthorizer>().CanDeriveAsync(context,ct)) actions.Add("derive");
-                if(priceEnabled && await http.RequestServices.GetRequiredService<ISalesDraftAuthorizer>().CanMaintainAsync(context,ct)) actions.Add("price");
+                // Historical price recovery remains available; no pricing action is advertised.
                 if(orderReadEnabled && await security.CanReadCustomerOrdersAsync(context,ct)) actions.Add("customer-read");
                 if(orderReadEnabled && await http.RequestServices.GetRequiredService<ISalesDraftAuthorizer>().CanReadAsync(context,ct)) actions.Add("sales-read");
                 if(deliveryReadEnabled && await ((IDeliveryHistoryAuthorizer)security).CanReadAsync(context,ct)) actions.Add("document-read");
@@ -450,6 +462,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create-key",async (HttpContext http,CustomerCreateKeyRecoveryRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreateByKey(request,ct)));
+        if(acceptEnabled) endpoints.MapGet("/candidate/checkpoint/customer-orders/{id}/pricing",G12AcceptancePricing.QuoteAsync);
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Accept(id,request,ct)));
         if(orderReadEnabled) {

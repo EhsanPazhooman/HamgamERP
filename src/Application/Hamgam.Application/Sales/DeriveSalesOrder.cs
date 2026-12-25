@@ -14,7 +14,7 @@ using Hamgam.Sales.Domain;
 
 namespace Hamgam.Application.Sales;
 
-public enum DerivedOrderCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, DuplicateSource, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome }
+public enum DerivedOrderCode { Success, InvalidInput, ContextUnavailable, Unauthorized, NotFound, BusinessPrecondition, MissingProductPrice, DuplicateSource, StaleConflict, IdempotencyConflict, InProgress, TechnicalFailure, UnknownOutcome }
 public sealed record DerivedOrderResult(DerivedOrderCode Code, SalesOrderDraft? Order = null, bool Replayed = false, SalesOrderVersion? Version = null);
 public interface IDerivedOrderAuthorizer { ValueTask<bool> CanDeriveAsync(IEffectiveContext context, CancellationToken ct); }
 public sealed record DerivedOrderAllocation(SalesOrderId Id, SalesOrderBusinessNumber Number, IReadOnlyDictionary<CustomerOrderLineId, SalesOrderLineId> LineIds);
@@ -55,12 +55,15 @@ public sealed class DeriveSalesOrder(IEffectiveContextAccessor? contexts, IDeriv
                 if (order.State != CustomerOrderState.Accepted || order.Lines.Count == 0) return new(DerivedOrderCode.BusinessPrecondition);
                 var relationship = await relationships.FindByIdAsync(context.Company, new CustomerRelationshipId(order.Relationship.Value), token);
                 if (relationship is null || relationship.Company != context.Company || relationship.Id.Value != order.Relationship.Value) return new(DerivedOrderCode.BusinessPrecondition);
+                var prices = new Dictionary<CustomerOrderLineId, MonetaryAmount>();
                 foreach (var line in order.Lines)
                 {
                     var product = await products.FindAsync(context.Company, new ProductId(line.Product.Value), token);
                     if (product is null || product.Company != context.Company || product.Id.Value != line.Product.Value) return new(DerivedOrderCode.BusinessPrecondition);
+                    if (product.Kind != ProductKind.Good || (order.Pricing is null && !Product.Domain.Product.IsValidSalesPrice(product.SalesUnitPrice))) return new(DerivedOrderCode.MissingProductPrice);
+                    prices.Add(line.Id, order.Pricing?.Price(line.Id) ?? product.SalesUnitPrice!);
                 }
-                try { expected = SalesOrderDraft.Derive(allocation.Id, context.Company, allocation.Number, order, allocation.LineIds); }
+                try { expected = SalesOrderDraft.Derive(allocation.Id, context.Company, allocation.Number, order, allocation.LineIds, prices); }
                 catch (ArgumentException) { return new(DerivedOrderCode.TechnicalFailure); }
                 return new(DerivedOrderCode.Success, expected);
             }, ct);

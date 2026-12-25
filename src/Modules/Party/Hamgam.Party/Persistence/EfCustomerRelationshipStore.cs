@@ -64,9 +64,10 @@ public sealed class EfCustomerRelationshipStore(PartyDbContext db) : ICustomerRe
         var companyKey = InternalIdentityKeyV1.Encode(company.Value);
         var key = after is null ? Array.Empty<byte>() : InternalIdentityKeyV1.Encode(after.Value).AsSpan(2).ToArray();
         return db.Set<RelationshipRow>().FromSqlInterpolated($"""
-            SELECT TOP ({limit}) * FROM [party].[CustomerRelationships]
+            SELECT TOP ({limit}) r.* FROM [party].[CustomerRelationships] r
             WHERE [CompanyKey] = {companyKey} AND [State] = {(int)CustomerRelationshipState.Active}
-              AND ({name.Length} = 0 OR CHARINDEX({name}, [DisplayName]) > 0)
+              AND ({name.Length} = 0 OR CHARINDEX({name}, [DisplayName] COLLATE Latin1_General_100_CI_AS_SC) > 0
+                OR CHARINDEX({name}, [CustomerCode] COLLATE Latin1_General_100_CI_AS_SC) > 0)
               AND ({key.Length} = 0 OR SUBSTRING([Id], 3, 256) > {key}
                 OR (SUBSTRING([Id], 3, 256) = {key} AND DATALENGTH([Id]) > {key.Length + 2}))
             ORDER BY SUBSTRING([Id], 3, 256), DATALENGTH([Id]), [Id]

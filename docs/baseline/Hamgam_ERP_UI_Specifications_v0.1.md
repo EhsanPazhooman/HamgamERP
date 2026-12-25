@@ -294,6 +294,9 @@ Workspace بخشی از Information Architecture است، نه Role یا Permiss
 | **Acceptance Criteria** | Delivered فقط actual Successful Delivery را بشمارد؛ Terminated جدا گزارش شود. |
 
 ### UI-SCR-009 — Customer Relationship Collection / Detail / Create
+
+Customer master workspace (Product Owner authorized, 2026-12-24) is labelled «اطلاعات مشتریان» above «اطلاعات پایه کالا». The searchable paginated RTL table shows name, code, type, phone and authorized view/edit/delete actions. The create and detail/edit forms show all six fields, with required name, code and type, optional phone and multiline address. The national ID label and digit count follow Person (10) or Company (11); normalized strings preserve leading zeros. Existing type is read-only to preserve Party identity. Delete requires confirmation and performs inactivation. Current active name/code is immediately searchable in Customer Order selection. Full personal details are restricted to authorized master reads.
+
 | Screen contract field | Normative specification |
 |---|---|
 | **Purpose** | نمای مفهومی برای دسترسی یا اجرای قابلیت تعریف‌شده در همین Screen Contract؛ محصول یا API جدید ایجاد نمی‌کند. |
@@ -324,9 +327,9 @@ Workspace بخشی از Information Architecture است، نه Role یا Permiss
 | **Related Business Objects** | Product (Good/Service), not Item composition |
 | **Related FSPEC** | FSPEC-SHARED-002,FSPEC-SHARED-005 |
 | **Navigation Entry Points** | Base Data → Products؛ Reference Selector |
-| **Information Displayed** | Current Product master fields فقط در حد approved minimum data؛ typed ref |
+| **Information Displayed** | Current Product master fields including قیمت فروش واحد (IRR), price configuration status and version for authorized commercial actors; configured UoM and typed ref (ADR-010, ADR-011) |
 | **Data Authority / Freshness** | Owner authoritative query برای State/Facts؛ derived query با provenance و در صورت projection با freshness metadata؛ Result پس از command authoritative است. |
-| **User Inputs** | Minimum approved Product fields; mutations only if allowed |
+| **User Inputs** | Minimum approved Product fields including required catalog UoM for Good creation and maintenance; mutations only if allowed |
 | **Available Actions** | Create/Edit supported Product master; selection in other contexts |
 | **Preconditions** | Company scope و published schema |
 | **Validation & Business Blockers** | Validation/authorization؛ immutability of committed snapshots |
@@ -372,7 +375,7 @@ Workspace بخشی از Information Architecture است، نه Role یا Permiss
 | **Navigation Entry Points** | Sales Workspace → Customer Orders؛ Process Entry؛ related links |
 | **Information Displayed** | Business Number، Open/Accepted/Rejected، lines، decision actor/time، actual SO linkage |
 | **Data Authority / Freshness** | Owner authoritative query برای State/Facts؛ derived query با provenance و در صورت projection با freshness metadata؛ Result پس از command authoritative است. |
-| **User Inputs** | Open create/update: Relationship و line Product/positive quantity/UoM؛ optional initially empty |
+| **User Inputs** | ADR-011 and Product Owner notes extension (2026-12-24): four-step creation: select one Customer, add/remove one or more Good lines with positive quantities, optionally enter multiline notes, then review the Customer, all line quantities and units, and notes before explicit confirmation. The graphical RTL stepper remains centered below the active step and actions. Notes appear in order detail and are cleared only after confirmed creation or verified recovery. Search by name or existing reference code; display Product-owned UoM read-only beside quantity. Preserve input when navigating backward; require selection and valid lines before advancing. Open maintenance preserves historical units. Previously supported Open empty records remain valid. |
 | **Available Actions** | Create Open؛ Explicit Save on Open؛ Accept/Reject explicit; Derive via action link to Sales Order |
 | **Preconditions** | Accept only Open nonempty valid with active Relationship and configured Approval؛ Reject may work even for empty/inactive |
 | **Validation & Business Blockers** | All current applicable blockers for Accept؛ version conflict؛ form issues |
@@ -395,7 +398,7 @@ Workspace بخشی از Information Architecture است، نه Role یا Permiss
 | **Navigation Entry Points** | Sales Workspace → Sales Orders؛ Derived from Accepted CO؛ Direct SO entry |
 | **Information Displayed** | Direct vs Derived source؛ Draft/Committed/Closed/Cancelled؛ line quantities, price/currency snapshots؛ Committed/Delivered/Terminated/Remaining |
 | **Data Authority / Freshness** | Owner authoritative query برای State/Facts؛ derived query با provenance و در صورت projection با freshness metadata؛ Result پس از command authoritative است. |
-| **User Inputs** | Direct Draft create/edit; derived Draft permitted edits only; quantities/price/currency UoM as supported |
+| **User Inputs** | Direct Draft create/edit; derived Draft permitted edits only; quantities/UoM as supported; captured price/currency, calculated line amounts and total read-only; no independent pricing workspace |
 | **Available Actions** | Derive (target CO context)؛ Explicit Commit؛ Terminate supported Good qty/reason؛ Cancel committed with reason؛ Close resolved; query progress/readiness |
 | **Preconditions** | Commit all Draft lines valid, single currency, relationship active, CP-02; Cancel no Delivery/open execution; Close remaining/open fulfillments zero |
 | **Validation & Business Blockers** | Per-line validation, unallocated/remaining constraints, approval blockers, stale target |
@@ -752,7 +755,7 @@ The Product Owner approved the Persian RTL «مشاهده سند تحویل» wo
 | Action family | Logical operation(s) | Primary context | Minimal semantic checks and result guard |
 |---|---|---|---|
 | Customer Relationship activate/inactivate | PTY-03,PTY-04 | UI-SCR-009 | No new Relationship; old commitments unchanged. |
-| Customer Order Accept / Reject | SAL-04,SAL-05 | UI-SCR-012 | Accept requires nonempty valid Open + active relationship; Reject can reject empty Open; never auto-Commit. |
+| Customer Order Accept / Reject | SAL-04,SAL-05 | UI-SCR-012 | Accept requires nonempty valid Open + active relationship, current reviewed IRR line prices and optional non-negative discount bounded by gross. Display line price/amount, gross, discount and net in review and accepted detail. Sales detail carries the captured discount and totals. Stale prices require fresh review. Reject can reject empty Open; never auto-Commit. |
 | Derive Sales Order Draft | SAL-08 | UI-SCR-012/013 | Exactly one derived Draft per source, all accepted lines mapped; no automatic Commit. |
 | Commit Sales Order | SAL-10 | UI-SCR-013 | All Draft material valid; snapshots immutable; no Fulfillment side effect. |
 | Terminate / Cancel / Close | SAL-13,SAL-14,SAL-15 | UI-SCR-013 | Reasons where required; open allocation/delivery/remaining constraints; termination ≠ delivered; Close explicit. |
@@ -1208,3 +1211,6 @@ G-01..G-08 به‌صورت کامل و بدون تغییر معنایی از Bas
 ### Implementation note — Order Journey help (2026-12-18)
 
 [UI-018](../decisions/UI-018-Order-Journey-Help.md) records the Product Owner-requested content/presentation revision of the existing Help route: chapters 1, 2 and 10, nine nested Journey topics, independent overview, search and sequential navigation. The shared Persian Markdown under docs/user-guide is the content source. The Product Owner explicitly accepted this Help revision on 2026-12-18; provenance is recorded in UI-018. This acceptance changes no approved domain semantics, document publication status or acceptance gate for other capabilities.
+
+## Approved Stitch home and shell presentation (2026-12-24)
+The Product Owner authorized implementation of `docs/design/stich/hamgam_erp (1).html` and its companion JPG as the visual reference for Home, shared navigation and header. See [UI-020](../decisions/UI-020-Stitch-Home-Shell.md). Existing capability filtering, Company Scope, named actions, recovery and internal workspace semantics remain authoritative and unchanged.

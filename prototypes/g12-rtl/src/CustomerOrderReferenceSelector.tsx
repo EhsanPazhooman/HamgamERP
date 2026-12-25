@@ -4,6 +4,9 @@ type ReferenceType = 'CustomerRelationship' | 'Product';
 export type OrderCreateReference = {
   reference:{companyId:string;objectType:ReferenceType;id:string};
   displayName?:string|null;
+  kind?:string;
+  uom?:string|null;
+  code?:string;
 };
 type LookupItem = OrderCreateReference & {state?:string;party?:{id:string;type:string}};
 type Props = {
@@ -15,7 +18,7 @@ type Props = {
   disabled?:boolean;
 };
 const pageSize=25;
-type PickerItem={reference:{id:string};displayName?:string|null};
+type PickerItem={reference:{id:string};displayName?:string|null;code?:string};
 export type ReferencePage<T>={items:T[];nextCursor:string|null};
 export class ReferenceLookupError extends Error {}
 
@@ -31,11 +34,11 @@ export function CustomerOrderReferenceSelector({send,companyId,type,value,onSele
     const result=await response.json();
     if(!Array.isArray(result?.items) || result.items.some((item:LookupItem)=>item?.reference?.companyId!==companyId ||
       item.reference.objectType!==type || (customer && (item.state!=='Active' || !item.party?.id || !['Person','Company'].includes(item.party.type)))))throw Error();
-    return result;
+    return {...result,items:result.items.filter((item:LookupItem)=>customer || item.kind==='Good').map((item:LookupItem)=>({...item,code:item.code ?? item.reference.id}))};
   },[companyId,customer,send,type]);
-  return <ReferencePicker label={customer?'مشتری':'کالا'} searchLabel={`جست‌وجوی ${customer?'مشتری':'کالا'} بر اساس نام`}
-    placeholder={`جست‌وجو در نام ${customer?'مشتری':'کالا'}`} fallback={customer?'مشتری بدون نام':'کالای بدون نام'}
-    noResults="نامی مطابق جست‌وجو پیدا نشد." value={value} onSelect={onSelect} disabled={disabled} load={load}/>;
+  return <ReferencePicker label={customer?'مشتری':'کالا'} searchLabel={`جست‌وجوی ${customer?'مشتری':'کالا'} بر اساس نام یا کد`}
+    placeholder={`جست‌وجوی نام یا کد ${customer?'مشتری':'کالا'}`} fallback={customer?'مشتری بدون نام':'کالای بدون نام'}
+    noResults="موردی مطابق جست‌وجو پیدا نشد." value={value} onSelect={onSelect} disabled={disabled} load={load}/>;
 }
 
 export function ReferencePicker<T extends PickerItem>({label,searchLabel,placeholder,fallback,noResults,value,onSelect,disabled,load,help}:{
@@ -84,6 +87,7 @@ export function ReferencePicker<T extends PickerItem>({label,searchLabel,placeho
   function resetResults() {setPage(null);setError('');setActive(-1);}
   function close(focus=false) {
     setOpen(false);
+    resetResults();
     if(focus)trigger.current?.focus();
   }
   function select(item:T) {onSelect(item);close(true);}
@@ -108,7 +112,7 @@ export function ReferencePicker<T extends PickerItem>({label,searchLabel,placeho
         aria-controls={`${panel}-panel`} disabled={disabled} onClick={()=>{
           if(shown){close();return;}
           setQuery('');setPaging({query:'',cursors:[null]});resetResults();setOpen(true);
-        }}><span id={`${panel}-value`}>{value?name(value):'انتخاب کنید'}</span><span aria-hidden="true">⌄</span></button>
+        }}><span id={`${panel}-value`}>{value?name(value)+(value.code?" · "+value.code:""):'انتخاب کنید'}</span><span aria-hidden="true">⌄</span></button>
       {value && <button type="button" aria-label={`پاک کردن ${label}`} disabled={disabled} onClick={()=>{onSelect(null);close(true);}}>پاک کردن</button>}
     </div>
     <div id={`${panel}-panel`} className="order-reference-panel" hidden={!shown}>
@@ -133,7 +137,7 @@ export function ReferencePicker<T extends PickerItem>({label,searchLabel,placeho
       <ul id={panel} role="listbox" aria-label={`نتیجهٔ جست‌وجوی ${label}`} className="order-reference-results">
         {items.map((item,index)=><li key={item.reference.id} id={`${panel}-option-${index}`} role="option"
           aria-selected={value?.reference.id===item.reference.id} className={index===active?'active':undefined}
-          onMouseDown={event=>event.preventDefault()} onClick={()=>select(item)}>{name(item)}</li>)}
+          onMouseDown={event=>event.preventDefault()} onClick={()=>select(item)}>{name(item)}{item.code && <small> · <bdi>{item.code}</bdi></small>}</li>)}
       </ul>
       {(cursors.length>1 || page?.nextCursor) && <div className="order-reference-pagination">
         <button type="button" disabled={cursors.length<2} onClick={()=>changePage(cursors.slice(0,-1))}>صفحهٔ قبل</button>

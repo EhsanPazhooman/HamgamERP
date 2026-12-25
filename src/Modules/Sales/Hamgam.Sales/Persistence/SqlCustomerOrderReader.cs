@@ -102,7 +102,7 @@ public sealed class SqlCustomerOrderReader(SalesOrderPersistenceContext db) : IC
         }
         var material = new CustomerOrderReadMaterial(new(InternalIdentityKeyV1.Decode(header.Id)), new(InternalIdentityKeyV1.Decode(header.Company)),
             new(InternalIdentityKeyV1.Decode(header.Relationship)), new(CustomerOrderNumberPolicy.Format(header.NumberSequence)), restoredLines,
-            (CustomerOrderState)header.State, acceptance, rejection, new(Convert.ToBase64String(header.Version)));
+            (CustomerOrderState)header.State, acceptance, rejection, new(Convert.ToBase64String(header.Version)), header.Notes, header.AcceptedPricing is null ? null : AcceptancePricing.Decode(header.AcceptedPricing));
         _ = CustomerOrderReadMaterialMapper.Restore(material);
         return material;
     }

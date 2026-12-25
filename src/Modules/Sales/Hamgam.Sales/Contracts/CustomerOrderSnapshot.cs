@@ -15,15 +15,15 @@ internal sealed class CustomerOrderSnapshot
 
     public CustomerOrderSnapshot(CustomerOrderId id, CompanyId company, CustomerRelationshipReference relationship,
         CustomerOrderBusinessNumber number, IEnumerable<CustomerOrderLine> lines, CustomerOrderState state,
-        CustomerOrderAcceptance? acceptance, CustomerOrderRejection? rejection, CustomerOrderVersion version)
+        CustomerOrderAcceptance? acceptance, CustomerOrderRejection? rejection, CustomerOrderVersion version, string? notes = null, AcceptancePricing? pricing = null)
     {
         ArgumentNullException.ThrowIfNull(lines);
         ArgumentNullException.ThrowIfNull(version);
         if (string.IsNullOrWhiteSpace(version.OpaqueValue)) throw new ArgumentException("A persisted version is required.", nameof(version));
         // Restore validates identity, lines, lifecycle and the corresponding actual decision fact.
-        var order = CustomerOrder.Restore(id, company, relationship, number, lines, state, acceptance, rejection);
+        var order = CustomerOrder.Restore(id, company, relationship, number, lines, state, acceptance, rejection, notes, pricing);
         Id = order.Id; Company = order.Company; Relationship = order.Relationship; Number = order.BusinessNumber;
-        State = order.State; Acceptance = order.Acceptance; Rejection = order.Rejection; Version = version;
+        State = order.State; Acceptance = order.Acceptance; Rejection = order.Rejection; Version = version; Notes = order.Notes; Pricing = order.Pricing;
         this.lines = Array.AsReadOnly(order.Lines.ToArray());
     }
 
@@ -36,13 +36,15 @@ internal sealed class CustomerOrderSnapshot
     public CustomerOrderAcceptance? Acceptance { get; }
     public CustomerOrderRejection? Rejection { get; }
     public CustomerOrderVersion Version { get; }
+    public string? Notes { get; }
+    public AcceptancePricing? Pricing { get; }
 
     public static CustomerOrderSnapshot Capture(CustomerOrder order, CustomerOrderVersion version)
     {
         ArgumentNullException.ThrowIfNull(order);
         return new(order.Id, order.Company, order.Relationship, order.BusinessNumber, order.Lines, order.State,
-            order.Acceptance, order.Rejection, version);
+            order.Acceptance, order.Rejection, version, order.Notes, order.Pricing);
     }
 
-    public CustomerOrder Restore() => CustomerOrder.Restore(Id, Company, Relationship, Number, lines, State, Acceptance, Rejection);
+    public CustomerOrder Restore() => CustomerOrder.Restore(Id, Company, Relationship, Number, lines, State, Acceptance, Rejection, Notes, Pricing);
 }

@@ -30,12 +30,12 @@ public sealed record ResourceView<T>(ResourceRef Ref, string Version, T Facts);
 public sealed record QuantityView(string Amount, string Uom);
 public sealed record MoneyView(string Amount, string Currency);
 public sealed record CustomerLineView(string LineId, string ProductId, QuantityView Quantity);
-public sealed record SalesLineView(string LineId, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceLineId, string ProductId, QuantityView Quantity, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MoneyView? Price);
+public sealed record SalesLineView(string LineId, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceLineId, string ProductId, QuantityView Quantity, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MoneyView? Price, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MoneyView? LineAmount = null);
 public sealed record CommittedSalesLineView(string LineId, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceLineId, string ProductId, string ProductKind, QuantityView Quantity, MoneyView Price);
-public sealed record SalesCommitmentView(string ActorId, DateTimeOffset At, string PartyKind, string PartyId, IReadOnlyList<CommittedSalesLineView> Lines);
+public sealed record SalesCommitmentView(string ActorId, DateTimeOffset At, string PartyKind, string PartyId, IReadOnlyList<CommittedSalesLineView> Lines,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] MoneyView? Discount=null);
 public sealed record SalesFinalDecisionView(string State,string ActorId,DateTimeOffset At,string? Reason);
-public sealed record CustomerFacts(string BusinessNumber, ResourceRef Relationship, string State, IReadOnlyList<CustomerLineView> Lines);
-public sealed record SalesFacts(string BusinessNumber, ResourceRef Relationship, string State, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResourceRef? Source, IReadOnlyList<SalesLineView> Lines, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SalesCommitmentView? Commitment = null,[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SalesFinalDecisionView? Finalization=null)
+public sealed record CustomerFacts(string BusinessNumber, ResourceRef Relationship, string State, IReadOnlyList<CustomerLineView> Lines, string? Notes = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] object? Pricing=null);
+public sealed record SalesFacts(string BusinessNumber, ResourceRef Relationship, string State, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResourceRef? Source, IReadOnlyList<SalesLineView> Lines, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SalesCommitmentView? Commitment = null,[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SalesFinalDecisionView? Finalization=null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MoneyView? OrderTotal=null,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] MoneyView? GrossTotal=null,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] MoneyView? Discount=null,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] MoneyView? NetTotal=null)
 {
     public string SourceKind => Source is null ? "Direct" : "Derived";
 }
@@ -66,6 +66,7 @@ public sealed class G12OrderReads(IG12TrustedIdentityProvider? identities, IG12R
     public sealed record Outcome(int Status, object Body);
     private static Outcome Error(int status, string code) => new(status, new ReadError(code, "Request could not be completed."));
     private static ResourceRef Ref(FoundationCompany c, string type, string id) => new(c.Value,type,id);
+    private static MoneyView? Calculated(SalesOrderAmounts.CalculatedAmount? amount) => amount is null ? null : new(amount.Amount, amount.Currency.Value);
     private static QuantityView Quantity(Quantity q) => new(q.Amount.ToString(CultureInfo.InvariantCulture),q.Uom.Value);
     private async ValueTask<(TrustedIdentity? Identity, Outcome? Failure)> Authenticate(G12ReadResource resource, CancellationToken ct)
     {
@@ -91,7 +92,7 @@ public sealed class G12OrderReads(IG12TrustedIdentityProvider? identities, IG12R
             if (result.Code != CustomerOrderReadCode.Success || result.Value is null || bridge.Found?.Version is null || string.IsNullOrWhiteSpace(bridge.Found.Version.OpaqueValue)) return Error(503,"TechnicalFailure");
             var o=result.Value;
             return new(200,new ResourceView<CustomerFacts>(Ref(o.Company,"CustomerOrder",o.Id.Value),bridge.Found.Version.OpaqueValue,
-                new(o.BusinessNumber.Value,Ref(o.Company,"CustomerRelationship",o.Relationship.Value),o.State.ToString(),o.Lines.Select(l=>new CustomerLineView(l.Id.Value,l.Product.Value,Quantity(l.Quantity))).ToArray())));
+                new(o.BusinessNumber.Value,Ref(o.Company,"CustomerRelationship",o.Relationship.Value),o.State.ToString(),o.Lines.Select(l=>new CustomerLineView(l.Id.Value,l.Product.Value,Quantity(l.Quantity))).ToArray(),o.Notes,G12AcceptancePricing.Accepted(bridge.Found.Order))));
         } catch (OperationCanceledException) { throw; } catch (Exception) { return Error(503,"TechnicalFailure"); }
     }
     public async ValueTask<Outcome> SalesByNumberAsync(string? number, Hamgam.Sales.Persistence.SqlSalesDraftStore? store,
@@ -122,13 +123,14 @@ public sealed class G12OrderReads(IG12TrustedIdentityProvider? identities, IG12R
         if (result.Code != SalesOrderAccessCode.Success || result.Order is null || result.Version is null) return Error(503,"TechnicalFailure");
         var o=result.Order;
         var commitment=o.Commitment;
+        var totals=o.Discount is decimal discount?SalesOrderAmounts.WithDiscount(o.Lines,discount):null;
         if(commitment is not null && (commitment.Party is null || commitment.Lines.Any(l=>l.ProductKind is null))) return Error(503,"TechnicalFailure");
         return new(200,new ResourceView<SalesFacts>(Ref(o.Company,"SalesOrder",o.Id.Value),result.Version.OpaqueValue,
             new(o.BusinessNumber.Value,Ref(o.Company,"CustomerRelationship",o.Relationship.Value),o.Finalization?.State.ToString() ?? (o.Commitment is null ? "Draft" : "Committed"),o.Source is null ? null : Ref(o.Company,"CustomerOrder",o.Source.Value),
-                o.Lines.Select(l=>new SalesLineView(l.Id.Value,l.SourceLineId?.Value,l.Product.Value,Quantity(l.Quantity),l.Price is null ? null : new(l.Price.Amount.ToString(CultureInfo.InvariantCulture),l.Price.Currency.Value))).ToArray(),
+                o.Lines.Select(l=>new SalesLineView(l.Id.Value,l.SourceLineId?.Value,l.Product.Value,Quantity(l.Quantity),l.Price is null ? null : new(l.Price.Amount.ToString(CultureInfo.InvariantCulture),l.Price.Currency.Value),Calculated(SalesOrderAmounts.Line(l)))).ToArray(),
                 commitment is null ? null : new(commitment.Actor.Value,commitment.At,commitment.Party!.Kind.ToString(),commitment.Party.Id,
-                    commitment.Lines.Select(l=>new CommittedSalesLineView(l.Id.Value,l.SourceLineId?.Value,l.Product.Value,l.ProductKind!.Value.ToString(),Quantity(l.Quantity),new(l.Price.Amount.ToString(CultureInfo.InvariantCulture),l.Price.Currency.Value))).ToArray()),
-                o.Finalization is null?null:new(o.Finalization.State.ToString(),o.Finalization.Actor.Value,o.Finalization.At,o.Finalization.Reason))));
+                    commitment.Lines.Select(l=>new CommittedSalesLineView(l.Id.Value,l.SourceLineId?.Value,l.Product.Value,l.ProductKind!.Value.ToString(),Quantity(l.Quantity),new(l.Price.Amount.ToString(CultureInfo.InvariantCulture),l.Price.Currency.Value))).ToArray(),Calculated(totals?.Discount)),
+                o.Finalization is null?null:new(o.Finalization.State.ToString(),o.Finalization.Actor.Value,o.Finalization.At,o.Finalization.Reason),Calculated(SalesOrderAmounts.Total(o.Lines)),Calculated(totals?.Gross),Calculated(totals?.Discount),Calculated(totals?.Net))));
     }
     public async ValueTask<Outcome> DocumentAsync(string id, CancellationToken ct)
     {

@@ -180,6 +180,10 @@ Customer Relationship در Domain Model Entity مستقلی با Identity و Lif
 
 Product مورد استفاده در Customer Order، Sales Order، Fulfillment و Inventory execution MUST متعلق به همان Company باشد.
 
+ADR-011 (Confirmed): each newly created Good MUST have a Product-owned authoritative UoM from the approved reference catalog. New Customer Order lines MUST use that unit. Existing Goods require compatible explicit configuration; assignment or change MUST preserve historical transaction units and MUST reject unsafe changes after recorded use.
+
+ADR-010 (Confirmed): newly created sellable Goods MUST have one positive IRR SalesUnitPrice. Authorized Product maintenance MAY change the current price under an expected version. Existing Goods with no configured price cannot supply new Sales Order lines.
+
 **BR-PROD-002 — Physical Fulfillment Scope**
 
 Physical Fulfillment rules در v0.1 فقط برای Good معتبر هستند.
@@ -275,6 +279,8 @@ Accepted شدن Customer Order MUST NOT به‌خودی‌خود Effective Sales
 Price نهایی Sales Commitment MAY با Price ثبت‌شده در Customer Order متفاوت باشد.
 
 Committed Price MUST به‌صورت Transactional Snapshot در Sales Order حفظ شود.
+
+ADR-010 (Confirmed): Sales MUST capture Product SalesUnitPrice when creating a direct line and when its Product changes. For Customer Orders accepted under the 2026-12-24 pricing decision, Acceptance MUST atomically capture valid current IRR unit prices and a non-negative order discount no greater than the exact gross total, after review of those prices. A change to a reviewed price MUST require renewed review. Derivation and Commitment MUST preserve the accepted prices and discount. Legacy Accepted orders without that snapshot retain the prior derivation-time capture rule for newly created Sales Orders; no historical amounts are backfilled. Quantity-only maintenance MUST retain the captured price. Missing current prices MUST reject the affected creation atomically. Manual Sales Order price override is retired. Commitment remains an explicit action; existing captured historical prices MUST be preserved.
 
 **BR-SALES-016 — Material Commitment Data**
 

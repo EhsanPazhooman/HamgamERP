@@ -32,7 +32,7 @@ public sealed class CustomerOrderLifecycleTests
     }
     private sealed class ProductStore : IProductStore
     {
-        public Hamgam.Product.Domain.Product? Value = new(new("product"), Company, ProductKind.Good);
+        public Hamgam.Product.Domain.Product? Value = new(new("product"), Company, ProductKind.Good,uom:new("unit"));
         public ValueTask<Hamgam.Product.Domain.Product?> FindAsync(CompanyId c, ProductId id, CancellationToken ct) => ValueTask.FromResult(Value);
         public ValueTask<bool> TryCreateAsync(Hamgam.Product.Domain.Product p, CancellationToken ct) => throw new NotSupportedException();
         public ValueTask<IReadOnlyList<Hamgam.Product.Domain.Product>> ListAsync(CompanyId c, ProductId? a, int l, CancellationToken ct) => throw new NotSupportedException();
@@ -140,7 +140,8 @@ public sealed class CustomerOrderLifecycleTests
         var f = new Fixture(); var ct = TestContext.Current.CancellationToken;
         await f.Create().ExecuteAsync(new("rel"), ct); var actions = f.Actions(new Prerequisites(true));
         Assert.Equal(CustomerOrderActionCode.StaleConflict, (await actions.MaintainAsync(new("order"), new("bad"), new(CustomerOrderEditKind.AddLine, Line: Line("a")), ct)).Code);
-        Assert.Equal(CustomerOrderActionCode.Success, (await actions.MaintainAsync(new("order"), new("1"), new(CustomerOrderEditKind.AddLine, Line: Line("a")), ct)).Code);
+        Assert.Equal(CustomerOrderActionCode.Success, (await actions.MaintainAsync(new("order"), new("1"), new(CustomerOrderEditKind.AddLine, Line: new(new("a"),new("product"),new(1,new("wrong")))), ct)).Code);
+        Assert.Equal(new UomId("unit"),f.Store.Order!.Lines[0].Quantity.Uom);
         Assert.Equal(CustomerOrderActionCode.Success, (await actions.MaintainAsync(new("order"), new("2"), new(CustomerOrderEditKind.EditLine, Line: Line("a", 3)), ct)).Code);
         Assert.Equal(3, f.Store.Order!.Lines[0].Quantity.Amount);
         Assert.Equal(CustomerOrderActionCode.Success, (await actions.MaintainAsync(new("order"), new("3"), new(CustomerOrderEditKind.DeleteLine, LineId: new("a")), ct)).Code);
@@ -154,7 +155,7 @@ public sealed class CustomerOrderLifecycleTests
         Assert.Equal(CustomerOrderActionCode.BusinessPrecondition, (await f.Actions(new Prerequisites(true)).AcceptAsync(new("order"), new("1"), "key", ct)).Code);
         f.Party.Value = f.Party.Value.Reactivate(new("actor"), TimeProvider.System); f.Products.Value = null;
         Assert.Equal(CustomerOrderActionCode.BusinessPrecondition, (await f.Actions(new Prerequisites(true)).AcceptAsync(new("order"), new("1"), "key", ct)).Code);
-        f.Products.Value = new(new("product"), Company, ProductKind.Good);
+        f.Products.Value = new(new("product"), Company, ProductKind.Good,uom:new("unit"));
         Assert.Equal(CustomerOrderActionCode.BusinessPrecondition, (await f.Actions(new Prerequisites(false)).AcceptAsync(new("order"), new("1"), "key", ct)).Code);
         Assert.Equal(CustomerOrderActionCode.TechnicalFailure, (await f.Actions(null).AcceptAsync(new("order"), new("1"), "key", ct)).Code);
         Assert.Equal(CustomerOrderState.Open, f.Store.Order!.State);

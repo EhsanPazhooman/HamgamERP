@@ -27,6 +27,8 @@ public sealed record SalesDraftNumberAllocation(SalesOrderBusinessNumber Number,
 public interface ISalesDraftReferenceValidator
 {
     Task<bool> ValidateAsync(DbTransaction transaction, SalesOrderDraft order, CancellationToken ct);
+    Task<MonetaryAmount?> ReadSalesPriceAsync(DbTransaction transaction, CompanyId company, CustomerOrderProductReference product, CancellationToken ct)
+        => Task.FromResult<MonetaryAmount?>(null);
 }
 
 // Not registered: a trusted caller must authorize Company and Actor before entry.
@@ -51,6 +53,9 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
             throw new InvalidOperationException("The active Sales serializable transaction is required.");
         return validator.ValidateAsync(transaction,order,ct);
     }
+    public Task<MonetaryAmount?> ReadSalesPriceAsync(DbTransaction transaction, CompanyId company, CustomerOrderProductReference product, CancellationToken ct)
+        => validator.ReadSalesPriceAsync(transaction, company, product, ct);
+
     public async Task<SqlSalesDraftResult> CreateDirectAsync(CompanyId company, SalesOrderId id,
         CustomerRelationshipReference relationship, System.Collections.Generic.IReadOnlyList<DerivedSalesOrderLine> lines, ISalesDraftNumberIssuer issuer, CancellationToken ct = default)
     {
@@ -64,7 +69,13 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
             // Validate without reserving a number when the relationship is invalid.
             var provisional = SalesOrderDraft.CreateDirect(id, company, new("validation"), relationship);
             if (lines.Any(x => x is null || x.SourceLineId is not null) || lines.Select(x => x.Id).Distinct().Count() != lines.Count) return new(SqlSalesDraftStatus.InvalidReference);
-            foreach (var line in lines) provisional = provisional.PutDirectLine(line.Id, line.Product, line.Quantity, line.Price);
+            foreach (var line in lines)
+            {
+                if (line.Price is not null) return new(SqlSalesDraftStatus.InvalidReference);
+                var price = await ReadSalesPriceAsync(sql, company, line.Product, ct);
+                if (price is null) return new(SqlSalesDraftStatus.Rejected);
+                provisional = provisional.PutDirectLine(line.Id, line.Product, line.Quantity, price);
+            }
             if (!await validator.ValidateAsync(sql, provisional, ct)) return new(SqlSalesDraftStatus.InvalidReference);
             var allocation = await issuer.ReserveAsync(sql, company, ct);
             if (allocation?.Number is null || allocation.EqualityKeyHash is not { Length: 32 }) throw new InvalidOperationException("Invalid number allocation.");
@@ -103,7 +114,8 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
     public async Task<SqlSalesDraftResult> MaintainAsync(CompanyId company, SalesOrderId id, string version,
         Func<SalesOrderDraft, SalesOrderDraft?> change, CancellationToken ct = default,
         Func<DbTransaction,CancellationToken,Task<SqlSalesDraftResult?>>? begin=null,
-        Func<DbTransaction,SqlSalesDraftResult,CancellationToken,Task>? complete=null)
+        Func<DbTransaction,SqlSalesDraftResult,CancellationToken,Task>? complete=null,
+        Func<DbTransaction,SalesOrderDraft,CancellationToken,Task<SalesOrderDraft?>>? prepare=null)
     {
         ArgumentNullException.ThrowIfNull(change); ArgumentException.ThrowIfNullOrWhiteSpace(version); EnsureClean(); var committing = false;
         try
@@ -119,11 +131,21 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
             if (!StringComparer.Ordinal.Equals(current.Version, version)) return new(SqlSalesDraftStatus.Stale);
             if (current.Order!.Commitment is not null) return new(SqlSalesDraftStatus.Rejected);
             SalesOrderDraft? updated;
-            try { updated=change(current.Order!); }
+            try { updated=prepare is null ? change(current.Order!) : await prepare(tx.GetDbTransaction(),current.Order!,ct); }
             catch(ArgumentException) { return new(SqlSalesDraftStatus.InvalidReference); }
             catch(InvalidOperationException) { return new(SqlSalesDraftStatus.Rejected); }
             if (updated is null) return new(SqlSalesDraftStatus.Rejected);
             ValidateChange(current.Order!, updated);
+            foreach (var line in updated.Lines)
+            {
+                var existing = current.Order.Lines.SingleOrDefault(x => x.Id == line.Id && x.Product == line.Product);
+                if (existing is not null)
+                {
+                    if (existing.Price != line.Price) return new(SqlSalesDraftStatus.Rejected);
+                }
+                else if (line.Price is null || await ReadSalesPriceAsync(tx.GetDbTransaction(),company,line.Product,ct) != line.Price)
+                    return new(SqlSalesDraftStatus.Rejected);
+            }
             if (!await validator.ValidateAsync(tx.GetDbTransaction(), updated, ct)) return new(SqlSalesDraftStatus.InvalidReference);
             header.Relationship = Key(updated.Relationship.Value);
             db.Entry(header).Property(x => x.Relationship).IsModified = true;
@@ -182,14 +204,14 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
         var sourceLines = await db.Lines.AsNoTracking().Where(x => x.OrderId == sourceId).OrderBy(x => x.Position).ToArrayAsync(ct);
         var facts = await db.Facts.AsNoTracking().Where(x => x.OrderId == sourceId).ToArrayAsync(ct);
         var source = CustomerOrderReadMaterialMapper.Restore(SqlCustomerOrderReader.RestoreMaterial(sourceHeader, sourceLines, facts)).Order;
-        if (source.State != CustomerOrderState.Accepted || source.Relationship != order.Relationship || source.Lines.Count != order.Lines.Count ||
+        if (source.State != CustomerOrderState.Accepted || source.Relationship != order.Relationship || source.Lines.Count != order.Lines.Count || (source.Pricing is not null && (order.Discount != source.Pricing.Discount || order.Lines.Any(l => l.SourceLineId is null || l.Price != source.Pricing.Price(l.SourceLineId)))) ||
             order.Lines.Any(line => !source.Lines.Any(original => original.Id == line.SourceLineId && original.Product == line.Product && original.Quantity == line.Quantity)))
             throw new InvalidOperationException("Derived Sales Order provenance does not match its accepted source.");
     }
     private static void ValidateChange(SalesOrderDraft before, SalesOrderDraft after)
     {
         if (before.Id != after.Id || before.Company != after.Company || before.BusinessNumber != after.BusinessNumber ||
-            before.Source != after.Source || after.Commitment is not null ||
+            before.Source != after.Source || before.Discount != after.Discount || after.Commitment is not null ||
             (before.Source is not null && (before.Relationship != after.Relationship || before.Lines.Count != after.Lines.Count ||
                 before.Lines.Where((line, i) => line.Id != after.Lines[i].Id || line.SourceLineId != after.Lines[i].SourceLineId || line.Product != after.Lines[i].Product || line.Quantity != after.Lines[i].Quantity).Any())))
             throw new InvalidOperationException("Invalid Draft mutation.");
@@ -209,7 +231,7 @@ public sealed class SqlSalesDraftStore(SalesOrderPersistenceContext db, ISalesDr
             new(Unkey(x.Product)), new(Decimal(x.QuantityBits), new(Unkey(x.Uom))), new(Decimal(x.PriceBits), new(x.Currency)), (CommittedProductKind)x.ProductKind)).ToArray();
         var order = SalesOrderDraft.Restore(new(Unkey(h.Id)), new(Unkey(h.Company)), new(h.Number), h.SourceOrder is null ? null : new(Unkey(h.SourceOrder)), new(Unkey(h.Relationship)), lines,
             fact is null ? null : new(Unkey(fact.Actor)), fact?.At, fact is null ? null : new((CommittedPartyKind)fact.PartyKind, Unkey(fact.PartyId)), history,
-            finalization is null?null:new((SalesFinalState)finalization.State,new(Unkey(finalization.Actor)),finalization.At,finalization.Reason));
+            finalization is null?null:new((SalesFinalState)finalization.State,new(Unkey(finalization.Actor)),finalization.At,finalization.Reason),h.DiscountBits is null?null:Decimal(h.DiscountBits),fact?.DiscountBits is null?null:Decimal(fact.DiscountBits));
         return new(SqlSalesDraftStatus.Success, order, Convert.ToBase64String(h.Version));
     }
     internal static SalesDraftLine Row(byte[] id, DerivedSalesOrderLine line, int position) => new() { OrderId = id, LineId = Key(line.Id.Value), Position = position,

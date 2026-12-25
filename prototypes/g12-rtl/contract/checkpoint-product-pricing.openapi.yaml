@@ -1,0 +1,254 @@
+openapi: 3.0.3
+info:
+  title: Hamgam Product pricing checkpoint binding
+  version: 0.1.0
+  description: ADR-010. Company and Actor are established by trusted server context. Product prices use IRR and exact decimal strings.
+paths:
+  /candidate/products:
+    post:
+      operationId: createPricedGood
+      description: FND-02. Create a Good with a positive unit sales price and approved catalog UoM. Requires Product create authorization.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [salesUnitPrice, uom]
+              properties:
+                displayName: {type: string, maxLength: 200, nullable: true}
+                salesUnitPrice: {$ref: '#/components/schemas/DecimalPrice'}
+                uom: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200': {$ref: '#/components/responses/Product'}
+        '400': {description: Invalid or missing price or unit or invalid display name}
+        '403': {description: Unauthorized}
+        '503': {description: Context or persistence unavailable}
+  /candidate/products/{id}/sales-price:
+    post:
+      operationId: maintainProductSalesPrice
+      description: FND-03. Maintain Product-owned price with optimistic concurrency and explicit Product price-maintenance authorization.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, salesUnitPrice]
+              properties:
+                expectedVersion: {type: string, minLength: 1}
+                salesUnitPrice: {$ref: '#/components/schemas/DecimalPrice'}
+      responses:
+        '200': {$ref: '#/components/responses/Product'}
+        '400': {description: 'Invalid price, version or Product kind'}
+        '403': {description: Unauthorized}
+        '404': {description: Product unavailable in Company scope}
+        '409': {description: Stale Product version}
+        '503': {description: Context or persistence unavailable}
+  /candidate/products/{id}/uom:
+    post:
+      operationId: maintainProductUom
+      description: ADR-011. Versioned Product-owned UoM maintenance; recorded quantity history must remain compatible.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, uom]
+              properties:
+                expectedVersion: {type: string, minLength: 1}
+                uom: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200': {$ref: '#/components/responses/Product'}
+        '400': {description: Invalid unit or version}
+        '403': {description: Unauthorized}
+        '404': {description: Product unavailable in Company scope}
+        '409': {description: Stale version or incompatible transaction or inventory history}
+        '503': {description: Context or persistence unavailable}
+  /candidate/reference/units:
+    get:
+      operationId: readProductUnitReferences
+      description: Existing approved unit catalog for the current Company; optional Product ID requests its configured unit.
+      parameters:
+        - {name: productId, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Approved unit references
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [code, label]
+                      properties:
+                        code: {type: string}
+                        label: {type: string}
+        '403': {description: Unauthorized}
+        '503': {description: Reference binding unavailable}
+  /candidate/reference/products/{id}:
+    get:
+      operationId: readProductReference
+      description: Price and version are returned only with independent commercial Product price read authorization; unconfigured price is null.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/Product'}
+        '403': {description: Unauthorized}
+        '404': {description: Product unavailable in Company scope}
+        '503': {description: Context or persistence unavailable}
+  /candidate/reference/products:
+    get:
+      operationId: listProductReferences
+      description: FND-03. Company-scoped paged Product references by name or exact reference code with independently authorized price visibility.
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
+        - {name: cursor, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Product page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Product'}}
+                  nextCursor: {type: string, nullable: true}
+        '403': {description: Unauthorized}
+        '503': {description: Context or persistence unavailable}
+  /candidate/checkpoint/sales-orders/direct:
+    post:
+      operationId: createDirectSalesWithProductPrices
+      description: SAL-06. An empty draft is permitted; every supplied line captures the authoritative Product price. Existing idempotency remains request-bound. Non-null legacy price or currency fields are rejected for new writes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [relationshipId, idempotencyKey]
+              properties:
+                relationshipId: {type: string}
+                idempotencyKey: {type: string}
+                lines: {type: array, items: {$ref: '#/components/schemas/SalesLineInput'}}
+      responses:
+        '200': {description: Original or newly created priced draft reference}
+        '400': {description: Invalid input or attempted price override}
+        '403': {description: Unauthorized}
+        '422': {description: MissingProductPrice or another business precondition}
+  /candidate/checkpoint/sales-orders/{id}/direct-maintenance:
+    post:
+      operationId: maintainDirectSalesWithCapturedPrices
+      description: SAL-07. Quantity-only edits retain the captured price; new lines and Product replacements capture the current Product price. Expected version and idempotency are required.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, idempotencyKey, action]
+              properties:
+                expectedVersion: {type: string}
+                idempotencyKey: {type: string}
+                action: {type: string, enum: [put, remove, relationship]}
+                relationshipId: {type: string}
+                line: {$ref: '#/components/schemas/SalesLineInput'}
+      responses:
+        '200': {description: Updated draft reference or original replay}
+        '400': {description: Invalid input or attempted price override}
+        '403': {description: Unauthorized}
+        '409': {description: Stale version or idempotency conflict}
+        '422': {description: MissingProductPrice or another business precondition}
+  /candidate/checkpoint/customer-orders/{id}/derive-sales-order:
+    post:
+      operationId: deriveSalesWithProductPrices
+      description: SAL-08. All accepted source lines capture their current Product price atomically. No automatic Commitment.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, idempotencyKey]
+              properties:
+                expectedVersion: {type: string}
+                idempotencyKey: {type: string}
+      responses:
+        '200': {description: Draft reference with source provenance}
+        '422': {description: MissingProductPrice or another business precondition; no draft created}
+  /candidate/checkpoint/sales-orders/{id}/line-price-correlated:
+    post:
+      operationId: retiredSalesPriceCommand
+      deprecated: true
+      description: Historical replay only. A new request cannot mutate any line price. Use Product master price maintenance for future lines.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Existing correlated historical receipt only}
+        '422': {description: New manual price mutation is retired}
+  /candidate/checkpoint/sales-orders/{id}/line-price:
+    post:
+      operationId: retiredUncorrelatedSalesPrice
+      deprecated: true
+      description: Retired. Requests cannot change prices.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '422': {description: Manual price mutation is retired}
+components:
+  schemas:
+    SalesLineInput:
+      type: object
+      required: [lineId, productId, amount, uom]
+      properties:
+        lineId: {type: string}
+        productId: {type: string}
+        amount: {type: string}
+        uom: {type: string}
+    DecimalPrice:
+      type: string
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+      description: Exact positive System.Decimal value in Iranian rial; precision and positivity are validated by the server.
+    Product:
+      type: object
+      required: [reference, kind, displayName, salesUnitPrice, version, uom]
+      properties:
+        reference:
+          type: object
+          required: [companyId, objectType, id]
+          properties:
+            companyId: {type: string}
+            objectType: {type: string, enum: [Product]}
+            id: {type: string}
+        kind: {type: string, enum: [Good, Service]}
+        displayName: {type: string, nullable: true}
+        uom: {type: string, nullable: true, maxLength: 128}
+        salesUnitPrice:
+          type: object
+          nullable: true
+          required: [amount, currency]
+          properties:
+            amount: {$ref: '#/components/schemas/DecimalPrice'}
+            currency: {type: string, enum: [IRR]}
+        version: {type: string, nullable: true}
+  responses:
+    Product:
+      description: Current Product representation
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Product'}

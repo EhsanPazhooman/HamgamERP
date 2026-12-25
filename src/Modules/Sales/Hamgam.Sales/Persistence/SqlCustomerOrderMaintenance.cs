@@ -28,7 +28,7 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
         Func<DbTransaction,CancellationToken,Task<bool>> begin,
         Func<CustomerOrder,CancellationToken,Task<CustomerOrder?>> decide,
         Func<DbTransaction,CustomerOrder,CancellationToken,Task<bool>> validate,
-        Func<DbTransaction,CustomerOrder,CustomerOrderVersion,CancellationToken,Task> complete,CancellationToken ct=default)
+        Func<DbTransaction,CustomerOrder,CustomerOrderVersion,CancellationToken,Task> complete,CancellationToken ct=default,AcceptancePricing? pricing=null)
     {
         ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(version);
         ArgumentNullException.ThrowIfNull(begin); ArgumentNullException.ThrowIfNull(decide); ArgumentNullException.ThrowIfNull(validate); ArgumentNullException.ThrowIfNull(complete);
@@ -40,7 +40,7 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
         {
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct); var sql=tx.GetDbTransaction();
             var owner=InternalIdentityKeyV1.Encode(company.Value); var key=InternalIdentityKeyV1.Encode(id.Value);
-            var keyBytes=Encode(idempotencyKey); var requestBytes=Encode(id.Value,version.OpaqueValue); var keyHash=SHA256.HashData(keyBytes);
+            var keyBytes=Encode(idempotencyKey); var requestBytes=AcceptanceRequest(id,version,pricing); var keyHash=SHA256.HashData(keyBytes);
             if(!await LockAcceptanceKeyAsync(sql,owner,keyBytes,ct)) return new(SqlMaintenanceStatus.InProgress);
             var prior=await ReadAcceptanceReplayAsync(owner,key,keyHash,keyBytes,requestBytes,actor,ct);
             if(prior is not null) return prior;
@@ -56,7 +56,7 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
             if(current.Order.State!=CustomerOrderState.Open) return new(SqlMaintenanceStatus.Rejected);
             var accepted=await decide(current.Order,ct); if(accepted is null) return new(SqlMaintenanceStatus.Rejected);
             if(accepted.Company!=company || accepted.Id!=id || accepted.State!=CustomerOrderState.Accepted || accepted.Acceptance?.Actor!=actor ||
-                accepted.Relationship!=current.Order.Relationship || accepted.BusinessNumber!=current.Order.BusinessNumber || !accepted.Lines.SequenceEqual(current.Order.Lines))
+                accepted.Relationship!=current.Order.Relationship || accepted.BusinessNumber!=current.Order.BusinessNumber || !accepted.Lines.SequenceEqual(current.Order.Lines) || !AcceptancePricing.Equal(accepted.Pricing,pricing))
                 throw new InvalidOperationException("Acceptance must preserve source material and record the decision.");
             if(!await validate(sql,accepted,ct)) return new(SqlMaintenanceStatus.InvalidReference);
             CustomerOrderWritePreparation.Stage(db,header,lines,facts,company,id,version,accepted);
@@ -66,7 +66,7 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
             var savedFacts=await db.Facts.AsNoTracking().Where(x=>x.OrderId==key).ToArrayAsync(ct);
             var saved=CustomerOrderReadMaterialMapper.Restore(SqlCustomerOrderReader.RestoreMaterial(savedHeader,savedLines,savedFacts));
             if(saved.Order.Id!=accepted.Id || saved.Order.Company!=company || saved.Order.State!=CustomerOrderState.Accepted || saved.Order.Acceptance!=accepted.Acceptance ||
-                saved.Order.BusinessNumber!=accepted.BusinessNumber || saved.Order.Relationship!=accepted.Relationship || !saved.Order.Lines.SequenceEqual(accepted.Lines) || string.IsNullOrWhiteSpace(saved.Version.OpaqueValue))
+                saved.Order.BusinessNumber!=accepted.BusinessNumber || saved.Order.Relationship!=accepted.Relationship || !saved.Order.Lines.SequenceEqual(accepted.Lines) || !AcceptancePricing.Equal(saved.Order.Pricing,accepted.Pricing) || string.IsNullOrWhiteSpace(saved.Version.OpaqueValue))
                 throw new InvalidOperationException("Acceptance readback differs from the decision.");
             await complete(sql,saved.Order,saved.Version,ct);
             var resultBytes=Convert.FromBase64String(saved.Version.OpaqueValue);
@@ -83,7 +83,7 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
     }
     // Recovery only reads existing evidence. An absent record never triggers a
     // new acceptance or proves the original transaction rolled back.
-    public async Task<SqlMaintenanceResult> RecoverAcceptanceAsync(CompanyId company,ActorId actor,CustomerOrderId id,CustomerOrderVersion version,string idempotencyKey,CancellationToken ct=default,bool closeUnused=false)
+    public async Task<SqlMaintenanceResult> RecoverAcceptanceAsync(CompanyId company,ActorId actor,CustomerOrderId id,CustomerOrderVersion version,string idempotencyKey,CancellationToken ct=default,bool closeUnused=false,AcceptancePricing? pricing=null)
     {
         ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(version);
         ArgumentException.ThrowIfNullOrWhiteSpace(version.OpaqueValue); ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
@@ -92,7 +92,7 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
         try {
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
             var owner=InternalIdentityKeyV1.Encode(company.Value); var target=InternalIdentityKeyV1.Encode(id.Value);
-            var keyBytes=Encode(idempotencyKey); var hash=SHA256.HashData(keyBytes); var request=Encode(id.Value,version.OpaqueValue);
+            var keyBytes=Encode(idempotencyKey); var hash=SHA256.HashData(keyBytes); var request=AcceptanceRequest(id,version,pricing);
             if(!await LockAcceptanceKeyAsync(tx.GetDbTransaction(),owner,keyBytes,ct)) return new(SqlMaintenanceStatus.InProgress);
             var prior=await ReadAcceptanceReplayAsync(owner,target,hash,keyBytes,request,actor,ct);
             if(prior is not null) return prior;
@@ -145,6 +145,7 @@ public sealed class SqlCustomerOrderMaintenance(SalesOrderPersistenceContext db)
         return new(SqlMaintenanceStatus.Replayed,restored.Order,new(Convert.ToBase64String(prior.ResultVersion)));
     }
     // Versioned exact UTF-16 code-unit encoding avoids culture-dependent request matching.
+    private static byte[] AcceptanceRequest(CustomerOrderId id, CustomerOrderVersion version, AcceptancePricing? pricing) => pricing is null ? Encode(id.Value,version.OpaqueValue) : Encode(id.Value,version.OpaqueValue,pricing.Encode());
     internal static byte[] Encode(params string[] values)
     {
         using var stream=new MemoryStream(); using var writer=new BinaryWriter(stream);

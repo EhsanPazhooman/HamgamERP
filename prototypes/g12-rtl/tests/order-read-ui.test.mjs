@@ -1,4 +1,4 @@
-import {test,afterEach} from 'node:test';
+﻿import {test,afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {JSDOM} from 'jsdom';
@@ -36,46 +36,189 @@ const acceptanceOrder=(id='co',version='cv1',state='Open',lines=[
   {lineId:'first-line',productId:'product',quantity:{amount:'50',uom:'EA'}},
   {lineId:'second-line',productId:'second',quantity:{amount:'2.5',uom:'KG'}}
 ])=>({ref:ref('CustomerOrder',id),version,facts:{businessNumber:id==='co'?'CO-1':'CO-57',relationship:ref('CustomerRelationship','relationship'),state,lines}});
+const quoteFor=order=>{
+  const lines=order.facts.lines.map((l,i)=>({lineId:l.lineId,productId:l.productId,productName:null,quantity:l.quantity.amount,uom:l.quantity.uom,unitPrice:String(100*(i+1)),lineAmount:String(Number(l.quantity.amount)*100*(i+1))}));
+  return {companyId:order.ref.companyId,orderId:order.ref.id,version:order.version,currency:'IRR',lines,grossTotal:String(lines.reduce((sum,l)=>sum+Number(l.lineAmount),0))};
+};
+const acceptedPricingFor=(request,order)=>{const quote=quoteFor(order);return {lines:quote.lines.map(l=>({lineId:l.lineId,unitPrice:l.unitPrice,lineAmount:l.lineAmount})),currency:'IRR',grossTotal:quote.grossTotal,discount:request.discount,netTotal:String(Number(quote.grossTotal)-Number(request.discount))};};
 const customerOrderFixture=(actions=['create'],handle=()=>null)=>async(path,init)=>{
   const url=new URL(path,'http://fixture');
   if(url.pathname==='/candidate/checkpoint/capabilities')return Response.json({actions,companyId:'c',actorId:'a'});
   const override=await handle(path,init);
   if(override)return override;
+  if(url.pathname.endsWith('/pricing') && url.pathname.includes('/customer-orders/')){
+    const id=url.pathname.split('/').at(-2);
+    const orderResponse=await handle('/candidate/customer-orders/'+id,{method:'GET'});
+    const order=orderResponse?.ok?await orderResponse.json():acceptanceOrder(id);
+    return Response.json(quoteFor(order));
+  }
   if(url.pathname==='/candidate/reference/customer-relationships')return Response.json({items:[{
     reference:ref('CustomerRelationship','relationship'),party:{type:'Company',id:'party'},state:'Active',displayName:'شرکت نمونه'
   }],nextCursor:null,hasMore:false});
   if(url.pathname==='/candidate/reference/products')return Response.json({items:[
-    {reference:ref('Product','product'),displayName:'کالای نمونه'},
-    {reference:ref('Product','second'),displayName:'کالای دوم'}
+    {reference:ref('Product','product'),displayName:'کالای نمونه',kind:'Good',uom:'EA'},
+    {reference:ref('Product','second'),displayName:'کالای دوم',kind:'Good',uom:'KG'}
   ],nextCursor:null});
   if(url.pathname==='/candidate/reference/units')return Response.json({items:url.searchParams.get('productId')==='product'?[{code:'EA',label:'عدد'}]:[]});
   if(url.pathname==='/candidate/customer-orders/co')return Response.json(acceptanceOrder());
   if(url.pathname==='/candidate/reference/products/product')return Response.json({reference:ref('Product','product'),displayName:'کالای نمونه'});
-  if(url.pathname==='/candidate/reference/products/second')return Response.json({reference:ref('Product','second'),displayName:'کالای دوم'});
+  if(url.pathname==='/candidate/reference/products/second')return Response.json({reference:ref('Product','second'),displayName:'کالای دوم',kind:'Good',uom:'KG'});
   if(url.pathname==='/candidate/checkpoint/relationships/relationship/lifecycle')return Response.json({relationship:{companyId:'c',id:'relationship',state:'Active'},displayName:'شرکت نمونه',acceptOrder:true});
   return new Response(null,{status:404});
 };
 async function selectReference(label,name){
   fireEvent.click(await screen.findByRole('button',{name:new RegExp(`^${label} `)}));
-  fireEvent.click(await screen.findByRole('option',{name}));
+  fireEvent.click(await screen.findByRole('option',{name:new RegExp(name)}));
 }
-const chooseCustomer=()=>selectReference('مشتری','شرکت نمونه');
-async function submitAction(label){fireEvent.click(screen.getByRole('button',{name:`بازبینی ${label}`}));await act(async()=>fireEvent.click(screen.getByRole('button',{name:`تأیید و ${label}`})));}
+const chooseCustomer=async()=>{await selectReference('مشتری','شرکت نمونه');};
+function assertCreateStepper(step){
+  const stepper=screen.getByRole('list',{name:'مراحل ایجاد سفارش مشتری'});
+  assert.equal(stepper.parentElement.lastElementChild,stepper);
+  assert.equal(stepper.previousElementSibling.tagName,'FIELDSET');
+  assert.ok(stepper.previousElementSibling.querySelector('.order-create-actions'));
+  assert.deepEqual([...stepper.children].map(item=>item.dataset.state),[1,2,3,4].map(n=>n<step?'completed':n===step?'current':'future'));
+  assert.equal(stepper.children[step-1].getAttribute('aria-current'),'step');
+}
+async function fillOrder(){
+  await chooseCustomer();
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
+  await selectReference('کالا','کالای نمونه');
+  fireEvent.change(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار'),{target:{value:'1'}});
+}
+async function submitAction(label){
+  if(label==='ایجاد سفارش مشتری')fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));
+  fireEvent.click(screen.getByRole('button',{name:label==='ایجاد سفارش مشتری'?'ادامه به بازبینی سفارش':`بازبینی ${label}`}));
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:`تأیید و ${label}`})));
+}
 test('journey preserves form input across actions and requires explicit confirmation',async()=>{
   let calls=0;const commands={enabled:()=>true,async execute(){calls++;return {kind:'failure',code:'InvalidInput'};}};
   render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands,commandTransport:customerOrderFixture()}}));journey();
-  await chooseCustomer();
-  action('accept');action('create');assert.ok(screen.getByRole('button',{name:'مشتری شرکت نمونه'}));
-  fireEvent.click(screen.getByRole('button',{name:'بازبینی ایجاد سفارش مشتری'}));assert.equal(calls,0);
+  assertCreateStepper(1);
+  await fillOrder();assertCreateStepper(2);
+  action('accept');action('create');assert.ok(screen.getByText('مشتری: شرکت نمونه'));
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));assertCreateStepper(3);
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به بازبینی سفارش'}));assert.equal(calls,0);assertCreateStepper(4);
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'تأیید و ایجاد سفارش مشتری'})));assert.equal(calls,1);
+  assertCreateStepper(2);
+  assert.ok(screen.getByText('مشتری: شرکت نمونه'));
+  assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'1');
+  assert.ok(within(screen.getByRole('group',{name:'قلم 1'})).getByRole('button',{name:/^کالا کالای نمونه/}));
 });
 test('successful action offers a user-selected continuation without executing it',async()=>{
   const calls=[];const commands={enabled:()=>true,async execute(name){calls.push(name);return {kind:'success',body:{id:'co',number:'CO-1',version:'v1'}};}};
   render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands,commandTransport:customerOrderFixture()}}));journey();
-  await chooseCustomer();
+  await fillOrder();
   await submitAction('ایجاد سفارش مشتری');assert.ok(screen.getByText('نتیجه ثبت شد'));
   assert.ok(within(screen.getByText('نتیجه ثبت شد').closest('.journey-result')).getByText('CO-1'));
   fireEvent.click(screen.getByRole('button',{name:'بررسی پذیرش سفارش مشتری'}));assert.deepEqual(calls,['create']);assert.equal(screen.getByLabelText('انتخاب اقدام').value,'accept');
+});
+test('successful customer creation resets the entire wizard while retaining the created order for continuation',async()=>{
+  const calls=[];
+  const commands={enabled:()=>true,async execute(name,fields){calls.push([name,fields]);return {kind:'success',body:{id:'co',number:'CO-1',version:'v1'}};}};
+  render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands,commandTransport:customerOrderFixture(['create','accept'])}}));journey();
+  await fillOrder();assertCreateStepper(2);
+  fireEvent.click(screen.getByRole('button',{name:'افزودن قلم'}));
+  const second=within(screen.getByRole('group',{name:'قلم 2'}));
+  fireEvent.click(second.getByRole('button',{name:/^کالا /}));fireEvent.click(await screen.findByRole('option',{name:/کالای دوم/}));
+  fireEvent.change(second.getByLabelText('مقدار'),{target:{value:'0'}});
+  assert.ok(screen.getByText('مقدار معتبر و بزرگ‌تر از صفر وارد کنید.'));
+  fireEvent.change(second.getByLabelText('مقدار'),{target:{value:'3'}});
+  await submitAction('ایجاد سفارش مشتری');
+  assert.equal(calls.length,1);assert.equal(calls[0][1].customerLines.length,2);
+  assertCreateStepper(1);assert.ok(screen.getByRole('button',{name:'مشتری انتخاب کنید'}));
+  assert.equal(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}).disabled,true);
+  assert.equal(screen.queryByRole('group',{name:'قلم 1'}),null);
+  assert.ok(within(screen.getByText('نتیجه ثبت شد').closest('.journey-result')).getByText('CO-1'));
+  assert.ok(screen.getByRole('button',{name:'بررسی پذیرش سفارش مشتری'}));
+  fireEvent.click(screen.getByRole('button',{name:'خانه'}));journey();
+  assertCreateStepper(1);assert.ok(screen.getByRole('button',{name:'مشتری انتخاب کنید'}));
+  assert.ok(screen.getByText('نتیجه ثبت شد'));
+  fireEvent.click(screen.getByRole('button',{name:'بررسی پذیرش سفارش مشتری'}));
+  assert.equal(screen.getByLabelText('انتخاب اقدام').value,'accept');assert.equal(calls.length,1);
+  await waitForUi(()=>assert.match(screen.getByLabelText('مراجع انتخاب‌شده').textContent,/CO-1/));
+  action('create');assertCreateStepper(1);assert.ok(screen.getByRole('button',{name:'مشتری انتخاب کنید'}));
+  await chooseCustomer();fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
+  assertCreateStepper(2);assert.equal(screen.queryByRole('group',{name:'قلم 2'}),null);
+  const first=within(screen.getByRole('group',{name:'قلم 1'}));
+  assert.ok(first.getByRole('button',{name:'کالا انتخاب کنید'}));assert.equal(first.getByLabelText('مقدار').value,'');
+  assert.equal(screen.queryByText('مقدار معتبر و بزرگ‌تر از صفر وارد کنید.'),null);
+  assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
+});
+test('customer creation keeps form data after unknown outcome until the original result is verified',async()=>{
+  let submitted;let creates=0;let recoveries=0;
+  const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commandTransport:customerOrderFixture(['create','accept'],(path,init)=>{
+    if(path==='/candidate/checkpoint/customer-orders'){
+      creates++;submitted=JSON.parse(init.body);return Response.json({code:'UnknownOutcome'},{status:503});
+    }
+    if(path==='/candidate/checkpoint/customer-orders/recover-create-key'){
+      recoveries++;assert.deepEqual(JSON.parse(init.body),{idempotencyKey:submitted.idempotencyKey});
+      return Response.json({id:'co',number:'CO-1',version:'v1',replayed:true,actorId:'a',relationshipId:'relationship',lines:submitted.lines.map(l=>({lineId:recoveries===1?'wrong-line':l.lineId,productId:l.productOrSalesLineId,amount:l.amount,uom:l.uom}))});
+    }
+  })};
+  render(React.createElement(App,{orderReads:reads}));journey();await fillOrder();
+  await submitAction('ایجاد سفارش مشتری');
+  const assertPreserved=()=>{
+    assertCreateStepper(2);assert.ok(screen.getByText('مشتری: شرکت نمونه'));
+    const first=within(screen.getByRole('group',{name:'قلم 1'}));
+    assert.ok(first.getByRole('button',{name:/^کالا کالای نمونه/}));assert.equal(first.getByLabelText('مقدار').value,'1');
+    assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
+  };
+  assertPreserved();assert.equal(creates,1);
+  fireEvent.click(await screen.findByRole('button',{name:'انتخاب برای بازیابی'}));assertPreserved();
+  const recover=()=>screen.getByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'});
+  await act(async()=>fireEvent.click(recover()));
+  await screen.findByText(/نتیجه ایجاد سفارش تأیید نشد/);assertPreserved();
+  await act(async()=>fireEvent.click(recover()));
+  await screen.findByText('نتیجه اصلی ایجاد سفارش بازیابی شد.');
+  assertCreateStepper(1);assert.ok(screen.getByRole('button',{name:'مشتری انتخاب کنید'}));
+  assert.equal(screen.queryByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'}),null);
+  assert.ok(screen.getByRole('button',{name:'بررسی پذیرش سفارش مشتری'}));
+  assert.equal(creates,1);assert.equal(recoveries,2);
+  await chooseCustomer();fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
+  assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'');
+});
+test('customer order optional notes survive all four steps, appear in review and clear after confirmed success',async()=>{
+  const notes='تحویل در صبح\nبا هماهنگی مشتری';let submitted;
+  const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commandTransport:customerOrderFixture(['create','accept'],(path,init)=>{
+    if(path==='/candidate/checkpoint/customer-orders'){
+      submitted=JSON.parse(init.body);return Response.json({id:'co',number:'CO-1',version:'v1',notes:submitted.notes??null});
+    }
+  })};
+  render(React.createElement(App,{orderReads:reads}));journey();assertCreateStepper(1);await fillOrder();assertCreateStepper(2);
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));assertCreateStepper(3);
+  const input=()=>screen.getByLabelText('توضیحات سفارش (اختیاری)');assert.equal(input().tagName,'TEXTAREA');assert.equal(input().value,'');
+  assert.equal(screen.getByRole('button',{name:'ادامه به بازبینی سفارش'}).disabled,false);
+  fireEvent.change(input(),{target:{value:notes}});
+  fireEvent.click(screen.getByRole('button',{name:'بازگشت به اقلام سفارش'}));assertCreateStepper(2);
+  fireEvent.click(screen.getByRole('button',{name:'بازگشت به انتخاب مشتری'}));assertCreateStepper(1);
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
+  assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'1');
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));assert.equal(input().value,notes);
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به بازبینی سفارش'}));assertCreateStepper(4);
+  assert.equal(document.querySelector('.order-create .order-notes').textContent,notes);
+  fireEvent.click(screen.getByRole('button',{name:'بازگشت به توضیحات'}));assert.equal(input().value,notes);
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به بازبینی سفارش'}));
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'تأیید و ایجاد سفارش مشتری'})));
+  await screen.findByText('نتیجه ثبت شد');assert.equal(submitted.notes,notes);assertCreateStepper(1);
+  await fillOrder();fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));assert.equal(input().value,'');
+});
+test('customer order notes recovery verifies original notes and retains them until recovery succeeds',async()=>{
+  let submitted;let recoveries=0;const notes='توضیح اول\nتوضیح دوم';
+  const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commandTransport:customerOrderFixture(['create','accept'],(path,init)=>{
+    if(path==='/candidate/checkpoint/customer-orders'){submitted=JSON.parse(init.body);return Response.json({code:'UnknownOutcome'},{status:503});}
+    if(path==='/candidate/checkpoint/customer-orders/recover-create-key'){
+      assert.deepEqual(JSON.parse(init.body),{idempotencyKey:submitted.idempotencyKey});recoveries++;
+      return Response.json({id:'co',number:'CO-1',version:'v1',replayed:true,actorId:'a',relationshipId:'relationship',notes:recoveries===1?'changed':submitted.notes,lines:submitted.lines.map(l=>({lineId:l.lineId,productId:l.productOrSalesLineId,amount:l.amount,uom:l.uom}))});
+    }
+  })};
+  render(React.createElement(App,{orderReads:reads}));journey();await fillOrder();fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));
+  fireEvent.change(screen.getByLabelText('توضیحات سفارش (اختیاری)'),{target:{value:notes}});
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به بازبینی سفارش'}));await act(async()=>fireEvent.click(screen.getByRole('button',{name:'تأیید و ایجاد سفارش مشتری'})));
+  assert.equal(submitted.notes,notes);assertCreateStepper(2);
+  const recover=()=>screen.getByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'});
+  await act(async()=>fireEvent.click(recover()));await screen.findByText(/نتیجه ایجاد سفارش تأیید نشد/);assertCreateStepper(2);
+  await act(async()=>fireEvent.click(recover()));await screen.findByText('نتیجه اصلی ایجاد سفارش بازیابی شد.');assertCreateStepper(1);
+  await fillOrder();fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));assert.equal(screen.getByLabelText('توضیحات سفارش (اختیاری)').value,'');
 });
 test('delivery list opens the selected fulfillment without submitting a command',async()=>{
   const calls=[];const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},async commandTransport(path,init){calls.push([path,init.method]);if(path==='/candidate/checkpoint/capabilities')return Response.json({companyId:'c',actorId:'a',actions:['visibility-delivery-attention','deliver']});if(path.startsWith('/candidate/visibility/delivery?'))return Response.json({items:[{objectId:'fulfillment',number:'FUL-1',version:'v1',state:'InProgress',warehouseId:'warehouse',destinationReady:true,physicalComplete:true,departureHistoryKnown:true,lines:[],shipmentVisibility:'Available',shipmentId:null,delivery:null,blockers:[]}],nextCursor:null,hasMore:false,scanned:1,asOf:'2026-01-01T00:00:00Z'});return new Response('',{status:404});}};
@@ -85,7 +228,8 @@ test('delivery list opens the selected fulfillment without submitting a command'
 });
 test('checkpoint actions remain disabled without authorized runtime bindings',()=>{
   render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');}}}));
-  journey();for(const [value,name] of [['create','ایجاد سفارش مشتری'],['accept','پذیرش سفارش مشتری'],['derive','ایجاد سفارش فروش'],['price','ثبت قیمت'],['commit','ثبت تعهد فروش'],['plan','برنامه‌ریزی اجرا'],['destination','مقصد تحویل'],['depart','ثبت خروج کالا'],['deliver','ثبت تحویل موفق']]) {action(value);assert.equal(screen.getByRole('button',{name:`بازبینی ${name}`}).disabled,true);}
+  journey();assert.equal(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}).disabled,true);
+  for(const [value,name] of [['accept','پذیرش سفارش مشتری'],['derive','ایجاد سفارش فروش'],['commit','ثبت تعهد فروش'],['plan','برنامه‌ریزی اجرا'],['destination','مقصد تحویل'],['depart','ثبت خروج کالا'],['deliver','ثبت تحویل موفق']]) {action(value);assert.equal(screen.getByRole('button',{name:`بازبینی ${name}`}).disabled,true);}
 });
 test('checkpoint transport scopes action input and does not claim an uncertain result',async()=>{
   let call;const client=new CheckpointHttpCommands(async(path,init)=>{call={path,init};return Response.json({deliveryId:'delivery',documentId:'doc',number:'DOC',version:'v2'});},new Set(['deliver']));
@@ -122,11 +266,10 @@ test('acceptance recovery uses only the original target, version and key',async(
   const absent=new CheckpointHttpCommands(async()=>Response.json({code:'UnknownOutcome'},{status:503}),new Set(['accept']));
   assert.equal((await absent.recoverAccept({customer:'co',version:'v1',key:'original'})).code,'UnknownOutcome');
 });
-test('draft line pricing sends the target version and preserves stale conflicts',async()=>{
-  let call;const client=new CheckpointHttpCommands(async(path,init)=>{call={path,init};return Response.json({code:'StaleConflict'},{status:409});},new Set(['price']));
+test('retired line pricing cannot send a mutation even with an old grant',async()=>{
+  let calls=0;const client=new CheckpointHttpCommands(async()=>{calls++;throw Error('unexpected');},new Set(['price']));
   const result=await client.execute('price',{sales:'so',sourceLine:'sl',version:'v',key:'k',price:'12.50',currency:'IRR'});
-  assert.equal(call.path,'/candidate/checkpoint/sales-orders/so/line-price-correlated');
-  assert.deepEqual(JSON.parse(call.init.body),{expectedVersion:'v',idempotencyKey:'k',lineId:'sl',amount:'12.50',currency:'IRR'});assert.equal(result.code,'StaleConflict');
+  assert.equal(result.kind,'failure');assert.equal(result.code,'Unavailable');assert.equal(calls,0);
 });
 test('derivation exposes actual source-line identities and rejects incomplete provenance',async()=>{
   const body={id:'so',number:'SO',version:'v2',sourceOrderId:'co',lines:[{lineId:'sl',sourceLineId:'cl',productId:'p',quantity:{amount:'2',uom:'kg'}}]};
@@ -160,16 +303,16 @@ test('derivation capability requires an explicit server grant',async()=>{
   const absent=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['accept']}));
   assert.equal(absent.enabled('derive'),false);
 });
-test('draft pricing capability requires an explicit server grant',async()=>{
+test('obsolete pricing grant is ignored',async()=>{
   const granted=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['price']}));
-  assert.equal(granted.enabled('price'),true);assert.equal(granted.enabled('commit'),false);
+  assert.equal(granted.enabled('price'),false);assert.equal(granted.enabled('commit'),false);
   const absent=await CheckpointHttpCommands.fromAuthorizedHost(async()=>Response.json({actions:['derive']}));
   assert.equal(absent.enabled('price'),false);
 });
 test('orders workspace connects only host-authorized G07 actions',async()=>{
   const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commandTransport:customerOrderFixture(['create','accept'])};
   render(React.createElement(App,{orderReads:reads}));
-  journey();await chooseCustomer();assert.equal(screen.getByRole('button',{name:'بازبینی ایجاد سفارش مشتری'}).disabled,false);
+  journey();await fillOrder();assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,false);
   action('accept');assert.equal(screen.getByRole('button',{name:'بازبینی پذیرش سفارش مشتری'}).disabled,true);action('depart');assert.equal(screen.getByRole('button',{name:'بازبینی ثبت خروج کالا'}).disabled,true);
 });
 test('customer creation generates and persists its technical identity before submission',async()=>{
@@ -187,32 +330,58 @@ test('customer creation generates and persists its technical identity before sub
       assert.deepEqual(JSON.parse(init.body),{idempotencyKey:submitted.idempotencyKey});
       const line=submitted.lines[0];
       return Response.json({id:'co',number:'CO-1',version:'v1',replayed:true,actorId:'a',relationshipId:'relationship',
-        lines:[{lineId:recoveries===1?'wrong-line':line.lineId,productId:line.productOrSalesLineId,amount:line.amount,uom:line.uom}]});
+        lines:submitted.lines.map((l,i)=>({lineId:recoveries===1 && i===0?'wrong-line':l.lineId,productId:l.productOrSalesLineId,amount:l.amount,uom:l.uom}))});
     }
   })};
   const view=render(React.createElement(App,{orderReads:reads}));journey();
   await chooseCustomer();
   for(const label of ['کلید فرمان','رابطهٔ مشتری','شناسهٔ خط','شناسهٔ کالا','واحد'])assert.equal(screen.queryByLabelText(`فرمان · ${label}`),null);
-  await selectReference('کالا','کالای نمونه');await screen.findByRole('option',{name:'عدد'});
-  fireEvent.change(within(screen.getByRole('group',{name:'اقلام سفارش'})).getByLabelText('مقدار'),{target:{value:'۲٫۵'}});
-  fireEvent.change(screen.getByLabelText('واحد اندازه‌گیری'),{target:{value:'EA'}});
-  await selectReference('کالا','کالای دوم');
-  await screen.findByText('واحدی برای این کالا در دسترس نیست.');
-  assert.equal(screen.getByLabelText('واحد اندازه‌گیری').value,'');
-  assert.equal(screen.getByRole('button',{name:'بازبینی ایجاد سفارش مشتری'}).disabled,true);
-  await selectReference('کالا','کالای نمونه');await screen.findByRole('option',{name:'عدد'});
-  assert.equal(screen.getByLabelText('واحد اندازه‌گیری').value,'');
-  fireEvent.change(screen.getByLabelText('واحد اندازه‌گیری'),{target:{value:'EA'}});
-  fireEvent.click(screen.getByRole('button',{name:'بازبینی ایجاد سفارش مشتری'}));
-  const review=screen.getByRole('group',{name:'بازبینی و تأیید اقدام'});
-  assert.match(review.textContent,/شرکت نمونه.*کالای نمونه.*2\.5.*عدد/);
+  assert.equal(screen.queryByRole('group',{name:'قلم 1'}),null);
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
+  await selectReference('کالا','کالای نمونه');
+  assert.equal(screen.getByLabelText('واحد اندازه‌گیری').textContent,'عدد');
+  assert.equal(screen.queryByRole('combobox',{name:'واحد اندازه‌گیری'}),null);
+  fireEvent.change(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار'),{target:{value:'۲٫۵'}});
+  fireEvent.click(screen.getByRole('button',{name:'افزودن قلم'}));
+  const second=within(screen.getByRole('group',{name:'قلم 2'}));
+  fireEvent.click(second.getByRole('button',{name:/^کالا /}));
+  fireEvent.click(await screen.findByRole('option',{name:/کالای دوم/}));
+  assert.equal(second.getByLabelText('واحد اندازه‌گیری').textContent,'KG');
+  fireEvent.change(second.getByLabelText('مقدار'),{target:{value:'3'}});
+  fireEvent.click(screen.getByRole('button',{name:'افزودن قلم'}));
+  fireEvent.click(within(screen.getByRole('group',{name:'قلم 3'})).getByRole('button',{name:'حذف قلم'}));
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به بازبینی سفارش'}));
+  const review=screen.getByRole('group',{name:'مرحلهٔ ۴ از ۴ — بازبینی و ایجاد سفارش'});
+  assert.ok(within(review).getByText('شرکت نمونه'));
+  const rows=within(within(review).getByRole('table',{name:'اقلام سفارش برای بازبینی'})).getAllByRole('row').slice(1);
+  assert.deepEqual(rows.map(row=>within(row).getAllByRole('cell').map(cell=>cell.textContent)),[
+    ['کالای نمونه','2.5','عدد'],['کالای دوم','3','KG']
+  ]);
+  assert.equal(within(review).queryByRole('textbox'),null);
+  assert.equal(within(review).queryByRole('combobox'),null);
   assert.equal(creates,0);
-  fireEvent.click(screen.getByRole('button',{name:'بازگشت به ویرایش'}));
+  assert.equal(Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).some(k=>k?.startsWith('hamgam.workflow.pending.v2.')),false);
+  fireEvent.click(screen.getByRole('button',{name:'بازگشت به توضیحات'}));
+  fireEvent.click(screen.getByRole('button',{name:'بازگشت به اقلام سفارش'}));
+  assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'۲٫۵');
+  assert.equal(within(screen.getByRole('group',{name:'قلم 2'})).getByLabelText('مقدار').value,'3');
+  fireEvent.click(screen.getByRole('button',{name:'بازگشت به انتخاب مشتری'}));
+  assert.ok(screen.getByRole('button',{name:/^مشتری شرکت نمونه/}));
+  fireEvent.click(screen.getByRole('button',{name:'پاک کردن مشتری'}));
+  assert.equal(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}).disabled,true);
+  await chooseCustomer();
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
+  assert.ok(within(screen.getByRole('group',{name:'قلم 1'})).getByRole('button',{name:/^کالا کالای نمونه/}));
+  assert.ok(within(screen.getByRole('group',{name:'قلم 2'})).getByRole('button',{name:/^کالا کالای دوم/}));
+  assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'۲٫۵');
+  assert.equal(within(screen.getByRole('group',{name:'قلم 2'})).getByLabelText('مقدار').value,'3');
+  assert.equal(creates,0);
   await submitAction('ایجاد سفارش مشتری');
   assert.ok(submitted,document.body.textContent);assert.match(submitted.idempotencyKey,/^[0-9a-f-]{36}$/i);
   assert.equal(submitted.relationshipId,'relationship');
   assert.match(submitted.lines[0].lineId,/^[0-9a-f-]{36}$/i);
-  assert.deepEqual(submitted.lines,[{lineId:submitted.lines[0].lineId,productOrSalesLineId:'product',amount:'2.5',uom:'EA'}]);
+  assert.deepEqual(submitted.lines.map(({lineId,...line})=>line),[{productOrSalesLineId:'product',amount:'2.5',uom:'EA'},{productOrSalesLineId:'second',amount:'3',uom:'KG'}]);
   view.unmount();render(React.createElement(App,{orderReads:reads}));journey();
   for(let n=0;n<2;n++){
     const recover=await screen.findByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'});
@@ -225,36 +394,38 @@ test('customer creation generates and persists its technical identity before sub
 for(const [label,collection,objectType] of [['مشتری','customer-relationships','CustomerRelationship'],['کالا','products','Product']]){
   test(`${objectType} selector performs bounded server search and supports keyboard selection and clearing`,async()=>{
     const calls=[];
-    const item=(id,displayName,companyId='c')=>({reference:{...ref(objectType,id),companyId},displayName,state:'Active',party:{type:'Person',id:'party'}});
+    const item=(id,displayName,companyId='c')=>({reference:{...ref(objectType,id),companyId},displayName,kind:'Good',uom:'EA',state:'Active',party:{type:'Person',id:'party'}});
     const base=customerOrderFixture();
     const commandTransport=async(path,init)=>{
       const url=new URL(path,'http://fixture');
       if(url.pathname!==`/candidate/reference/${collection}`)return base(path,init);
       calls.push(url.searchParams);
-      if(url.searchParams.get('q')==='جست‌وجو')return Response.json({items:[item('far','نام موردنظر')],nextCursor:null});
+      if(['جست‌وجو','far'].includes(url.searchParams.get('q')))return Response.json({items:[item('far','نام موردنظر')],nextCursor:null});
       if(url.searchParams.get('q')==='بیگانه')return Response.json({items:[item('foreign','غیرمجاز','another-company')],nextCursor:null});
       if(url.searchParams.has('q'))return Response.json({items:[],nextCursor:null});
       if(url.searchParams.get('cursor')==='next')return Response.json({items:[item('26','صفحه دوم')],nextCursor:null});
       return Response.json({items:Array.from({length:25},(_,i)=>item(String(i),`گزینه ${i+1}`)),nextCursor:'next'});
     };
     render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport}}));journey();
+    if(objectType==='Product'){await chooseCustomer();fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));}
     const trigger=await screen.findByRole('button',{name:`${label} انتخاب کنید`});
     assert.equal(trigger.getAttribute('aria-expanded'),'false');assert.equal(calls.length,0);
     fireEvent.click(trigger);
-    const input=screen.getByRole('combobox',{name:`جست‌وجوی ${label} بر اساس نام`});
+    const input=screen.getByRole('combobox',{name:`جست‌وجوی ${label} بر اساس نام یا کد`});
     const picker=within(input.closest('.order-reference-picker'));
     assert.equal(document.activeElement,input);assert.ok(picker.getByText('در حال خواندن فهرست…'));
-    await screen.findByRole('option',{name:'گزینه 25'});
+    await screen.findByRole('option',{name:/گزینه 25/});
     assert.equal(screen.getAllByRole('option').filter(x=>x.closest('[role=listbox]')).length,25);
-    fireEvent.click(screen.getByRole('button',{name:'صفحهٔ بعد'}));await screen.findByRole('option',{name:'صفحه دوم'});
-    assert.equal(screen.queryByRole('option',{name:'گزینه 25'}),null);
-    fireEvent.click(screen.getByRole('button',{name:'صفحهٔ قبل'}));await screen.findByRole('option',{name:'گزینه 25'});
-    fireEvent.change(input,{target:{value:'ناموجود'}});await screen.findByText('نامی مطابق جست‌وجو پیدا نشد.');
+    fireEvent.click(screen.getByRole('button',{name:'صفحهٔ بعد'}));await screen.findByRole('option',{name:/صفحه دوم/});
+    assert.equal(screen.queryByRole('option',{name:/گزینه 25/}),null);
+    fireEvent.click(screen.getByRole('button',{name:'صفحهٔ قبل'}));await screen.findByRole('option',{name:/گزینه 25/});
+    fireEvent.change(input,{target:{value:'ناموجود'}});await screen.findByText('موردی مطابق جست‌وجو پیدا نشد.');
     fireEvent.change(input,{target:{value:'بیگانه'}});await screen.findByText('خواندن فهرست در دسترس نیست.');
-    fireEvent.change(input,{target:{value:'جست‌وجو'}});await screen.findByRole('option',{name:'نام موردنظر'});
+    fireEvent.change(input,{target:{value:'far'}});await screen.findByRole('option',{name:/نام موردنظر/});
+    fireEvent.change(input,{target:{value:'جست‌وجو'}});await screen.findByRole('option',{name:/نام موردنظر/});
     fireEvent.keyDown(input,{key:'ArrowDown'});assert.ok(input.getAttribute('aria-activedescendant'));
     fireEvent.keyDown(input,{key:'Enter'});assert.equal(trigger.getAttribute('aria-expanded'),'false');assert.equal(document.activeElement,trigger);
-    assert.ok(screen.getByRole('button',{name:`${label} نام موردنظر`}));
+    assert.ok(screen.getByRole('button',{name:new RegExp(`${label} نام موردنظر`)}));
     fireEvent.click(screen.getByRole('button',{name:`پاک کردن ${label}`}));
     assert.ok(screen.getByRole('button',{name:`${label} انتخاب کنید`}));
     fireEvent.click(trigger);fireEvent.keyDown(input,{key:'Escape'});
@@ -263,32 +434,53 @@ for(const [label,collection,objectType] of [['مشتری','customer-relationship
     assert.ok(calls.some(params=>params.get('q')==='جست‌وجو' && !params.has('cursor')));
   });
 }
-test('empty Open order can be reviewed and recovered with the same command key',async()=>{
-  let submitted;let creates=0;
-  const commandTransport=customerOrderFixture(['create','accept'],(path,init)=>{
-    if(path==='/candidate/checkpoint/customer-orders'){creates++;submitted=JSON.parse(init.body);return Response.json({code:'UnknownOutcome'},{status:503});}
-    if(path==='/candidate/checkpoint/customer-orders/recover-create-key'){
-      assert.deepEqual(JSON.parse(init.body),{idempotencyKey:submitted.idempotencyKey});
-      return Response.json({id:'co',number:'CO-000001',version:'v1',replayed:true,actorId:'a',relationshipId:'relationship',lines:[]});
-    }
-  });
-  render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commandTransport}}));
+test('customer creation requires at least one configured line',async()=>{
+  render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:customerOrderFixture()}}));
   journey();
+  assert.equal(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}).disabled,true);
+  assert.equal(screen.queryByRole('button',{name:'ادامه به توضیحات'}),null);
+  assert.equal(screen.queryByRole('button',{name:'تأیید و ایجاد سفارش مشتری'}),null);
   await chooseCustomer();
-  await submitAction('ایجاد سفارش مشتری');
-  assert.deepEqual(submitted.lines,[]);
-  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'})));
-  await screen.findByText('نتیجه اصلی ایجاد سفارش بازیابی شد.');
-  assert.equal(creates,1);
-  action('accept');assert.ok(await screen.findByRole('button',{name:'سفارش مشتری CO-1'}));
-  assert.equal(screen.queryByLabelText('فرمان · نسخهٔ مورد انتظار'),null);
+  assert.equal(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}).disabled,false);
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
+  assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
+  await selectReference('کالا','کالای نمونه');
+  const quantity=within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار');
+  assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
+  fireEvent.change(quantity,{target:{value:'0'}});
+  assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
+  fireEvent.change(quantity,{target:{value:'2'}});
+  assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,false);
+  fireEvent.click(screen.getByRole('button',{name:'افزودن قلم'}));
+  assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
+  fireEvent.click(within(screen.getByRole('group',{name:'قلم 2'})).getByRole('button',{name:'حذف قلم'}));
+  fireEvent.click(screen.getByRole('button',{name:'حذف قلم'}));
+  assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
+  assert.equal(screen.queryByRole('button',{name:'تأیید و ایجاد سفارش مشتری'}),null);
+});
+test('customer creation blocks review when the selected Good has no authoritative unit',async()=>{
+  const commandTransport=customerOrderFixture(['create'],path=>{
+    if(path.startsWith('/candidate/reference/products?'))return Response.json({items:[
+      {reference:ref('Product','unconfigured'),displayName:'کالای بدون واحد',kind:'Good',uom:null}
+    ],nextCursor:null});
+  });
+  render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport}}));
+  journey();await chooseCustomer();
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
+  await selectReference('کالا','کالای بدون واحد');
+  const line=within(screen.getByRole('group',{name:'قلم 1'}));
+  assert.equal(line.getByLabelText('واحد اندازه‌گیری').textContent,'—');
+  assert.equal(line.getByLabelText('مقدار').disabled,true);
+  assert.ok(line.getByText('واحد کالا در اطلاعات پایه تنظیم نشده است.'));
+  assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
+  assert.equal(screen.queryByRole('button',{name:'تأیید و ایجاد سفارش مشتری'}),null);
 });
 test('checkpoint carries server identities and versions through explicit actions',async()=>{
   const calls=[];let accepted=false;
   const sourceLine={lineId:'first-line',productId:'product',quantity:{amount:'50',uom:'EA'}};
   const commands={enabled:()=>true,async execute(action,fields){calls.push({action,...fields});
     if(action==='create')return {kind:'success',body:{id:'co',number:'CO-1',version:'create-version'}};
-    if(action==='accept'){accepted=true;return {kind:'success',body:{id:'co',number:'CO-1',version:'cv2',acceptance:{actorId:'a',occurredAt:acceptanceDate}}};}
+    if(action==='accept'){accepted=true;return {kind:'success',body:{id:'co',number:'CO-1',version:'cv2',pricing:acceptedPricingFor(fields.acceptancePricing,acceptanceOrder()),acceptance:{actorId:'a',occurredAt:acceptanceDate}}};}
     if(action==='derive')return {kind:'success',body:{id:'so',number:'SO-1',version:'sv1',sourceOrderId:'co',lines:[{...sourceLine,lineId:'sl',sourceLineId:'first-line'}]}};
     return {kind:'failure',code:'TechnicalFailure'};}};
   const commandTransport=customerOrderFixture([],path=>{
@@ -296,11 +488,11 @@ test('checkpoint carries server identities and versions through explicit actions
     if(path==='/candidate/customer-orders/co/derived-sales-order')return Response.json({companyId:'c',sourceOrderId:'co',version:'fresh-source',exists:false,salesOrder:null});
     if(path==='/candidate/sales-orders/so')return Response.json({ref:ref('SalesOrder','so'),version:'fresh-sales',facts:{
       businessNumber:'SO-1',state:'Draft',source:ref('CustomerOrder','co'),relationship:ref('CustomerRelationship','relationship'),
-      lines:[{...sourceLine,lineId:'sl',sourceLineId:'first-line',price:null}]
+      lines:[{...sourceLine,lineId:'sl',sourceLineId:'first-line',price:{amount:'12.50',currency:'IRR'}}]
     }});
   });
   render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands,commandTransport}}));
-  journey();await chooseCustomer();await submitAction('ایجاد سفارش مشتری');
+  journey();await fillOrder();await submitAction('ایجاد سفارش مشتری');
   fireEvent.click(await screen.findByRole('button',{name:'بررسی پذیرش سفارش مشتری'}));
   assert.ok(await screen.findByRole('button',{name:'سفارش مشتری CO-1'}));
   await screen.findByText('کالای دوم');
@@ -314,9 +506,9 @@ test('checkpoint carries server identities and versions through explicit actions
   assert.equal(calls.length,2);
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'تأیید و ایجاد سفارش فروش'})));
   await screen.findByText('سفارش فروش با موفقیت ایجاد شد.');
-  fireEvent.click(screen.getByRole('button',{name:'ادامه به قیمت‌گذاری سفارش فروش'}));
+  fireEvent.click(screen.getByRole('button',{name:'بررسی ثبت تعهد فروش'}));
   assert.ok(await screen.findByRole('button',{name:'سفارش فروش SO-1'}));
-  assert.ok(await screen.findByRole('button',{name:'قیمت‌گذاری ردیف 1، کالای نمونه'}));
+  assert.ok(await screen.findByText('مبلغ کل محاسبه‌شدهٔ سفارش',{exact:false}));
   assert.equal(screen.queryByLabelText('فرمان · شناسهٔ خط فروش'),null);
   assert.equal(screen.queryByLabelText('فرمان · نسخهٔ مورد انتظار'),null);
   assert.match(calls[0].key,/^[0-9a-f-]{36}$/i);
@@ -358,12 +550,13 @@ test('acceptance uses exact authorized number search, current details, separate 
     }});
     if(path==='/candidate/checkpoint/customer-orders/other/accept'){
       const payload=JSON.parse(init.body);
-      assert.deepEqual(Object.keys(payload).sort(),['expectedVersion','idempotencyKey']);
+      assert.deepEqual(Object.keys(payload).sort(),['expectedVersion','idempotencyKey','pricing']);
+      assert.deepEqual(payload.pricing.lines,[{lineId:'first-line',unitPrice:'100'},{lineId:'second-line',unitPrice:'200'}]);assert.equal(payload.pricing.discount,'100');
       assert.match(payload.idempotencyKey,/^[0-9a-f-]{36}$/i);
       assert.equal(payload.expectedVersion,version);
       if(version==='v-current'){version='v-reloaded';return Response.json({code:'StaleConflict'},{status:409});}
       stage='Accepted';version='v-accepted';
-      return Response.json({id:'other',number:'CO-57',version,acceptance:{actorId:'a',occurredAt:acceptanceDate}});
+      return Response.json({id:'other',number:'CO-57',version,pricing:acceptedPricingFor(payload.pricing,acceptanceOrder('other')),acceptance:{actorId:'a',occurredAt:acceptanceDate}});
     }
   });
   render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}}));
@@ -383,6 +576,16 @@ test('acceptance uses exact authorized number search, current details, separate 
   approval='Satisfied';allowedRelationship=true;
   fireEvent.click(screen.getByRole('button',{name:'خواندن دوبارهٔ سفارش'}));
   await waitForAcceptance();
+  const discount=screen.getByRole('checkbox',{name:/آیا قصد اضافه کردن تخفیف/});
+  assert.equal(discount.checked,false);
+  fireEvent.click(discount);
+  const input=screen.getByLabelText('مبلغ تخفیف (ریال)');
+  fireEvent.change(input,{target:{value:'-1'}});assert.equal(reviewAcceptance().disabled,true);
+  fireEvent.change(input,{target:{value:'5501'}});assert.equal(reviewAcceptance().disabled,true);
+  fireEvent.change(input,{target:{value:'100'}});assert.equal(reviewAcceptance().disabled,false);
+  fireEvent.click(discount);assert.equal(reviewAcceptance().disabled,false);
+  assert.equal(screen.queryByLabelText('مبلغ تخفیف (ریال)'),null);
+  fireEvent.click(discount);
   fireEvent.click(reviewAcceptance());
   const review=screen.getByRole('group',{name:'بازبینی و تأیید اقدام'});
   assert.ok(within(review).getByText('CO-57'));assert.ok(within(review).getByText('شرکت نمونه'));
@@ -395,6 +598,28 @@ test('acceptance uses exact authorized number search, current details, separate 
   assert.ok(screen.getByText('ثبت‌کنندهٔ پذیرش'));
   assert.ok(screen.getByRole('button',{name:'ایجاد سفارش فروش از این سفارش مشتری'}));
   assert.equal(requests.filter(([,method])=>method==='POST').length,2);
+});
+test('acceptance pricing blocks missing prices and displays exact review totals',async()=>{
+  let available=false;let posted;
+  const transport=customerOrderFixture(['accept'],(path,init)=>{
+    if(path.startsWith('/candidate/customer-orders/by-number?') || path==='/candidate/customer-orders/other')return Response.json(acceptanceOrder('other','v1'));
+    if(path==='/candidate/checkpoint/customer-orders/other/pricing'){
+      const quote=quoteFor(acceptanceOrder('other','v1'));
+      if(!available){quote.lines[1].unitPrice=null;quote.lines[1].lineAmount=null;quote.grossTotal=null;}
+      return Response.json(quote);
+    }
+    if(path.endsWith('/other/accept')){posted=JSON.parse(init.body);return Response.json({id:'other',number:'CO-57',version:'v2',pricing:acceptedPricingFor(posted.pricing,acceptanceOrder('other')),acceptance:{actorId:'a',occurredAt:acceptanceDate}});}
+  });
+  render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}}));journey();action('accept');await findAcceptanceOrder('CO-57');
+  await screen.findByText('قیمت معتبر برای همه کالاها لازم است.');assert.equal(reviewAcceptance().disabled,true);
+  available=true;fireEvent.click(screen.getByRole('button',{name:'خواندن دوبارهٔ سفارش'}));await waitForAcceptance();
+  const box=screen.getByRole('checkbox',{name:/آیا قصد اضافه کردن تخفیف/});assert.equal(box.checked,false);
+  fireEvent.click(box);fireEvent.change(screen.getByLabelText('مبلغ تخفیف (ریال)'),{target:{value:'۵۰۰٫۵'}});
+  fireEvent.click(reviewAcceptance());const review=screen.getByRole('group',{name:'بازبینی و تأیید اقدام'});
+  assert.ok(within(review).getByText('قیمت فروش واحد (ریال)'));assert.ok(within(review).getByText('مبلغ ردیف (ریال)'));
+  assert.ok(within(review).getByText('مبلغ ناخالص سفارش'));assert.ok(within(review).getByText('تخفیف سفارش'));assert.ok(within(review).getByText('مبلغ نهایی سفارش'));
+  await act(async()=>fireEvent.click(within(review).getByRole('button',{name:'تأیید و پذیرش سفارش مشتری'})));
+  assert.equal(posted.pricing.discount,'500.5');await screen.findByText('پذیرش سفارش ثبت شد.');
 });
 test('unknown acceptance restores the original key, permits independent creation and reconciles after remount',async()=>{
   let submitted;let creates=0;let recovered=0;let stage='Open';let independent=0;
@@ -410,7 +635,7 @@ test('unknown acceptance restores the original key, permits independent creation
     }
     if(path==='/candidate/checkpoint/customer-orders/other/recover-acceptance'){
       recovered++;assert.deepEqual(JSON.parse(init.body),submitted);stage='Accepted';
-      return Response.json({id:'other',number:'CO-57',version:'accepted-version',replayed:true,acceptance:{actorId:'a',occurredAt:acceptanceDate}});
+      return Response.json({id:'other',number:'CO-57',version:'accepted-version',replayed:true,pricing:acceptedPricingFor(submitted.pricing,acceptanceOrder('other')),acceptance:{actorId:'a',occurredAt:acceptanceDate}});
     }
     if(path==='/candidate/checkpoint/customer-orders'){independent++;return Response.json({id:'co',number:'CO-1',version:'created-version'});}
   });
@@ -420,7 +645,7 @@ test('unknown acceptance restores the original key, permits independent creation
   await submitAction('پذیرش سفارش مشتری');
   assert.ok(await screen.findByRole('button',{name:'بررسی دوباره نتیجه'}));
   assert.equal(reviewAcceptance().disabled,true);
-  action('create');await chooseCustomer();await submitAction('ایجاد سفارش مشتری');
+  action('create');await fillOrder();await submitAction('ایجاد سفارش مشتری');
   assert.equal(independent,1);assert.equal([...Object.values(localStorage)].map(JSON.parse).filter(x=>x.operation==='CO-accept').length,1);
   view.unmount();render(app);journey();
   const recover=await screen.findByRole('button',{name:'بررسی دوباره نتیجه'});
@@ -648,73 +873,45 @@ async function findPricingOrder(number){
   const found=await screen.findByRole('option',{name:number});
   fireEvent.click(found);
 }
-test('pricing uses distinct line identities, exact monetary previews and fresh versions for sequential edits',async()=>{
-  const submits=[];const posts=[];let version='pricing-v1';let original;
-  const lines=[
-    {lineId:'internal-one',sourceLineId:'first-line',productId:'product',quantity:{amount:'0.1',uom:'EA'},price:null},
-    {lineId:'internal-two',sourceLineId:'second-line',productId:'product',quantity:{amount:'0.2',uom:'EA'},price:{amount:'-4.50',currency:'EUR'}}
-  ];
-  const order=()=>({ref:ref('SalesOrder','pricing'),version,facts:{businessNumber:'SO-8',state:'Draft',source:ref('CustomerOrder','co'),relationship:ref('CustomerRelationship','relationship'),lines}});
-  const transport=customerOrderFixture(['price','commit','visibility-sales-orders'],(path,init)=>{
-    if(init.method==='POST')posts.push(path);
-    if(path.startsWith('/candidate/visibility/sales-orders?')){
-      assert.match(path,/state=draft&limit=25/);
-      return Response.json({items:[],hasMore:false,nextCursor:null});
+test('pricing workspace is absent and Product pricing can be maintained with an exact decimal',async()=>{
+  const capabilities=['commit','product-price-read','product-create','product-price-maintain'];
+  let product={reference:ref('Product','p'),kind:'Good',displayName:'کالای نمونه',uom:null,salesUnitPrice:{amount:'1000',currency:'IRR'},version:'p1'};
+  const posts=[];
+  const transport=customerOrderFixture(capabilities,(path,init)=>{
+    if(path.startsWith('/candidate/reference/products?'))return Response.json({items:[product],nextCursor:null});
+    if(path==='/candidate/reference/units')return Response.json({items:[{code:'EA',label:'عدد'}]});
+    if(path==='/candidate/products/p/uom'){const body=JSON.parse(init.body);posts.push(body);product={...product,uom:body.uom,version:'unit-v'};return Response.json(product);}
+    if(path==='/candidate/products/p/sales-price'){
+      const body=JSON.parse(init.body);posts.push(body);
+      product={...product,version:'p2',salesUnitPrice:{amount:body.salesUnitPrice,currency:'IRR'}};
+      return Response.json(product);
     }
-    if(path.startsWith('/candidate/sales-orders/by-number?') || path==='/candidate/sales-orders/pricing')return Response.json(order());
-    if(path.endsWith('/line-price-correlated')){
-      const request=JSON.parse(init.body);submits.push(request);
-      assert.equal(request.expectedVersion,version);assert.match(request.idempotencyKey,/^[0-9a-f-]{36}$/i);
-      assert.deepEqual(Object.keys(request).sort(),['amount','currency','expectedVersion','idempotencyKey','lineId']);
-      lines.find(line=>line.lineId===request.lineId).price={amount:request.amount,currency:request.currency};
-      original={schema:1,id:'pricing',version,line:request.lineId,amount:request.amount,currency:request.currency};
-      version=`pricing-v${submits.length+1}`;
-      return Response.json({id:'pricing',version});
-    }
-    if(path.endsWith('/recover-line-price-key')){
-      assert.deepEqual(JSON.parse(init.body),{idempotencyKey:submits.at(-1).idempotencyKey});
-      return Response.json({id:'pricing',version,actorId:'a',replayed:true,originalRequest:original});
+    if(path==='/candidate/products'){
+      const body=JSON.parse(init.body);posts.push(body);
+      product={reference:ref('Product','new'),kind:'Good',displayName:body.displayName,version:'n1',uom:body.uom,salesUnitPrice:{amount:body.salesUnitPrice,currency:'IRR'}};
+      return Response.json(product);
     }
   });
-  render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}}));
-  journey();action('price');await findPricingOrder('SO-8');
-  await screen.findByText('شرکت نمونه');
-  const items=screen.getByRole('region',{name:'اقلام سفارش'});
-  assert.equal(within(items).getAllByRole('row').length,3);assert.doesNotMatch(items.textContent,/internal-one|internal-two/);
-  assert.ok(screen.getByText('CO-1'));
-  fireEvent.click(within(items).getByRole('button',{name:'قیمت‌گذاری ردیف 2، کالای نمونه'}));
-  assert.equal(amountInput().value,'-4.5');assert.equal(currencyInput().value,'EUR');
-  fireEvent.click(within(items).getByRole('button',{name:'قیمت‌گذاری ردیف 1، کالای نمونه'}));
-  fireEvent.change(currencyInput(),{target:{value:'IRR'}});
-  for(const amount of ['12,34','79228162514264337593543950336','0.00000000000000000000000000001']){
-    fireEvent.change(amountInput(),{target:{value:amount}});
-    assert.equal(reviewPrice().disabled,true);
-  }
-  fireEvent.change(amountInput(),{target:{value:'۱۲٬۳۴۵٫۱۲۵'}});
-  assert.ok(screen.getByRole('region',{name:'ویرایش قیمت ردیف'}).querySelector('[title="1234.5125"]'));
-  fireEvent.click(reviewPrice());
-  const review=screen.getByRole('group',{name:'بازبینی و تأیید اقدام'});
-  assert.ok(review.querySelector('[title="12345.125"]'));assert.match(review.textContent,/ریال ایران/);
-  assert.equal(submits.length,0);
-  await act(async()=>fireEvent.click(within(review).getByRole('button',{name:'تأیید و ثبت قیمت'})));
-  await screen.findByText('قیمت کالا با موفقیت ثبت شد.');
-  await screen.findByText('ردیف‌ها ارزهای متفاوتی دارند. شرط ارز واحد هنگام ثبت تعهد فروش بررسی می‌شود.');
-  assert.equal(screen.queryByText('جمع محاسبه‌شدهٔ ردیف‌های دارای قیمت'),null);
-  fireEvent.click(await screen.findByRole('button',{name:'قیمت‌گذاری ردیف 2، کالای نمونه'}));
-  fireEvent.change(amountInput(),{target:{value:'0'}});
-  fireEvent.change(currencyInput(),{target:{value:'IRR'}});
-  await submitAction('ثبت قیمت');
-  await screen.findByText('جمع محاسبه‌شدهٔ ردیف‌های دارای قیمت');
-  assert.ok(screen.getByRole('button',{name:'بررسی ثبت تعهد فروش'}));
-  assert.deepEqual(submits.map(({lineId,amount,expectedVersion})=>[lineId,amount,expectedVersion]),[
-    ['internal-one','12345.125','pricing-v1'],['internal-two','0','pricing-v2']
-  ]);
-  assert.equal(posts.length,4);
-  fireEvent.click(screen.getByRole('button',{name:'بررسی ثبت تعهد فروش'}));
-  assert.ok(await screen.findByRole('button',{name:'سفارش فروش SO-8'}));
-  assert.ok(await screen.findByText('مبلغ کل محاسبه‌شدهٔ سفارش'));
-  assert.equal(screen.queryByRole('button',{name:'استفاده از مرجع جاری'}),null);
-  assert.equal(posts.length,4);
+  render(React.createElement(App,{orderReads:{capabilities,commandTransport:transport,async customer(){throw Error();},async sales(){throw Error();}}}));
+  journey();assert.equal(screen.queryByRole('option',{name:'قیمت‌گذاری سفارش فروش'}),null);
+  fireEvent.click(screen.getByRole('button',{name:'اطلاعات پایه کالا'}));
+  fireEvent.click(await screen.findByRole('button',{name:'مشاهده و ویرایش'}));
+  fireEvent.change(screen.getByLabelText('واحد اندازه‌گیری'),{target:{value:'EA'}});
+  fireEvent.click(screen.getByRole('button',{name:'ذخیره واحد اندازه‌گیری'}));
+  await screen.findByText('واحد اندازه‌گیری ذخیره شد.');
+  fireEvent.change(screen.getByLabelText('قیمت فروش واحد (ریال ایران)'),{target:{value:'۱۲٬۳۴۵٫۱۲۵'}});
+  fireEvent.click(screen.getByRole('button',{name:'ذخیره'}));
+  await screen.findByText('قیمت فروش واحد ذخیره شد.');
+  assert.deepEqual(posts,[{expectedVersion:'p1',uom:'EA'},{expectedVersion:'unit-v',salesUnitPrice:'12345.125'}]);
+  fireEvent.click(screen.getByRole('button',{name:'ایجاد کالا'}));
+  assert.equal(screen.getByRole('button',{name:'ذخیره'}).disabled,true);
+  fireEvent.change(screen.getByLabelText('نام کالا'),{target:{value:'کالای جدید'}});
+  fireEvent.change(screen.getByLabelText('قیمت فروش واحد (ریال ایران)'),{target:{value:'۱۰۰٬۰۰۰'}});
+  assert.equal(screen.getByRole('button',{name:'ذخیره'}).disabled,true);
+  fireEvent.change(screen.getByLabelText('واحد اندازه‌گیری'),{target:{value:'EA'}});
+  fireEvent.click(screen.getByRole('button',{name:'ذخیره'}));
+  await waitForUi(()=>assert.deepEqual(posts[2],{displayName:'کالای جدید',salesUnitPrice:'100000',uom:'EA'}));
+  await screen.findByText('قیمت فروش واحد ذخیره شد.');
 });
 
 const commitmentLine=(lineId,amount,currency='IRR')=>({
@@ -1307,11 +1504,11 @@ test('commitment displays current provenance, financial and approval blockers, t
   allowed=true;version='v2';
   lines=[commitmentLine('a','500000000'),commitmentLine('b',null),commitmentLine('c','1','EUR')];
   view.unmount();render(app);journey();action('commit');await findCommitOrder();
-  await screen.findByText('برای همهٔ اقلام قیمت و ارز معتبر ثبت نشده است.');
+  await screen.findByText('این پیش‌نویس قدیمی دارای اقلام بدون قیمت ثبت‌شده است؛ تعیین تکلیف آن برای ثبت تعهد لازم است.');
   assert.ok(screen.getByText('ثبت تعهد به یک ارز مشترک برای همهٔ اقلام نیاز دارد.'));
   assert.equal(screen.queryByText('مبلغ کل محاسبه‌شدهٔ سفارش'),null);
   assert.equal(reviewCommitment().disabled,true);
-  assert.ok(screen.getByRole('button',{name:'رفتن به قیمت‌گذاری این سفارش'}));
+  assert.equal(screen.queryByRole('button',{name:'رفتن به قیمت‌گذاری این سفارش'}),null);
   relationshipActive=true;approval='Satisfied';lines=[commitmentLine('a','500000000'),commitmentLine('b','-0.125')];
   fireEvent.click(screen.getByRole('button',{name:'خواندن دوبارهٔ سفارش و شرایط تعهد'}));
   const {waitFor}=await import('@testing-library/react');
@@ -1375,61 +1572,27 @@ test('commitment refreshes on stale conflict and restores the original request a
   assert.equal(screen.queryByRole('button',{name:'بررسی برنامه‌ریزی اجرا'}),null);
   assert.equal(posts.length,3);
 });
-test('pricing retains unsaved input on stale conflict and recovers the original key after remount',async()=>{
-  let version='old';let recovered=0;let stored=null;const submits=[];
-  const order=()=>({ref:ref('SalesOrder','pricing'),version,facts:{businessNumber:'SO-8',state:'Draft',relationship:ref('CustomerRelationship','relationship'),
-    lines:[{lineId:'sell-line',productId:'product',quantity:{amount:'2.5',uom:'EA'},price:stored}]}});
-  const transport=customerOrderFixture(['price'],(path,init)=>{
-    if(path.startsWith('/candidate/sales-orders/by-number?') || path==='/candidate/sales-orders/pricing')return Response.json(order());
-    if(path.endsWith('/line-price-correlated')){
-      submits.push(JSON.parse(init.body));
-      if(version==='old'){version='new';return Response.json({code:'StaleConflict'},{status:409});}
-      return Response.json({code:'UnknownOutcome'},{status:503});
-    }
-    if(path.endsWith('/recover-line-price-key')){
-      recovered++;assert.deepEqual(JSON.parse(init.body),{idempotencyKey:submits[1].idempotencyKey});
-      stored={amount:'-0.125',currency:'IRR'};version='saved';
-      return Response.json({id:'pricing',version,actorId:'a',replayed:true,originalRequest:{
-        schema:1,id:'pricing',version:'new',line:'sell-line',amount:'-0.125',currency:'IRR'
-      }});
-    }
+test('historical pending price recovery uses its original key without a price mutation',async()=>{
+  const {registerPending}=await import('../.test-build/PendingOperationRegistryV2.mjs');
+  const amount='-0.125',currency='IRR',target='pricing',expectedVersion='old',line='sell-line';
+  const contextIdentity=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([target,expectedVersion,line,amount,currency])))).toString('hex');
+  registerPending({companyId:'c',actorId:'a',operation:'SalesPrice',target,key:'old-key',expectedVersion,contextIdentity,submittedAt:acceptanceDate});
+  let recovered=0;let mutated=0;
+  const transport=customerOrderFixture(['commit'],(path,init)=>{
+    if(path.endsWith('/line-price-correlated')){mutated++;throw Error('unexpected');}
+    if(path.endsWith('/recover-line-price-key')){recovered++;assert.deepEqual(JSON.parse(init.body),{idempotencyKey:'old-key'});return Response.json({id:target,version:'saved',actorId:'a',replayed:true,originalRequest:{schema:1,id:target,version:expectedVersion,line,amount,currency}});}
+    if(path==='/candidate/sales-orders/pricing')return Response.json({ref:ref('SalesOrder',target),version:'saved',facts:{businessNumber:'SO-8',state:'Draft',relationship:ref('CustomerRelationship','relationship'),lines:[{lineId:line,productId:'product',quantity:{amount:'2.5',uom:'EA'},price:{amount,currency}}]}});
   });
-  const app=React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}});
-  const view=render(app);journey();action('price');await findPricingOrder('SO-8');
-  fireEvent.click(await screen.findByRole('button',{name:'قیمت‌گذاری ردیف 1، کالای نمونه'}));
-  fireEvent.change(amountInput(),{target:{value:'−.۱۲۵'}});fireEvent.change(currencyInput(),{target:{value:'IRR'}});
-  await submitAction('ثبت قیمت');
-  await screen.findByText(/ورودی شما حفظ شد/);
-  const {waitFor}=await import('@testing-library/react');
-  await waitFor(()=>assert.equal(reviewPrice().disabled,false));assert.equal(amountInput().value,'−.۱۲۵');
-  assert.equal(submits.length,1);
-  await submitAction('ثبت قیمت');
-  assert.equal(submits[1].expectedVersion,'new');assert.equal(submits[1].amount,'-0.125');
-  assert.notEqual(submits[0].idempotencyKey,submits[1].idempotencyKey);
-  await screen.findByRole('button',{name:'بازیابی قیمت'});
-  view.unmount();render(app);journey();
-  const recover=await screen.findByRole('button',{name:'بازیابی قیمت'});
-  await act(async()=>fireEvent.click(recover));
-  await screen.findByText('قیمت کالا با موفقیت ثبت شد.');
-  assert.deepEqual([submits.length,recovered],[2,1]);
+  render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport:transport}}));
+  journey();
+  const recovery=await screen.findByRole('button',{name:'بازیابی قیمت'});
+  await act(async()=>fireEvent.click(recovery));
+  await screen.findByText('نتیجهٔ ثبت قبلی قیمت بازیابی شد.');
+  assert.deepEqual([mutated,recovered],[0,1]);
 });
-test('pricing does not select a committed order returned by exact search',async()=>{
-  const line={lineId:'line',productId:'product',quantity:{amount:'2',uom:'EA'},price:{amount:'-5',currency:'IRR'}};
-  const order={ref:ref('SalesOrder','committed'),version:'c1',facts:{
-    businessNumber:'SO-8',state:'Committed',relationship:ref('CustomerRelationship','relationship'),lines:[line],
-    commitment:{actorId:'a',at:acceptanceDate,partyKind:'Company',partyId:'party',lines:[{...line,productKind:'Good'}]}
-  }};
-  const commandTransport=customerOrderFixture(['price'],(path,init)=>{
-    assert.equal(init?.method,'GET');
-    if(path.startsWith('/candidate/sales-orders/by-number?') || path==='/candidate/sales-orders/committed')return Response.json(order);
-  });
-  render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commandTransport}}));
-  journey();action('price');
-  fireEvent.click(await screen.findByRole('button',{name:'سفارش فروش انتخاب کنید'}));
-  fireEvent.change(screen.getByRole('combobox',{name:'جست‌وجو با شمارهٔ کامل سفارش فروش'}),{target:{value:'SO-8'}});
-  await screen.findByText('قیمت‌گذاری برای سفارش فروش پیش‌نویس در دسترس است.');
-  assert.equal(screen.queryByRole('option',{name:'SO-8'}),null);
-  assert.equal(reviewPrice().disabled,true);
+test('commercial price workspace does not appear for an operations-only actor',()=>{
+  render(React.createElement(App,{orderReads:{capabilities:['plan','visibility-operations-attention'],async customer(){throw Error();},async sales(){throw Error();}}}));
+  assert.equal(screen.queryByRole('button',{name:'اطلاعات پایه کالا'}),null);
 });
 function successfulDeliveryFixture() {
   const choice={reference:ref('Fulfillment','delivery-target'),displayName:'FUL-000001'};
@@ -1878,4 +2041,55 @@ test('departure maximum fills multiple eligible reservations and blocks incomple
     {reservationId:'private-res-a',amount:'8',uom:'EA'},
     {reservationId:'private-res-b',amount:'2',uom:'EA'}
   ]);
+});
+
+test('customer master forms use customer code, type-specific identifiers and optional contact details',async()=>{
+  const calls=[];
+  const grants=['customer-master-read','customer-master-create','customer-master-maintain','customer-master-delete','product-price-read'];
+  const row={reference:ref('CustomerRelationship','internal-identity'),name:'Customer A',code:'CUSTOM-001',type:'Person',phone:'0912',address:'Address\nLine 2',nationalIdentifier:'0123456789',version:'v1',state:'Active'};
+  let records=[row];
+  const send=async(path,init)=>{
+    calls.push([path,init.method,init.body?JSON.parse(init.body):null]);
+    if(path==='/candidate/checkpoint/capabilities')return Response.json({actions:grants,companyId:'c',actorId:'a'});
+    if(path.startsWith('/candidate/customers?'))return Response.json({items:records.map(r=>({...r,address:null,nationalIdentifier:null})),total:records.length,page:1});
+    if(path==='/candidate/customers/internal-identity' && init.method==='GET')return Response.json(row);
+    if(path==='/candidate/customers' && init.method==='POST') {const saved={...row,...JSON.parse(init.body),reference:ref('CustomerRelationship','new-id'),version:'v2'};records=[...records,saved];return Response.json(saved);}
+    if(path==='/candidate/customers/internal-identity' && init.method==='PUT')return Response.json({...row,...JSON.parse(init.body),version:'v2'});
+    if(path.endsWith('/lifecycle')){records=records.filter(r=>r.reference.id!=='internal-identity');return Response.json({state:'Inactive'});}
+    return new Response(null,{status:404});
+  };
+  render(React.createElement(App,{orderReads:{companyId:'c',capabilities:grants,commandTransport:send,async customer(){throw Error();},async sales(){throw Error();}}}));
+  fireEvent.click(screen.getByRole('button',{name:'اطلاعات مشتریان'}));
+  await screen.findByText('CUSTOM-001');assert.equal(screen.queryByText('0123456789'),null);
+  fireEvent.click(screen.getByRole('button',{name:'مشاهده'}));
+  await screen.findByDisplayValue('0123456789');assert.equal(screen.getByLabelText('نشانی').tagName,'TEXTAREA');
+  fireEvent.click(screen.getByRole('button',{name:'بستن'}));
+  fireEvent.click(screen.getByRole('button',{name:'ایجاد مشتری'}));
+  fireEvent.change(screen.getByLabelText('نام مشتری'),{target:{value:'New'}});
+  fireEvent.change(screen.getByLabelText('کد مشتری'),{target:{value:'NEW-01'}});
+  fireEvent.change(screen.getByLabelText('نوع مشتری'),{target:{value:'Company'}});
+  fireEvent.change(screen.getByLabelText('شماره تماس'),{target:{value:'۰٩۱۲'}});
+  fireEvent.change(screen.getByLabelText('شناسه ملی'),{target:{value:'۰۱۲۳۴۵۶۷۸۹'}});
+  assert.equal(screen.getByRole('button',{name:'ذخیره'}).disabled,true);
+  fireEvent.change(screen.getByLabelText('شناسه ملی'),{target:{value:'۰۱۲۳۴۵۶۷۸۹۰'}});
+  fireEvent.click(screen.getByRole('button',{name:'ذخیره'}));
+  await screen.findByText('اطلاعات مشتری ذخیره شد.');
+  const created=calls.find(c=>c[0]==='/candidate/customers'&&c[1]==='POST')[2];assert.equal(created.phone,'0912');assert.equal(created.nationalIdentifier,'01234567890');assert.equal(created.type,'Company');
+  fireEvent.click(screen.getByRole('button',{name:'بستن'}));
+  const existing=within((await screen.findByText('CUSTOM-001')).closest('tr'));
+  fireEvent.click(existing.getByRole('button',{name:'ویرایش'}));
+  await screen.findByDisplayValue('0123456789');assert.equal(screen.getByLabelText('نوع مشتری').disabled,true);
+  fireEvent.change(screen.getByLabelText('کد مشتری'),{target:{value:'CHANGED'}});
+  fireEvent.click(screen.getByRole('button',{name:'ذخیره'}));await screen.findByText('اطلاعات مشتری ذخیره شد.');
+  assert.equal(calls.find(c=>c[1]==='PUT')[2].expectedVersion,'v1');
+  fireEvent.click(screen.getByRole('button',{name:'بستن'}));
+  await screen.findByText('CUSTOM-001');
+  window.confirm=()=>false;fireEvent.click(within(screen.getByText('CUSTOM-001').closest('tr')).getByRole('button',{name:'حذف'}));assert.equal(calls.some(c=>c[0].endsWith('/lifecycle')),false);
+  window.confirm=()=>true;fireEvent.click(within(screen.getByText('CUSTOM-001').closest('tr')).getByRole('button',{name:'حذف'}));await screen.findByText('مشتری غیرفعال شد.');assert.equal(calls.find(c=>c[0].endsWith('/lifecycle'))[2].target,'Inactive');
+});
+
+test('customer order selector displays editable customer code and retains internal relationship identity',async()=>{
+  const send=customerOrderFixture(['create'],async path=>path.startsWith('/candidate/reference/customer-relationships')?Response.json({items:[{reference:ref('CustomerRelationship','stable-id'),party:{type:'Person',id:'party'},state:'Active',displayName:'Customer',code:'VISIBLE-01'}],nextCursor:null}):null);
+  render(React.createElement(App,{orderReads:{async customer(){throw Error();},async sales(){throw Error();},commands:{enabled:()=>true},commandTransport:send}}));journey();
+  await selectReference('مشتری','VISIBLE-01');assert.match(screen.getByRole('button',{name:/^مشتری /}).textContent,/VISIBLE-01/);
 });

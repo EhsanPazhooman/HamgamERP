@@ -126,6 +126,8 @@ Actor نیاز دارد Party/Customer Relationship، Product یا Warehouse ل�
 
 **Functional Behavior**
 - حداقل create/view/maintain برای Product و Warehouse فراهم است.
+- ADR-011: Good create requires a configured catalog UoM; versioned maintenance checks historical quantity compatibility. Customer Order lines resolve UoM from Product, preserving saved units for existing lines and quantity-only maintenance.
+- ADR-010: Good create requires positive IRR SalesUnitPrice; authorized price edit enforces expected Product version. Commercial access is separately authorized.
 - برای Product/Warehouse lifecycle جدید Active/Inactive اختراع نمی‌شود مگر Source دیگر صریحاً تعریف کند.
 - تغییر Master Data نباید historical references را بشکند.
 
@@ -320,6 +322,13 @@ Sales Actor یک Party را به‌عنوان Customer همان Company وارد
 - اگر Relationship قبلی Inactive وجود دارد create duplicate رد می‌شود و reactivation Action جداگانه است.
 - Party و Company تشکیل‌دهنده Relationship قابل جایگزینی نیستند.
 
+**Customer master maintenance (Product Owner authorized, 2026-12-24)**
+- Authorized actors can create a new typed Party reference and its Active Customer Relationship together, and maintain name, code, phone, address and national identifier using the stable relationship identity.
+- Name, code and Person/Company type are required on creation. Name and code are required on update. Existing Party type is derived from its immutable participant reference.
+- Codes are unique within Company, including inactive records, using case-insensitive comparison. Optional phone and national identifier are strings. Persian and Arabic digits are normalized; supplied national identifiers require 10 digits for Person and 11 for Company. Address is optional multiline text.
+- List active customers with pagination and partial case-insensitive name/code search. Detail reads require customer-master authorization. Customer Order selection exposes current active references, names and codes only. Deletion uses existing inactivation, preserving historical records.
+- Implementation evidence: `CustomerMasterDataTests`, `CustomerAndProductReferenceSearchSqlTests`, `MasterReferenceLookupTests` (10 targeted tests passed), and two targeted RTL customer-master/order-selector tests. Migration `20261223220047_AddCustomerMasterData` preserved all four demo relationships and their existing typed Party references, initialized four customer codes from displayed IDs, and left optional data empty. A verified copy-only backup preceded migration; fingerprints for 63 tables matched after excluding only new columns, rowversion tokens and the new migration history record. Live active list/detail and order-reference reads succeeded for all three active demo customers.
+
 **Validation & Business Constraints**
 - Duplicate Party+Company ممنوع.
 - Cross-company mismatch ممنوع.
@@ -500,6 +509,7 @@ Sales Actor درخواست Customer را ثبت می‌کند.
 - Optional initial order lines
 
 **Functional Behavior**
+- ADR-011: production-phase creation UI selects Customer in step one and one or more valid Goods and quantities in step two, then captures optional multiline order notes in step three and displays all selected material and notes for explicit confirmation in step four. Preserve entered values during navigation and on failure or unknown outcome. Reset the submitted form only on confirmed creation or verified recovery. Notes are nullable Unicode creation-time material; existing records and no-notes requests retain their original semantics. (Product Owner authorized, 2026-12-24.) Product supplies the authoritative unit for each new line. The prior Open empty behavior remains available at the domain boundary.
 - Customer Order در Open ایجاد می‌شود و Business Number می‌گیرد.
 - Order می‌تواند در Open بدون line باشد.
 - هر line ایجادشده باید Product معتبر، Quantity مثبت و UoM داشته باشد.
@@ -548,6 +558,7 @@ Sales Actor Open Customer Order را ویرایش می‌کند.
 - Order lines/material request data
 
 **Functional Behavior**
+- ADR-011: resolve Product UoM on adding or replacing a Good; preserve the captured unit for quantity-only changes.
 - Customer Relationship می‌تواند در Open تغییر کند اگر Company scope سازگار باشد.
 - Lines قابل add/edit/delete هستند.
 - Delete آخرین line مجاز است.
@@ -691,12 +702,12 @@ Sales Actor Sales Order بدون Customer Order source ایجاد یا ویرا�
 **Inputs**
 - Customer Relationship
 - Draft lines
-- Optional monetary data
+- Server-captured Product SalesUnitPrice (ADR-010; no client-supplied price)
 
 **Functional Behavior**
 - Draft می‌تواند بدون line یا با commitment data ناقص باشد.
 - Customer Relationship در Direct Draft تا قبل از Commit قابل تغییر است.
-- Price/monetary/currency می‌تواند در Draft incomplete باشد.
+- Each new line MUST capture a valid current Product price and currency. Quantity-only edits retain the captured price; Product replacement captures a new price. Legacy incomplete drafts remain blocked from Commitment pending authorized resolution.
 - وجود Draft به‌خودی‌خود Commitment نیست.
 
 **Validation & Business Constraints**
@@ -741,6 +752,7 @@ Sales Actor از Customer Order Accepted یک Sales Order Draft ایجاد می�
 
 **Functional Behavior**
 - Draft derived به‌صورت atomic با تمام accepted scope و line provenance ایجاد می‌شود.
+- ADR-010 as amended by the Product Owner (2026-12-24): new Acceptance requires authoritative current Good prices, matching reviewed prices, and a non-negative IRR order discount no greater than the exact gross total. Persist the acceptance pricing snapshot with the decision. Derive and Commit the accepted unit prices and discount unchanged. For pre-existing Accepted orders without pricing evidence, new derivation continues the previous current-price capture rule without backfill. Commitment remains explicit.
 - Empty shell بدون mapping مجاز نیست.
 - Customer Relationship derived از source حفظ می‌شود و قابل تغییر ordinary نیست.
 - هیچ Product اضافی خارج از source وارد derived order نمی‌شود.

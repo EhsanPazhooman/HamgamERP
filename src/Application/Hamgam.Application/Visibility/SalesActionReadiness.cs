@@ -64,7 +64,7 @@ internal static class SalesActionReadiness
         var allowed=authorizer is not null && await authorizer.CanCommitAsync(context,ct);var blockers=new List<Blocker>();if(!allowed)return Result(action,type,id,false,false,blockers,now);
         if(order.Commitment is not null)blockers.Add(new("AlreadyCommitted","ReviewSalesOrder",type,id,now));
         if(order.Lines.Count==0)blockers.Add(new("NoSalesLines","AddSalesLine",type,id,now));
-        foreach(var line in order.Lines.Where(x=>x.Price is null))blockers.Add(new("MissingPrice","CompleteLinePrice","SalesOrderLine",line.Id.Value,now));
+        foreach(var line in order.Lines.Where(x=>x.Price is null))blockers.Add(new("MissingPrice","ResolveLegacyDraftPrice","SalesOrderLine",line.Id.Value,now));
         if(order.Lines.Where(x=>x.Price is not null).Select(x=>x.Price!.Currency).Distinct().Count()>1)blockers.Add(new("MixedCurrencies","UseSingleCurrency",type,id,now));
         var unavailable=await References(context,order.Relationship.Value,order.Lines.Select(x=>x.Product.Value),false,relationships,products,blockers,now,ct);
         if(unavailable)blockers.Add(new("OwnerEvidenceUnavailable","RestoreOwnerEvidence",type,id,now));

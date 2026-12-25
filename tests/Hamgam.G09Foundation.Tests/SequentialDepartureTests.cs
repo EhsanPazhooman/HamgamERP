@@ -36,7 +36,7 @@ public class SequentialDepartureTests
     }
     private sealed class Products : IProductStore
     {
-        public ValueTask<Product?> FindAsync(CompanyId c, ProductId id, CancellationToken ct) => ValueTask.FromResult<Product?>(new(id, c, ProductKind.Good));
+        public ValueTask<Product?> FindAsync(CompanyId c, ProductId id, CancellationToken ct) => ValueTask.FromResult<Product?>(new(id, c, ProductKind.Good, salesUnitPrice: new(10,new("IRR"))));
         public ValueTask<bool> TryCreateAsync(Product p, CancellationToken ct) => throw new NotSupportedException();
         public ValueTask<IReadOnlyList<Product>> ListAsync(CompanyId c, ProductId? id, int n, CancellationToken ct) => throw new NotSupportedException();
     }
@@ -119,7 +119,7 @@ public class SequentialDepartureTests
         var auth = new SalesAuth(); var parties = new Parties(); var products = new Products();
         var derived = await new DeriveSalesOrder(new Access(), auth, parties, products, tx).ExecuteAsync(source.Id, new("customer-v1"), "derive", ct);
         Assert.Equal(DerivedOrderCode.Success, derived.Code); Assert.Null(derived.Order!.Commitment);
-        tx.Source = derived.Order.SetPrice(new("sales-line"), new(10, new("IRR")));
+        tx.Source = derived.Order;
         var committed = await new CommitSalesOrder(new Access(), auth, parties, products, auth, tx, TimeProvider.System, tx).ExecuteAsync(new("so"), derived.Version, "commit", ct);
         Assert.Equal(CommitSalesOrderCode.Success, committed.Code); Assert.Equal("sales-v1", committed.Version!.OpaqueValue);
         var planning = new PlanFulfillment(new Access(), new PlanAuth(), new Warehouses(), tx);

@@ -18,10 +18,11 @@ public sealed record CommittedSalesLine(SalesOrderLineId Id, CustomerOrderLineId
     CustomerOrderProductReference Product, Quantity Quantity, MonetaryAmount Price, CommittedProductKind? ProductKind);
 public sealed class SalesCommitment
 {
-    internal SalesCommitment(ActorId actor, DateTimeOffset at, CommittedPartyReference? party, IEnumerable<CommittedSalesLine> lines)
-    { Actor = actor; At = at; Party = party; Lines = Array.AsReadOnly(lines.ToArray()); }
+    internal SalesCommitment(ActorId actor, DateTimeOffset at, CommittedPartyReference? party, IEnumerable<CommittedSalesLine> lines,decimal? discount=null)
+    { Actor = actor; At = at; Party = party; Lines = Array.AsReadOnly(lines.ToArray()); Discount=discount; }
     public ActorId Actor { get; }
     public DateTimeOffset At { get; }
     public CommittedPartyReference? Party { get; }
     public IReadOnlyList<CommittedSalesLine> Lines { get; }
+    public decimal? Discount { get; }
 }

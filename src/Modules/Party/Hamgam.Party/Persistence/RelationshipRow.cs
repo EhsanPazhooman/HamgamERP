@@ -17,7 +17,7 @@ public sealed class RelationshipRow
     {
         ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(company); ArgumentNullException.ThrowIfNull(party);
         _id = InternalIdentityKeyV1.Encode(id.Value); _companyKey = InternalIdentityKeyV1.Encode(company.Value);
-        DisplayName = displayName;
+        DisplayName = displayName; CustomerCode = id.Value;
         (PartyKind, _partyKey) = party switch
         {
             PartyReference.Person p => ((byte)1, InternalIdentityKeyV1.Encode(p.Id.Value)),
@@ -31,6 +31,19 @@ public sealed class RelationshipRow
     public byte[] PartyKey => (byte[])_partyKey.Clone();
     public CustomerRelationshipState State { get; private set; } = CustomerRelationshipState.Active;
     public string? DisplayName { get; private set; }
+    public string CustomerCode { get; private set; } = null!;
+    public string? Phone { get; private set; }
+    public string? Address { get; private set; }
+    public string? NationalIdentifier { get; private set; }
+    public void UpdateMasterData(CustomerMasterData data)
+    {
+        if (PartyKind != data.PartyKind) throw new ArgumentException("Party type cannot change.");
+        DisplayName = data.Name;
+        CustomerCode = data.Code;
+        Phone = data.Phone;
+        Address = data.Address;
+        NationalIdentifier = data.NationalIdentifier;
+    }
     public byte[] Version => (byte[])_version.Clone();
     internal void ChangeState(CustomerRelationshipState next) => State = next;
 }

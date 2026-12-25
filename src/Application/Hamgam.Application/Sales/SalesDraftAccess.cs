@@ -48,15 +48,15 @@ public sealed record SalesOrderPageResult(SalesOrderAccessCode Code, IReadOnlyLi
 public sealed class SalesDraftAccess(IEffectiveContextAccessor? contexts, ISalesDraftAuthorizer? authorizer,
     ISalesDraftMaintenanceTransaction? transaction, ISalesOrderReader? reader, ISalesOrderNumberReader? numberReader = null, ISalesOrderCollectionReader? collectionReader = null)
 {
-    public async ValueTask<SalesOrderAccessResult> SetPriceAsync(SalesOrderId? id, SalesOrderVersion? version, SalesOrderLineId? line, MonetaryAmount? price, CancellationToken ct = default)
-        => await MaintainAsync(id, version, line is null ? null : order => order.SetPrice(line, price), ct);
+    public ValueTask<SalesOrderAccessResult> SetPriceAsync(SalesOrderId? id, SalesOrderVersion? version, SalesOrderLineId? line, MonetaryAmount? price, CancellationToken ct = default)
+        => ValueTask.FromResult(new SalesOrderAccessResult(SalesOrderAccessCode.BusinessPrecondition));
 
     public async ValueTask<SalesOrderAccessResult> ChangeRelationshipAsync(SalesOrderId? id, SalesOrderVersion? version, CustomerRelationshipReference? relationship, CancellationToken ct = default)
         => await MaintainAsync(id, version, relationship is null ? null : order => order.ChangeRelationship(relationship), ct);
 
-    public async ValueTask<SalesOrderAccessResult> PutDirectLineAsync(SalesOrderId? id, SalesOrderVersion? version, SalesOrderLineId? line,
+    public ValueTask<SalesOrderAccessResult> PutDirectLineAsync(SalesOrderId? id, SalesOrderVersion? version, SalesOrderLineId? line,
         CustomerOrderProductReference? product, Quantity? quantity, MonetaryAmount? price, CancellationToken ct = default)
-        => await MaintainAsync(id, version, line is null || product is null || quantity is null ? null : order => order.PutDirectLine(line, product, quantity, price), ct);
+        => ValueTask.FromResult(new SalesOrderAccessResult(SalesOrderAccessCode.BusinessPrecondition));
 
     public async ValueTask<SalesOrderAccessResult> RemoveDirectLineAsync(SalesOrderId? id, SalesOrderVersion? version, SalesOrderLineId? line, CancellationToken ct = default)
         => await MaintainAsync(id, version, line is null ? null : order => order.RemoveDirectLine(line), ct);

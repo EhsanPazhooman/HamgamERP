@@ -9,7 +9,7 @@ using Hamgam.Party.Domain;
 
 namespace Hamgam.Application.Party;
 
-public enum PartyOperation { LookupReference, CreateRelationship, ReadRelationships, InactivateRelationship, ReactivateRelationship, ReadEligibility }
+public enum PartyOperation { LookupReference, CreateRelationship, ReadRelationships, InactivateRelationship, ReactivateRelationship, ReadEligibility, MaintainCustomerMaster }
 public interface IEffectiveContextAccessor { ValueTask<IEffectiveContext?> GetAsync(CancellationToken cancellationToken); }
 public interface IPartyOperationAuthorizer { ValueTask<bool> IsAllowedAsync(IEffectiveContext context, PartyOperation operation, CancellationToken cancellationToken); }
 public enum PartyResultCode { Success, ContextUnavailable, Forbidden, NotFound, Duplicate, IdentityConflict, InvalidQuery }

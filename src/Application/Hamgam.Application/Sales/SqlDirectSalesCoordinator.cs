@@ -50,7 +50,8 @@ public sealed class SqlDirectSalesCoordinator(SalesOrderPersistenceContext db,Sq
         try {
             var company=InternalIdentityKeyV1.Encode(context.Company.Value); var keyBytes=SqlSalesMaterialReplayStore.Encode(context.Actor.Value,key); var hash=SHA256.HashData(keyBytes);
             var payload=JsonSerializer.SerializeToUtf8Bytes(new { id=id.Value,version=version.OpaqueValue,action,relationship=relationship?.Value,lineId=lineId?.Value,line=line is null?null:new { id=line.Id.Value,product=line.Product.Value,amount=line.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=line.Quantity.Uom.Value,price=line.Price?.Amount.ToString("G29",CultureInfo.InvariantCulture),currency=line.Price?.Currency.Value } });
-            var result=await store.MaintainAsync(context.Company,id,version.OpaqueValue,order=>action switch { "put"=>order.PutDirectLine(line!.Id,line.Product,line.Quantity,line.Price),"remove"=>order.RemoveDirectLine(lineId!),"relationship"=>order.ChangeRelationship(relationship!),_=>null },ct,
+            var missingPrice=false;
+            var result=await store.MaintainAsync(context.Company,id,version.OpaqueValue,order=>null,ct,
                 async (tx,token)=> { var prior=await db.MaterialRequests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==company && x.Action==3 && x.KeyHash==hash,token);
                     if(prior is null) return recovery?new SqlSalesDraftResult(SqlSalesDraftStatus.UnknownOutcome):null;
                     if(!prior.KeyBytes.SequenceEqual(keyBytes) || !prior.RequestBytes.SequenceEqual(payload)) return new(SqlSalesDraftStatus.IdempotencyConflict);
@@ -58,8 +59,17 @@ public sealed class SqlDirectSalesCoordinator(SalesOrderPersistenceContext db,Sq
                     if(restored.Company!=context.Company || restored.Id!=id || restored.Source is not null || restored.Commitment is not null || string.IsNullOrWhiteSpace(prior.ResultVersion)) return new(SqlSalesDraftStatus.UnknownOutcome);
                     return new(SqlSalesDraftStatus.Success,restored,prior.ResultVersion,true); },
                 (tx,outcome,token)=> { if(outcome.Order is null || outcome.Version is null) throw new InvalidOperationException("Missing direct draft outcome.");
-                    db.MaterialRequests.Add(new() { Company=company,Action=3,KeyHash=hash,KeyBytes=keyBytes,RequestBytes=payload,Outcome=SqlSalesMaterialReplayStore.CaptureSnapshot(outcome.Order),ResultVersion=outcome.Version,CommittedAt=DateTimeOffset.UtcNow }); return Task.CompletedTask; });
-            return result.Status switch { SqlSalesDraftStatus.Success when result.Order is not null && result.Version is not null=>new("Success",result.Order,new(result.Version),result.Replayed),SqlSalesDraftStatus.NotFound=>new("NotFound"),SqlSalesDraftStatus.Stale=>new("StaleConflict"),SqlSalesDraftStatus.Rejected=>new("BusinessPrecondition"),SqlSalesDraftStatus.InvalidReference=>new("InvalidInput"),SqlSalesDraftStatus.IdempotencyConflict=>new("IdempotencyConflict"),SqlSalesDraftStatus.UnknownOutcome=>new("UnknownOutcome"),_=>new("TechnicalFailure") };
+                    db.MaterialRequests.Add(new() { Company=company,Action=3,KeyHash=hash,KeyBytes=keyBytes,RequestBytes=payload,Outcome=SqlSalesMaterialReplayStore.CaptureSnapshot(outcome.Order),ResultVersion=outcome.Version,CommittedAt=DateTimeOffset.UtcNow }); return Task.CompletedTask; },
+                async (tx,order,token)=> {
+                    if(action=="remove") return order.RemoveDirectLine(lineId!);
+                    if(action=="relationship") return order.ChangeRelationship(relationship!);
+                    if(line!.Price is not null) throw new ArgumentException("Manual price override is retired.");
+                    var existing=order.Lines.SingleOrDefault(x=>x.Id==line.Id && x.Product==line.Product);
+                    var price=existing is null ? await store.ReadSalesPriceAsync(tx,context.Company,line.Product,token) : existing.Price;
+                    if(price is null) { missingPrice=true; return null; }
+                    return order.PutDirectLine(line.Id,line.Product,line.Quantity,price);
+                });
+            return result.Status switch { SqlSalesDraftStatus.Success when result.Order is not null && result.Version is not null=>new("Success",result.Order,new(result.Version),result.Replayed),SqlSalesDraftStatus.NotFound=>new("NotFound"),SqlSalesDraftStatus.Stale=>new("StaleConflict"),SqlSalesDraftStatus.Rejected=>new(missingPrice?"MissingProductPrice":"BusinessPrecondition"),SqlSalesDraftStatus.InvalidReference=>new("InvalidInput"),SqlSalesDraftStatus.IdempotencyConflict=>new("IdempotencyConflict"),SqlSalesDraftStatus.UnknownOutcome=>new("UnknownOutcome"),_=>new("TechnicalFailure") };
         } catch(OperationCanceledException) { throw; } catch(ArgumentException) { return new("InvalidInput"); } catch(Exception) { return new("TechnicalFailure"); }
     }
     public async Task<DirectSalesResult> CreateAsync(CustomerRelationshipReference relationship,DerivedSalesOrderLine[] lines,string key,bool recovery=false,CancellationToken ct=default)
@@ -82,7 +92,13 @@ public sealed class SqlDirectSalesCoordinator(SalesOrderPersistenceContext db,Sq
             }
             if(recovery) return new("UnknownOutcome");
             var id=new SalesOrderId(Guid.NewGuid().ToString("N")); var provisional=SalesOrderDraft.CreateDirect(id,context.Company,new("validation"),relationship);
-            foreach(var line in lines) provisional=provisional.PutDirectLine(line.Id,line.Product,line.Quantity,line.Price);
+            foreach(var line in lines)
+            {
+                if(line.Price is not null) return new("InvalidInput");
+                var price=await store.ReadSalesPriceAsync(sql,context.Company,line.Product,ct);
+                if(price is null) return new("MissingProductPrice");
+                provisional=provisional.PutDirectLine(line.Id,line.Product,line.Quantity,price);
+            }
             if(!await store.ValidateReferencesAsync(sql,provisional,ct)) return new("BusinessPrecondition");
             var number=await issuer.ReserveAsync(sql,context.Company,ct); if(number.EqualityKeyHash is not {Length:32}) throw new InvalidOperationException("Invalid number allocation.");
             var order=SalesOrderDraft.Restore(id,context.Company,number.Number,null,relationship,provisional.Lines); var idBytes=InternalIdentityKeyV1.Encode(id.Value);

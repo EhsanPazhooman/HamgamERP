@@ -29,7 +29,7 @@ test('three chapters, nine ordered subsections, collapse, selection, traversal a
  const buttons=[...nav.querySelectorAll('#help-journey-sections button')];assert.equal(buttons.length,9);
  const source=readFileSync(new URL('../src/CheckpointCommands.tsx',import.meta.url),'utf8');
  const actions=source.match(/const actions:[^=]+=(\[.*\]);/)[1];
-  assert.deepEqual(buttons.map(b=>b.textContent.replace(/^۲.[۱-۹]. /,'')),[...actions.matchAll(/\['[^']+','([^']+)'\]/g)].map(m=>m[1]));
+  assert.deepEqual(buttons.filter(b=>!b.textContent.startsWith('۲.۴.')).map(b=>b.textContent.replace(/^۲.[۱-۹]. /,'')),[...actions.matchAll(/\['[^']+','([^']+)'\]/g)].map(m=>m[1]));
  fireEvent.click(screen.getByRole('button',{name:'بستن زیربخش‌های مسیر سفارش'}));assert.ok(nav.querySelector('ol ol').hidden);
  fireEvent.click(screen.getByRole('button',{name:'نمایش زیربخش‌های مسیر سفارش'}));assert.equal(nav.querySelector('ol ol').hidden,false);
  for(const b of buttons){fireEvent.click(b);assert.equal(screen.getByRole('article').querySelector('h2').textContent,b.textContent);assert.equal(b.getAttribute('aria-current'),'page');}
@@ -39,7 +39,7 @@ test('three chapters, nine ordered subsections, collapse, selection, traversal a
  fireEvent.click(screen.getByRole('button',{name:'۲. مسیر سفارش',exact:true}));assert.match(screen.getByRole('article').textContent,/انتخاب اقدام/);
  fireEvent.change(screen.getByLabelText('جست‌وجو در راهنما'),{target:{value:'قيمت'}});
  const results=screen.getByRole('navigation',{name:'نتایج جست‌وجوی راهنما'});
- const pricing=[...results.querySelectorAll('button')].find(b=>b.textContent.includes('۲.۴.'));assert.ok(pricing);fireEvent.click(pricing);assert.match(screen.getByRole('article').textContent,/ارز معامله/);
+ const pricing=[...results.querySelectorAll('button')].find(b=>b.textContent.includes('۲.۴.'));assert.ok(pricing);fireEvent.click(pricing);assert.match(screen.getByRole('article').textContent,/ریال ایران/);
  fireEvent.change(screen.getByLabelText('جست‌وجو در راهنما'),{target:{value:'واحد اندازه‌گیری'}});
  fireEvent.click(screen.getByRole('navigation',{name:'نتایج جست‌وجوی راهنما'}).querySelector('button'));assert.match(screen.getByRole('article').textContent,/۱۰. واژه‌نامه/);
  fireEvent.change(screen.getByLabelText('جست‌وجو در راهنما'),{target:{value:'گذرواژه'}});assert.match(screen.getByRole('status').textContent,/موضوعی پیدا نشد/);

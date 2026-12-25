@@ -43,7 +43,8 @@ public sealed class SqlMaintenanceReferenceValidatorTests
             .AddLine(new(new("line"),new("product"),new Quantity(1,new("unit"))))
             .Accept(new("actor"),DateTimeOffset.UnixEpoch);
         var draft=SalesOrderDraft.Derive(new("sales"),new("company"),new("number"),source,
-            new Dictionary<CustomerOrderLineId,SalesOrderLineId> { [new("line")]=new("sales-line") });
+            new Dictionary<CustomerOrderLineId,SalesOrderLineId> { [new("line")]=new("sales-line") },
+            new Dictionary<CustomerOrderLineId,MonetaryAmount> { [new("line")]=new(100,new("IRR")) });
         var guard=new SqlSalesDraftReferenceValidator(new SqlCustomerOrderMaintenanceReferenceValidator(null));
         await using var tx=new InvalidTransaction();
         await Assert.ThrowsAsync<InvalidOperationException>(()=>guard.ValidateAsync(tx,SalesMaterialAction.Derive,draft,TestContext.Current.CancellationToken));

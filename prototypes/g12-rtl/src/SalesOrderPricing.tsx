@@ -1,3 +1,4 @@
+import {FinancialTotals} from './AcceptancePricing';
 import {useCallback,useEffect,useState} from 'react';
 import {BusinessQuantity} from './BusinessQuantity';
 import {optionalRead,orderReadErrors,readProductNames} from './CustomerOrderAcceptance';
@@ -11,14 +12,13 @@ type Line=SalesOrderFacts['lines'][number];
 export type SalesReadEvidence={customerName:string|null;sourceNumber:string|null;products:Map<string,string>;relationshipActive:boolean|null};
 type Evidence=SalesReadEvidence;
 type Option={reference:OrderReadRef;displayName:string};
-export type PricingEdit={lineId:string;amount:string;currency:string;clear:boolean};
 const stages={Draft:'پیش‌نویس',Committed:'متعهدشده',Cancelled:'لغوشده',Closed:'بسته‌شده'};
 export const currencyLabel=(currency:string)=>currency==='IRR'?'ریال ایران (IRR)':currency;
 const unit=(code:string)=>code==='EA'?'عدد':<bdi>{code}</bdi>;
-const productName=(line:Line,evidence?:Evidence)=>evidence?.products.get(line.productId) ?? (evidence?'نام کالا در دسترس نیست':'در حال خواندن نام کالا…');
+const productName=(line:Line,evidence?:Evidence)=>evidence?.products.get(line.productId) ?? line.productId;
 
-export function useSalesOrderPricing(send:Send|undefined,companyId:string|undefined,id:string|undefined,revision:number) {
-  const [state,setState]=useState<{id:string;companyId:string;revision:number;result:OrderReadResult<SalesOrderFacts>;evidence?:Evidence}|null>(null);
+export function useSalesOrderPricing(send:Send|undefined,companyId:string|undefined,id:string|undefined,revision:number|string) {
+  const [state,setState]=useState<{id:string;companyId:string;revision:number|string;result:OrderReadResult<SalesOrderFacts>;evidence?:Evidence}|null>(null);
   useEffect(()=>{
     if(!send || !companyId || !id)return;
     const abort=new AbortController();
@@ -65,7 +65,7 @@ export function PricingOrderSelector({send,companyId,canBrowse,order,onSelect,di
         throw new ReferenceLookupError(orderReadErrors[result.code]);
       }
       if(result.value.facts.state!==state)throw new ReferenceLookupError(state==='Draft'
-        ?'قیمت‌گذاری برای سفارش فروش پیش‌نویس در دسترس است.':'برنامه‌ریزی به سفارش فروش متعهدشده نیاز دارد.');
+        ?'ثبت تعهد برای سفارش فروش پیش‌نویس در دسترس است.':'برنامه‌ریزی به سفارش فروش متعهدشده نیاز دارد.');
       return {items:[{reference:result.value.ref,displayName:result.value.facts.businessNumber}],nextCursor:null};
     }
     if(!canBrowse)return {items:[],nextCursor:null};
@@ -102,49 +102,32 @@ export function Money({amount,currency}:{amount:string;currency:string}) {
   return <><BusinessQuantity value={amount}/> <bdi>{currencyLabel(currency)}</bdi></>;
 }
 
-export function PricingLines({order,evidence,selected,onSelect,disabled}:{
-  order:Order;evidence?:Evidence;selected?:string;onSelect?:(line:Line)=>void;disabled?:boolean;
+export function PricingLines({order,evidence}:{
+  order:Order;evidence?:Evidence;
 }) {
   const lines=order.facts.lines.map(line=>({line,price:savedMoney(line.price)}));
   const priced=lines.flatMap(({line,price})=>price?[{line,price}]:[]);
   const currencies=new Set(priced.map(({price})=>price.currency));
-  const subtotal=currencies.size===1 && (onSelect || priced.length===lines.length)
-    ?sumLineAmounts(priced.map(({line,price})=>lineAmount(line.quantity.amount,price.amount))):null;
+  const subtotal=currencies.size===1 && priced.length===lines.length
+    ?(order.facts.orderTotal?.currency===priced[0]?.price.currency ? order.facts.orderTotal.amount : sumLineAmounts(priced.map(({line,price})=>lineAmount(line.quantity.amount,price.amount)))):null;
   return <>
     <p>{priced.length.toLocaleString('fa-IR')} ردیف قیمت‌گذاری شده · {(lines.length-priced.length).toLocaleString('fa-IR')} ردیف بدون قیمت</p>
     {lines.length===0?<p>این سفارش هیچ قلمی ندارد.</p>:<div className="acceptance-lines"><table>
-      <thead><tr><th scope="col">ردیف و کالا</th><th scope="col">مقدار</th><th scope="col">قیمت واحد ثبت‌شده</th><th scope="col">مبلغ ردیف (محاسبه‌شده)</th>{onSelect && <th scope="col">اقدام</th>}</tr></thead>
+      <thead><tr><th scope="col">ردیف و کالا</th><th scope="col">مقدار</th><th scope="col">قیمت واحد ثبت‌شده</th><th scope="col">مبلغ ردیف (محاسبه‌شده)</th></tr></thead>
       <tbody>{lines.map(({line,price},index)=><tr key={line.lineId}>
         <th scope="row">{(index+1).toLocaleString('fa-IR')} · {productName(line,evidence)}</th>
         <td><BusinessQuantity value={line.quantity.amount}/> {unit(line.quantity.uom)}</td>
         <td>{price?<Money {...price}/>:line.price?'قیمت قابل بررسی نیست':'بدون قیمت'}</td>
-        <td>{price?<Money amount={lineAmount(line.quantity.amount,price.amount)} currency={price.currency}/>: '—'}</td>
-        {onSelect && <td>{order.facts.state==='Draft' && <button type="button" aria-pressed={selected===line.lineId}
-          aria-label={`قیمت‌گذاری ردیف ${index+1}، ${productName(line,evidence)}`} disabled={disabled} onClick={()=>onSelect(line)}>{price?'ویرایش قیمت':'ثبت قیمت'}</button>}</td>}
+        <td>{price?<Money amount={line.lineAmount?.currency===price.currency?line.lineAmount.amount:lineAmount(line.quantity.amount,price.amount)} currency={price.currency}/>: '—'}</td>
       </tr>)}</tbody>
     </table></div>}
-    {subtotal!==null && <p>{onSelect?'جمع محاسبه‌شدهٔ ردیف‌های دارای قیمت':'مبلغ کل محاسبه‌شدهٔ سفارش'} <Money amount={subtotal} currency={priced[0].price.currency}/></p>}
+    {order.facts.grossTotal && order.facts.discount && order.facts.netTotal ? <FinancialTotals gross={order.facts.grossTotal.amount} discount={order.facts.discount.amount} net={order.facts.netTotal.amount}/>:subtotal!==null && <p>مبلغ کل محاسبه‌شدهٔ سفارش <Money amount={subtotal} currency={priced[0].price.currency}/></p>}
     {currencies.size>1 && <p>ردیف‌ها ارزهای متفاوتی دارند. شرط ارز واحد هنگام ثبت تعهد فروش بررسی می‌شود.</p>}
   </>;
 }
 
-export function PricingProposal({line,evidence,amount,currency,clear}:{line:Line;evidence?:Evidence;amount:string|null;currency:string;clear:boolean}) {
-  const previous=savedMoney(line.price);
-  return <dl className="order-create-summary">
-    <dt>کالا</dt><dd>{productName(line,evidence)}</dd>
-    <dt>مقدار</dt><dd><BusinessQuantity value={line.quantity.amount}/> {unit(line.quantity.uom)}</dd>
-    <dt>قیمت ثبت‌شده</dt><dd>{previous?<Money {...previous}/>:'بدون قیمت'}</dd>
-    {clear?<><dt>تغییر پیشنهادی</dt><dd>پاک کردن قیمت این ردیف</dd></>:<>
-      <dt>قیمت واحد پیشنهادی</dt><dd>{amount!==null?<BusinessQuantity value={amount}/>:'—'}</dd>
-      <dt>ارز معامله</dt><dd>{currency.trim()?<bdi>{currencyLabel(currency)}</bdi>:'—'}</dd>
-      <dt>مبلغ ردیف، پیش‌نمایش ثبت‌نشده</dt><dd>{amount!==null && currency.trim()?
-        <Money amount={lineAmount(line.quantity.amount,amount)} currency={currency}/>: '—'}</dd>
-    </>}
-  </dl>;
-}
-
 export function SavedPriceResult({amount,currency}:{amount:string|null;currency:string|null}) {
   return <div className="journey-result" role="status">{amount!==null && currency!==null?
-    <><strong>قیمت کالا با موفقیت ثبت شد.</strong><p>قیمت واحد ثبت‌شده <Money amount={amount} currency={currency}/></p></>:
-    <strong>قیمت ردیف پاک شد.</strong>}</div>;
+    <><strong>نتیجهٔ ثبت قبلی قیمت بازیابی شد.</strong><p>قیمت واحد ثبت‌شده <Money amount={amount} currency={currency}/></p></>:
+    <strong>نتیجهٔ پاک کردن قبلی قیمت بازیابی شد.</strong>}</div>;
 }

@@ -10,6 +10,8 @@ GOV-001 controls classification and precedence. Domain Model §8 defines Company
 
 ### D1 — Product minimum and editable fields
 
+2026-12-23: ADR-010 resolves the price attribute and its versioned maintenance for Goods. The historical alternatives below retain their original decision provenance. D5 (Product/UoM reference authority) remains unresolved.
+
 - **Sources:** Domain Model §8; BR-PROD-001/002, BR-SHARED-007/009; BREQ-SHARED-003; FSPEC-SHARED-002/005; FND-02/03; UI-SCR-010 as consumer.
 - **Established:** Product has Company and exactly one Good/Service kind; references and historical meaning must survive master changes. Creation/read/maintenance capability is required, but the specific attribute set is not selected by these clauses.
 - **Not established:** whether Code/SKU, Name, Price or Product UoM exist or are required; validation, normalization, Company uniqueness, editability and historical snapshot treatment. Price is not assumed to be Product master data.

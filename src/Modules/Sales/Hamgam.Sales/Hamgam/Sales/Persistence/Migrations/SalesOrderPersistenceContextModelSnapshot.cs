@@ -334,6 +334,9 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.Property<DateTimeOffset>("At")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<byte[]>("DiscountBits")
+                        .HasColumnType("varbinary(16)");
+
                     b.Property<byte[]>("PartyId")
                         .IsRequired()
                         .HasColumnType("varbinary(258)");
@@ -390,6 +393,9 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.Property<byte[]>("Company")
                         .IsRequired()
                         .HasColumnType("varbinary(258)");
+
+                    b.Property<byte[]>("DiscountBits")
+                        .HasColumnType("varbinary(16)");
 
                     b.Property<string>("Number")
                         .IsRequired()
@@ -621,9 +627,15 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.Property<byte[]>("Id")
                         .HasColumnType("varbinary(258)");
 
+                    b.Property<string>("AcceptedPricing")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<byte[]>("Company")
                         .IsRequired()
                         .HasColumnType("varbinary(258)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<long>("NumberSequence")
                         .HasColumnType("bigint");

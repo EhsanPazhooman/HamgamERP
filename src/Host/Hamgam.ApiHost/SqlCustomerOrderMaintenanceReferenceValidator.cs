@@ -19,17 +19,19 @@ public interface ICustomerOrderUnitReferenceValidator
     Task<bool> ValidateAsync(DbTransaction transaction, CompanyId company, CustomerOrderLine line, CancellationToken ct);
 }
 
-// Narrow Development-only owner-configured tuple, not a UoM catalog or conversion
-// rule. The existing Party/Product validator performs their owner reads separately.
+// Existing approved Development unit reference; the original tuple remains
+// available to validate legacy lines. Configured Goods use Product-owned UoM.
 public sealed class DevelopmentCustomerOrderUnitValidator : ICustomerOrderUnitReferenceValidator
 {
     private readonly CompanyId company;
     private readonly string product,uom;
     private DevelopmentCustomerOrderUnitValidator(CompanyId company,string product,string uom) => (this.company,this.product,this.uom)=(company,product,uom);
 
-    // Exposes only the already-approved tuple; this is not a general unit catalog.
+    // Legacy binding for historical transactions created before Product UoM.
     public string? UnitFor(CompanyId requestedCompany,string requestedProduct) =>
         requestedCompany==company && StringComparer.Ordinal.Equals(product,requestedProduct) ? uom : null;
+
+    public string? CatalogUnit(CompanyId requestedCompany) => requestedCompany == company ? uom : null;
 
     public static bool TryLoad(IConfiguration config,bool development,out DevelopmentCustomerOrderUnitValidator? validator,out string diagnostic)
     {
@@ -96,8 +98,18 @@ public sealed class SqlCustomerOrderMaintenanceReferenceValidator(ICustomerOrder
         return true;
     }
 
+    public async Task<MonetaryAmount?> ReadSalesPriceAsync(DbTransaction transaction, CompanyId company, CustomerOrderProductReference product, CancellationToken ct)
+    {
+        if (transaction.Connection is not SqlConnection connection || transaction.IsolationLevel != IsolationLevel.Serializable)
+            throw new InvalidOperationException("A serializable owner transaction is required.");
+        await using var productDb = new ProductDbContext(new DbContextOptionsBuilder<ProductDbContext>().UseSqlServer(connection).Options);
+        await productDb.Database.UseTransactionAsync(transaction, ct);
+        var found = await new EfProductStore(productDb).FindAsync(company, new ProductId(product.Value), ct);
+        return found is { Kind: ProductKind.Good } && Hamgam.Product.Domain.Product.IsValidSalesPrice(found.SalesUnitPrice) ? found.SalesUnitPrice : null;
+    }
+
     public async Task<bool> ValidateReferencesAsync(DbTransaction transaction, CompanyId company,
-        CustomerRelationshipReference relationshipReference, IReadOnlyList<CustomerOrderLine> lines, CancellationToken ct,bool requireActive=false,bool requireGood=false)
+        CustomerRelationshipReference relationshipReference, IReadOnlyList<CustomerOrderLine> lines, CancellationToken ct,bool requireActive=false,bool requireGood=false,bool requireConfiguredUnit=false)
     {
         ArgumentNullException.ThrowIfNull(transaction); ArgumentNullException.ThrowIfNull(company);
         ArgumentNullException.ThrowIfNull(relationshipReference); ArgumentNullException.ThrowIfNull(lines);
@@ -123,7 +135,11 @@ public sealed class SqlCustomerOrderMaintenanceReferenceValidator(ICustomerOrder
         {
             var product = await products.FindAsync(company, new ProductId(line.Product.Value), ct);
             if (product is null || product.Company != company || product.Id.Value != line.Product.Value || (requireGood && product.Kind!=ProductKind.Good)) return false;
-            if (!await units!.ValidateAsync(transaction, company, line, ct)) return false;
+            if (product.Uom is not null)
+            {
+                if (product.Uom != line.Quantity.Uom) return false;
+            }
+            else if ((requireConfiguredUnit && product.Kind == ProductKind.Good) || !await units!.ValidateAsync(transaction, company, line, ct)) return false;
         }
         return true;
     }

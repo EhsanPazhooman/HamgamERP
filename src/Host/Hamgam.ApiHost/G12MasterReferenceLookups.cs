@@ -1,4 +1,6 @@
 using Hamgam.Application.Foundation;
+using Hamgam.Foundation.Contracts;
+using System.Globalization;
 using Hamgam.Application.Party;
 using Hamgam.Inventory.Contracts;
 using Hamgam.Inventory.Domain;
@@ -15,6 +17,9 @@ public static class G12MasterReferenceLookups
     public static void Map(IEndpointRouteBuilder endpoints)
     {
         endpoints.MapGet("/candidate/reference/products", ProductsAsync);
+        endpoints.MapPost("/candidate/products", CreateProductAsync);
+        endpoints.MapPost("/candidate/products/{id}/sales-price", UpdatePriceAsync);
+        endpoints.MapPost("/candidate/products/{id}/uom", UpdateUomAsync);
         endpoints.MapGet("/candidate/reference/products/{id}", ProductAsync);
         endpoints.MapGet("/candidate/reference/warehouses", WarehousesAsync);
         endpoints.MapGet("/candidate/reference/warehouses/{id}", WarehouseAsync);
@@ -32,7 +37,7 @@ public static class G12MasterReferenceLookups
             var result = await reader.ReadAsync(new ProductId(id), ct);
             if (result.Code == MasterResultCode.NotFound) return Results.NotFound();
             if (result.Code != MasterResultCode.Success || result.Value is not { } product) return Error(result.Code);
-            return Results.Ok(new { reference = new ResourceRef(product.Company.Value, "Product", product.Id.Value), displayName = product.DisplayName });
+            return Results.Ok(await ProductView(http, product, ct));
         }
         catch (OperationCanceledException) { throw; }
         catch (ArgumentException) { return Error(MasterResultCode.InvalidQuery); }
@@ -50,7 +55,9 @@ public static class G12MasterReferenceLookups
                 var reader = new ProductApplicationService(services.GetService<IEffectiveContextAccessor>(), services.GetService<IMasterDataAuthorizer>(), store, new ProductIdGenerator());
                 var result = await reader.PageAsync(limit ?? 25, cursor, ct, q);
                 if (result.Code != MasterResultCode.Success || result.Value is null) return Error(result.Code);
-                return Results.Ok(new { items = result.Value.Items.Select(p => new { reference = new ResourceRef(p.Company.Value, "Product", p.Id.Value), kind = p.Kind.ToString(), displayName = p.DisplayName }), nextCursor = result.Value.NextCursor });
+                var items = new List<object>();
+                foreach (var product in result.Value.Items) items.Add(await ProductView(http,product,ct));
+                return Results.Ok(new { items, nextCursor = result.Value.NextCursor });
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { return Results.StatusCode(503); }
@@ -93,9 +100,76 @@ public static class G12MasterReferenceLookups
             catch (Exception) { return Results.StatusCode(503); }
         }
 
+    public sealed record CreateProductRequest(string? DisplayName, string SalesUnitPrice, string? Uom = null);
+    public sealed record UpdateProductUomRequest(string ExpectedVersion, string Uom);
+    public sealed record UpdateProductPriceRequest(string ExpectedVersion, string SalesUnitPrice);
+
+    private static ProductApplicationService ProductService(HttpContext http) => new(
+        http.RequestServices.GetService<IEffectiveContextAccessor>(), http.RequestServices.GetService<IMasterDataAuthorizer>(),
+        http.RequestServices.GetRequiredService<IProductStore>(), new ProductIdGenerator());
+
+    private static MonetaryAmount? ParsePrice(string? value)
+    {
+        if (value is null || !decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount) || amount <= 0) return null;
+        // Decimal parsing can round excessive precision. Require exact round-trip.
+        var canonical = value.TrimStart('0').TrimEnd('.');
+        if (canonical.Contains('.')) canonical = canonical.TrimEnd('0').TrimEnd('.');
+        if (canonical.StartsWith('.')) canonical = "0" + canonical;
+        return canonical == amount.ToString("0.############################", CultureInfo.InvariantCulture) ? new(amount,new("IRR")) : null;
+    }
+
+    private static async Task<object> ProductView(HttpContext http, Hamgam.Product.Domain.Product product, CancellationToken ct)
+    {
+        var context = await (http.RequestServices.GetService<IEffectiveContextAccessor>()?.GetAsync(ct) ?? ValueTask.FromResult<Hamgam.Application.Security.IEffectiveContext?>(null));
+        var authorizer = http.RequestServices.GetService<IMasterDataAuthorizer>();
+        var commercial = context is not null && context.Company == product.Company && authorizer is not null && await authorizer.IsAllowedAsync(context, MasterOperation.ReadProductPrice, ct);
+        return new { reference = new ResourceRef(product.Company.Value,"Product",product.Id.Value), kind=product.Kind.ToString(), displayName=product.DisplayName, uom=product.Uom?.Value,
+            salesUnitPrice = commercial && product.SalesUnitPrice is { } price ? new { amount = price.Amount.ToString("0.############################", CultureInfo.InvariantCulture), currency = price.Currency.Value } : null,
+            version = commercial ? product.Version : null };
+    }
+    private static async Task<IResult> CreateProductAsync(HttpContext http, CreateProductRequest request, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="no-store";
+        var price=ParsePrice(request.SalesUnitPrice);
+        var unit=await CatalogUnit(http,request.Uom,ct);
+        if(price is null || unit is null) return Error(MasterResultCode.InvalidInput);
+        var result=await ProductService(http).CreateAsync(ProductKind.Good,string.IsNullOrWhiteSpace(request.DisplayName)?null:request.DisplayName.Trim(),price,ct,unit);
+        return result.Value is null ? Error(result.Code) : Results.Ok(await ProductView(http,result.Value,ct));
+    }
+    private static async Task<IResult> UpdatePriceAsync(HttpContext http, string id, UpdateProductPriceRequest request, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="no-store";
+        var price=ParsePrice(request.SalesUnitPrice);
+        if(price is null) return Error(MasterResultCode.InvalidInput);
+        try {
+            var result=await ProductService(http).UpdateSalesPriceAsync(new ProductId(id),request.ExpectedVersion,price,ct);
+            return result.Value is null ? Error(result.Code) : Results.Ok(await ProductView(http,result.Value,ct));
+        } catch(ArgumentException) { return Error(MasterResultCode.InvalidInput); }
+    }
+
+    private static async Task<UomId?> CatalogUnit(HttpContext http,string? requested,CancellationToken ct)
+    {
+        var context = await (http.RequestServices.GetService<IEffectiveContextAccessor>()?.GetAsync(ct) ?? ValueTask.FromResult<Hamgam.Application.Security.IEffectiveContext?>(null));
+        var catalog = http.RequestServices.GetService<ICustomerOrderUnitReferenceValidator>() as DevelopmentCustomerOrderUnitValidator;
+        return context?.Company is not null && requested is not null && catalog?.CatalogUnit(context.Company) == requested ? new UomId(requested) : null;
+    }
+    private static async Task<IResult> UpdateUomAsync(HttpContext http,string id,UpdateProductUomRequest request,CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl="no-store";
+        var unit=await CatalogUnit(http,request.Uom,ct);
+        if(unit is null) return Error(MasterResultCode.InvalidInput);
+        try {
+            var result=await ProductService(http).UpdateUomAsync(new ProductId(id),request.ExpectedVersion,unit,ct);
+            return result.Value is null ? Error(result.Code) : Results.Ok(await ProductView(http,result.Value,ct));
+        } catch(ArgumentException) { return Error(MasterResultCode.InvalidInput); }
+    }
+
     private static IResult Error(MasterResultCode code) => code switch
     {
         MasterResultCode.Forbidden => Results.StatusCode(403),
+        MasterResultCode.NotFound => Results.NotFound(),
+        MasterResultCode.StaleConflict => Results.Conflict(new { code = "StaleConflict" }),
+        MasterResultCode.InvalidInput => Results.BadRequest(new { code = "InvalidInput" }),
         MasterResultCode.InvalidQuery => Results.BadRequest(new { code = "InvalidQuery" }),
         _ => Results.StatusCode(503)
     };

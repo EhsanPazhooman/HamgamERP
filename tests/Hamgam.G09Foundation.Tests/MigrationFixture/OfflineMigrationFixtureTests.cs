@@ -49,6 +49,17 @@ public sealed class OfflineMigrationFixtureTests
     }
 
     [Fact]
+    public void Product_price_upgrade_keeps_existing_products_unconfigured()
+    {
+        var fixture = OfflineMigrationFixture.Create(Server, TestDatabase, ApplicationDatabase, Server, TestDatabase);
+        var script = fixture.GenerateScript(MigrationModule.Product);
+        Assert.Contains("ALTER TABLE [product].[Products] ADD [SalesUnitPriceBits] binary(16) NULL", script);
+        Assert.Contains("ALTER TABLE [product].[Products] ADD [Version] rowversion NOT NULL", script);
+        Assert.DoesNotContain("UPDATE [product].[Products]", script);
+        Assert.DoesNotContain("DELETE FROM [product].[Products]", script);
+    }
+
+    [Fact]
     public void Unknown_module_is_rejected()
     {
         var fixture = OfflineMigrationFixture.Create(Server, TestDatabase, ApplicationDatabase, Server, TestDatabase);

@@ -22,6 +22,8 @@ public sealed class MasterReferenceLookupTests
     { public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(new Context(new("actor"), new("company"))); }
     private sealed class Auth(bool allow) : IMasterDataAuthorizer
     { public ValueTask<bool> IsAllowedAsync(IEffectiveContext context, MasterOperation operation, CancellationToken ct) => ValueTask.FromResult(allow); }
+    private sealed class ReferenceOnly : IMasterDataAuthorizer
+    { public ValueTask<bool> IsAllowedAsync(IEffectiveContext context, MasterOperation operation, CancellationToken ct) => ValueTask.FromResult(operation==MasterOperation.ReadProduct); }
     private sealed class Products : IProductStore
     {
         public int Reads;
@@ -30,7 +32,7 @@ public sealed class MasterReferenceLookupTests
         {
             Reads++;
             Assert.Equal("company",company.Value);
-            return ValueTask.FromResult<ProductEntity?>(new(id,id.Value=="foreign"?new("another-company"):company,ProductKind.Good,"نام کالا"));
+            return ValueTask.FromResult<ProductEntity?>(new(id,id.Value=="foreign"?new("another-company"):company,ProductKind.Good,"نام کالا",new(125.5m,new("IRR")),"version",new("EA")));
         }
         public ValueTask<IReadOnlyList<ProductEntity>> ListAsync(CompanyId company, ProductId? after, int limit, CancellationToken ct)
         { Reads++; Assert.Equal("company", company.Value); return ValueTask.FromResult<IReadOnlyList<ProductEntity>>([new(new("p"),company,ProductKind.Good)]); }
@@ -141,6 +143,20 @@ public sealed class MasterReferenceLookupTests
         Assert.Equal("نام کالا",document.RootElement.GetProperty("displayName").GetString());
         var foreign=await G12MasterReferenceLookups.ProductAsync(http,"foreign",ct);
         Assert.Equal(404,((IStatusCodeHttpResult)foreign).StatusCode);
+    }
+
+    [Fact] public async Task Reference_read_does_not_grant_commercial_price_visibility()
+    {
+        var products=new Products();var warehouses=new Warehouses();var ct=TestContext.Current.CancellationToken;
+        var reference=await G12MasterReferenceLookups.ProductAsync(Request(products,warehouses,new ReferenceOnly()),"p",ct);
+        using var safe=JsonDocument.Parse(JsonSerializer.Serialize(((IValueHttpResult)reference).Value));
+        Assert.Equal("EA",safe.RootElement.GetProperty("uom").GetString());
+        Assert.Equal(JsonValueKind.Null,safe.RootElement.GetProperty("salesUnitPrice").ValueKind);
+        Assert.Equal(JsonValueKind.Null,safe.RootElement.GetProperty("version").ValueKind);
+        var commercial=await G12MasterReferenceLookups.ProductAsync(Request(products,warehouses,new Auth(true)),"p",ct);
+        using var full=JsonDocument.Parse(JsonSerializer.Serialize(((IValueHttpResult)commercial).Value));
+        Assert.Equal("125.5",full.RootElement.GetProperty("salesUnitPrice").GetProperty("amount").GetString());
+        Assert.Equal("IRR",full.RootElement.GetProperty("salesUnitPrice").GetProperty("currency").GetString());
     }
 
     [Fact] public async Task Warehouse_name_search_and_detail_preserve_owner_authorization_and_pagination()

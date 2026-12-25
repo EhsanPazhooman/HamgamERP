@@ -389,3 +389,8 @@ Procurement، Manufacturing، Accounting/Finance effects، Multi-company Instanc
 - **WP-09 / Workflow, Config, Visibility, Cross-domain:** `FSPEC-WF-001`, `FSPEC-WF-002`, `FSPEC-WF-003`, `FSPEC-CFG-001`, `FSPEC-CFG-002`, `FSPEC-CFG-003`, `FSPEC-VIS-001`, `FSPEC-VIS-002`, `FSPEC-VIS-003`, `FSPEC-VIS-004`, `FSPEC-VIS-005`, `FSPEC-XDOM-001`, `FSPEC-XDOM-002`, `FSPEC-XDOM-003`.
 
 **Important:** Cross-domain FSPECها از اولین applicable Work Item به‌صورت Guard اجرا می‌شوند؛ WP-09 فقط محل Closure/Verification جامع آنهاست و نباید به معنی تعویق اعمال Invariant تا آخر توسعه باشد.
+
+
+### ADR-010 release-scope revision (2026-12-23)
+
+WP-02 and WP-04 now require Product-owned Good unit price, automatic transactional capture for Sales lines, and retirement of manual Sales Order price mutation. The affected baseline clauses and verification are linked in the Traceability Matrix. Existing operational history is preserved; persistent deployment requires explicit migration and price configuration authorization.

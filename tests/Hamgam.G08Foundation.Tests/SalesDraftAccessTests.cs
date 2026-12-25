@@ -31,14 +31,14 @@ public class SalesDraftAccessTests
     [Fact] public async Task Direct_maintenance_uses_owner_version_and_rejects_derived_scope_edits()
     {
         var (source, derived)=Make();
-        var direct=SalesOrderDraft.CreateDirect(new("so"),new("c"),new("number"),new("rel"));
+        var direct=SalesOrderDraft.CreateDirect(new("so"),new("c"),new("number"),new("rel")).PutDirectLine(new("x"),new("p"),new(2,new("kg")),new(3,new("IRR")));
         var store=new Store(source,direct) { Version="v1", AdvanceVersion=true };
         var service=new SalesDraftAccess(new Access(),new Auth(true),store,store);
         var ct=TestContext.Current.CancellationToken;
         var added=await service.PutDirectLineAsync(direct.Id,new("v1"),new("x"),new("p"),new(2,new("kg")),null,ct);
-        Assert.Equal(SalesOrderAccessCode.Success,added.Code); Assert.Null(Assert.Single(added.Order!.Lines).SourceLineId);
-        Assert.Equal(SalesOrderAccessCode.StaleConflict,(await service.RemoveDirectLineAsync(direct.Id,new("v1"),new("x"),ct)).Code);
-        var changed=await service.ChangeRelationshipAsync(direct.Id,added.Version,new("other"),ct);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition,added.Code); Assert.Null(Assert.Single(store.Order.Lines).SourceLineId);
+        Assert.Equal(SalesOrderAccessCode.StaleConflict,(await service.RemoveDirectLineAsync(direct.Id,new("old"),new("x"),ct)).Code);
+        var changed=await service.ChangeRelationshipAsync(direct.Id,new("v1"),new("other"),ct);
         Assert.Equal("other",changed.Order!.Relationship.Value);
         Assert.Empty((await service.RemoveDirectLineAsync(direct.Id,changed.Version,new("x"),ct)).Order!.Lines);
         store.Order=derived;
@@ -48,10 +48,10 @@ public class SalesDraftAccessTests
     [Fact] public async Task Maintenance_and_read_are_scoped_and_versioned()
     {
         var (source, draft) = Make(); var store = new Store(source, draft); var service = new SalesDraftAccess(new Access(), new Auth(true), store, store); var ct = TestContext.Current.CancellationToken;
-        Assert.Equal(SalesOrderAccessCode.StaleConflict, (await service.SetPriceAsync(new("so"), new("old"), new("x"), new(3, new("IRR")), ct)).Code);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, (await service.SetPriceAsync(new("so"), new("old"), new("x"), new(3, new("IRR")), ct)).Code);
         var updated = await service.SetPriceAsync(new("so"), new("v"), new("x"), new(3, new("IRR")), ct);
-        Assert.Equal(SalesOrderAccessCode.Success, updated.Code); Assert.Equal(source.Lines[0].Id, updated.Order!.Lines[0].SourceLineId);
-        Assert.Equal(3, (await service.ReadAsync(new("so"), ct)).Order!.Lines[0].Price!.Amount);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, updated.Code); Assert.Equal(source.Lines[0].Id, store.Order.Lines[0].SourceLineId);
+        Assert.Null((await service.ReadAsync(new("so"), ct)).Order!.Lines[0].Price);
         Assert.Equal(SalesOrderAccessCode.NotFound, (await service.ReadAsync(new("other"), ct)).Code);
         Assert.Equal(SalesOrderAccessCode.Unauthorized, (await new SalesDraftAccess(new Access(), new Auth(false), store, store).ReadAsync(new("so"), ct)).Code);
     }
@@ -69,9 +69,9 @@ public class SalesDraftAccessTests
     {
         var (source, draft) = Make(); var store = new Store(source, draft) { Clone = true }; var ct = TestContext.Current.CancellationToken;
         var service = new SalesDraftAccess(new Access(), new Auth(true), store, store);
-        Assert.Equal(SalesOrderAccessCode.Success, (await service.SetPriceAsync(new("so"), new("v"), new("x"), new(3, new("IRR")), ct)).Code);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, (await service.SetPriceAsync(new("so"), new("v"), new("x"), new(3, new("IRR")), ct)).Code);
         store.Corrupt = true;
-        Assert.Equal(SalesOrderAccessCode.UnknownOutcome, (await service.SetPriceAsync(new("so"), new("v"), new("x"), new(3, new("IRR")), ct)).Code);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, (await service.SetPriceAsync(new("so"), new("v"), new("x"), new(3, new("IRR")), ct)).Code);
     }    [Fact] public async Task Reverse_trace_requires_consistent_authoritative_ownership()
     {
         var (source, draft) = Make(); var store = new Store(source, draft); var ct = TestContext.Current.CancellationToken;
@@ -85,13 +85,13 @@ public class SalesDraftAccessTests
         Assert.Equal(SalesOrderAccessCode.TechnicalFailure, (await new ReadSalesProgress(new Access(), new Auth(true), null, store).BySalesOrderAsync(new("so"), ct)).Code);
         Assert.Equal(SalesOrderAccessCode.Unauthorized, (await new ReadSalesProgress(new Access(), new Auth(false), store, store).BySalesOrderAsync(new("so"), ct)).Code);
     }
-    [Fact] public async Task Pricing_can_be_cleared_and_commitment_cannot_be_edited()
+    [Fact] public async Task Manual_pricing_is_retired_and_commitment_cannot_be_edited()
     {
         var (source, draft) = Make(); var store = new Store(source, draft); var ct = TestContext.Current.CancellationToken;
         var service = new SalesDraftAccess(new Access(), new Auth(true), store, store);
         var empty = await service.SetPriceAsync(new("so"), new("v"), new("x"), null, ct);
-        Assert.Equal(SalesOrderAccessCode.Success, empty.Code); Assert.Null(empty.Order!.Commitment); Assert.Null(empty.Order.Lines[0].Price);
-        Assert.Equal(SalesOrderAccessCode.TechnicalFailure, (await new SalesDraftAccess(new Access(), new Auth(true), null, store).SetPriceAsync(new("so"), new("v"), new("x"), null, ct)).Code);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, empty.Code); Assert.Null(store.Order.Commitment); Assert.Null(store.Order.Lines[0].Price);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, (await new SalesDraftAccess(new Access(), new Auth(true), null, store).SetPriceAsync(new("so"), new("v"), new("x"), null, ct)).Code);
         store.Order = draft.SetPrice(new("x"), new(4, new("IRR"))).Commit(new("actor"), DateTimeOffset.UnixEpoch, new(new("c"), new("rel"), true, true, new[] { new CustomerOrderProductReference("p") }, new(CommittedPartyKind.Person, "person"), new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [new("p")] = CommittedProductKind.Good }));
         Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, (await service.SetPriceAsync(new("so"), new("v"), new("x"), null, ct)).Code);
         var read = await service.ReadAsync(new("so"), ct); Assert.Equal("person", read.Order!.Commitment!.Party!.Id); Assert.Equal("v", read.Version!.OpaqueValue);
@@ -115,11 +115,11 @@ public class SalesDraftAccessTests
         var service = new SalesDraftAccess(new Access(), new Auth(true), store, store);
         var read = await service.ReadAsync(draft.Id, ct); Assert.Equal("v1", read.Version!.OpaqueValue);
         var edit = await service.SetPriceAsync(draft.Id, read.Version, new("x"), new(5, new("IRR")), ct);
-        Assert.Equal(SalesOrderAccessCode.Success, edit.Code); Assert.Equal("v2", edit.Version!.OpaqueValue);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, edit.Code); Assert.Equal("v1", store.Version);
         var stale = await service.SetPriceAsync(draft.Id, read.Version, new("x"), null, ct);
-        Assert.Equal(SalesOrderAccessCode.StaleConflict, stale.Code); Assert.Null(stale.Version);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, stale.Code); Assert.Null(stale.Version);
         var next = await service.SetPriceAsync(draft.Id, edit.Version, new("x"), new(7, new("IRR")), ct);
-        Assert.Equal(SalesOrderAccessCode.Success, next.Code); Assert.Equal("v3", next.Version!.OpaqueValue);
+        Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, next.Code); Assert.Equal("v1", store.Version);
     }    [Fact] public async Task Typed_business_number_read_uses_owner_binding_and_preserves_version()
     {
         var (source, draft) = Make(); var store = new Store(source, draft); var ct = TestContext.Current.CancellationToken;
@@ -133,5 +133,5 @@ public class SalesDraftAccessTests
         var (source, draft) = Make(); var store = new Store(source, draft) { Version = "" }; var ct = TestContext.Current.CancellationToken;
         var service = new SalesDraftAccess(new Access(), new Auth(true), store, store);
         var read = await service.ReadAsync(draft.Id, ct); Assert.Equal(SalesOrderAccessCode.TechnicalFailure, read.Code); Assert.Null(read.Version);
-        var edit = await service.SetPriceAsync(draft.Id, new(""), new("x"), null, ct); Assert.Equal(SalesOrderAccessCode.InvalidInput, edit.Code);
+        var edit = await service.SetPriceAsync(draft.Id, new(""), new("x"), null, ct); Assert.Equal(SalesOrderAccessCode.BusinessPrecondition, edit.Code);
     }}

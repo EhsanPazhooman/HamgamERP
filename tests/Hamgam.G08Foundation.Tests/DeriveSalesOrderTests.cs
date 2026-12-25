@@ -32,9 +32,9 @@ public class DeriveSalesOrderTests
         public ValueTask<IReadOnlyList<CustomerRelationship>> ListAsync(CompanyId c, CustomerRelationshipState? s, int l, CancellationToken ct) => throw new NotSupportedException();
         public ValueTask<CreateRelationshipStoreResult> TryCreateAsync(CustomerRelationship r, CancellationToken ct) => throw new NotSupportedException();
     }
-    private sealed class Products : IProductStore
+    private sealed class Products(bool configured = true) : IProductStore
     {
-        public ValueTask<Product?> FindAsync(CompanyId c, ProductId id, CancellationToken ct) => ValueTask.FromResult<Product?>(new(id, c, ProductKind.Good));
+        public ValueTask<Product?> FindAsync(CompanyId c, ProductId id, CancellationToken ct) => ValueTask.FromResult<Product?>(new(id, c, ProductKind.Good, salesUnitPrice: configured ? new(id.Value == "p" ? 10 : 25, new("IRR")) : null));
         public ValueTask<bool> TryCreateAsync(Product p, CancellationToken ct) => throw new NotSupportedException();
         public ValueTask<IReadOnlyList<Product>> ListAsync(CompanyId c, ProductId? id, int n, CancellationToken ct) => throw new NotSupportedException();
     }
@@ -52,7 +52,7 @@ public class DeriveSalesOrderTests
             Calls++;
             var map = order.Lines.ToDictionary(x => x.Id, x => new SalesOrderLineId("so-" + x.Id.Value));
             var result = await decide(order, new(new("so"), new("number"), map), ct);
-            if (result.Code == DerivedOrderCode.Success && (Clone || Corrupt)) { var a = new DerivedOrderAllocation(new("so"), new(Corrupt ? "different" : "number"), map); result = result with { Order = SalesOrderDraft.Derive(a.Id, company, a.Number, order, a.LineIds) }; }
+            if (result.Code == DerivedOrderCode.Success && (Clone || Corrupt)) { var a = new DerivedOrderAllocation(new("so"), new(Corrupt ? "different" : "number"), map); result = result with { Order = SalesOrderDraft.Derive(a.Id, company, a.Number, order, a.LineIds, result.Order!.Lines.ToDictionary(x => x.SourceLineId!, x => x.Price!)) }; }
             if (result.Code == DerivedOrderCode.Success) result = result with { Version = MissingVersion ? null : new(BlankVersion ? "" : "so-created") };
             if (result.Code == DerivedOrderCode.Success) { recorded = result; recordedKey = key; request = (company, actor, source, version); }
             return result;
@@ -62,7 +62,7 @@ public class DeriveSalesOrderTests
     {
         var o = new CustomerOrder(new("co"), new("company"), new("rel"), new("n"))
             .AddLine(new(new("a"), new("p"), new(1, new("kg"))))
-            .AddLine(new(new("b"), new("p"), new(2, new("kg"))));
+            .AddLine(new(new("b"), new("p2"), new(2, new("kg"))));
         return accepted ? o.Accept(new("actor"), DateTimeOffset.UnixEpoch) : o;
     }
     private static DeriveSalesOrder Service(IDerivedOrderTransaction? t) => new(new Access(), new Auth(), new Parties(), new Products(), t);
@@ -74,8 +74,20 @@ public class DeriveSalesOrderTests
         Assert.Equal(DerivedOrderCode.Success, first.Code); Assert.Equal(2, first.Order!.Lines.Count);
         Assert.NotEqual(first.Order.Lines[0].SourceLineId, first.Order.Lines[1].SourceLineId);
         Assert.Equal("so-created", first.Version!.OpaqueValue); Assert.Equal(first.Version, replay.Version); Assert.NotEqual("v1", first.Version.OpaqueValue);
+        Assert.Equal(new[] {10m,25m}, first.Order.Lines.Select(x=>x.Price!.Amount));
+        Assert.Equal(60m, first.Order.Lines.Sum(x=>x.Quantity.Amount*x.Price!.Amount));
+        Assert.Equal("10", SalesOrderAmounts.Line(first.Order.Lines[0])!.Amount);
+        Assert.Equal("60", SalesOrderAmounts.Total(first.Order.Lines)!.Amount);
         Assert.Null(first.Order.Commitment); Assert.True(replay.Replayed); Assert.Same(first.Order, replay.Order); Assert.Equal(1, tx.Calls);
         Assert.Equal(DerivedOrderCode.DuplicateSource, (await service.ExecuteAsync(new("co"), new("v1"), "other", TestContext.Current.CancellationToken)).Code);
+    }
+    [Fact] public async Task Missing_product_price_rejects_complete_derivation()
+    {
+        var tx = new Transaction(Order());
+        var service = new DeriveSalesOrder(new Access(), new Auth(), new Parties(), new Products(false), tx);
+        var result = await service.ExecuteAsync(new("co"), new("v1"), "key", TestContext.Current.CancellationToken);
+        Assert.Equal(DerivedOrderCode.MissingProductPrice, result.Code);
+        Assert.Null(result.Order);
     }
     [Fact] public async Task Rejects_open_stale_and_unbound_transactions()
     {

@@ -1139,7 +1139,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PriceRequest"
+                "$ref": "#/components/schemas/SalesDraftMaintenanceRequest"
               }
             }
           }
@@ -2840,6 +2840,7 @@
               "Unauthorized",
               "NotFound",
               "BusinessPrecondition",
+              "MissingProductPrice",
               "BusinessRuleViolation",
               "StaleConflict",
               "IdempotencyConflict",
@@ -2885,7 +2886,7 @@
         "properties": {
           "amount": {
             "type": "string",
-            "description": "Exact decimal string; pricing rules remain owner-defined."
+            "description": "Exact decimal string; captured from Product on Sales Order line creation; historical amounts retain their original currency."
           },
           "currency": {
             "type": "string",
@@ -2918,6 +2919,9 @@
             "$ref": "#/components/schemas/Quantity"
           },
           "price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "lineAmount": {
             "$ref": "#/components/schemas/Money"
           }
         }
@@ -3062,6 +3066,9 @@
             "items": {
               "$ref": "#/components/schemas/SalesOrderLine"
             }
+          },
+          "orderTotal": {
+            "$ref": "#/components/schemas/Money"
           },
           "commitment": {
             "$ref": "#/components/schemas/SalesCommitmentSnapshot"
@@ -3456,27 +3463,14 @@
           }
         }
       },
-      "PriceRequest": {
+      "SalesDraftMaintenanceRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "lineId",
-          "amount",
-          "currency"
-        ],
+        "required": ["lineId", "productId", "quantity"],
         "properties": {
-          "lineId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "amount": {
-            "type": "string",
-            "minLength": 1
-          },
-          "currency": {
-            "type": "string",
-            "minLength": 1
-          }
+          "lineId": {"type": "string", "minLength": 1},
+          "productId": {"type": "string", "minLength": 1},
+          "quantity": {"$ref": "#/components/schemas/Quantity"}
         }
       },
       "PlanRequest": {

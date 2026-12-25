@@ -29,4 +29,10 @@ public interface IAtomicCustomerOrderCreator
     Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId orderId,
         CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
         Func<CancellationToken, Task<bool>> validateOwnerReferences, CancellationToken ct = default);
+    Task<AtomicOrderCreateResult> CreateAsync(CompanyId company, CustomerOrderId orderId,
+        CustomerRelationshipReference relationship, IReadOnlyList<CustomerOrderLine> lines, string key,
+        Func<CancellationToken, Task<bool>> validateOwnerReferences, CancellationToken ct, string? notes)
+        => CustomerOrder.NormalizeNotes(notes) is null
+            ? CreateAsync(company, orderId, relationship, lines, key, validateOwnerReferences, ct)
+            : throw new NotSupportedException("This order creator cannot store notes.");
 }

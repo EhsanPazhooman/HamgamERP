@@ -1,3 +1,4 @@
+import {FinancialTotals,validQuote,type PricingQuote,type AcceptedPricing} from './AcceptancePricing';
 import {useCallback,useEffect,useState} from 'react';
 import {ActionReadiness,type ActionReadinessView} from './ActionReadiness';
 import {BusinessQuantity} from './BusinessQuantity';
@@ -17,9 +18,10 @@ type Evidence={
   approval:Approval|null;
   derivation:DerivationLink|null;
   stale:boolean;
+  quote:PricingQuote|null;
 };
 type ReadState={id:string;companyId:string;revision:number;result:OrderReadResult<CustomerOrderFacts>;evidence?:Evidence};
-type AcceptedResult={id:string;number:string;version:string;acceptance:{actorId:string;occurredAt:string}};
+type AcceptedResult={id:string;number:string;version:string;acceptance:{actorId:string;occurredAt:string};pricing?:AcceptedPricing|null};
 const stateLabels={Open:'باز',Accepted:'پذیرفته‌شده',Rejected:'ردشده'};
 const approvalLabels:Record<string,string>={NotRequired:'پیش‌نیاز تأیید تعریف نشده است',Satisfied:'تأیید برقرار است',
   Missing:'تأیید ثبت نشده است',Rejected:'تأیید رد شده است',Revoked:'تأیید لغو شده است',ContextStale:'تأیید مربوط به اطلاعات قبلی است',Unavailable:'وضعیت تأیید قابل بررسی نیست'};
@@ -51,12 +53,13 @@ async function readEvidence(send:Send,order:OrderView<CustomerOrderFacts>,signal
   const orderPath=encodeURIComponent(id);
   const relationship=order.facts.relationship.id;
   const checkAcceptance=mode==='accept' && order.facts.state==='Open';
-  const [party,visibility,workflow,link,products]=await Promise.all([
+  const [party,visibility,workflow,link,products,pricing]=await Promise.all([
     optionalRead(send,`/candidate/checkpoint/relationships/${encodeURIComponent(relationship)}/lifecycle`,signal),
     checkAcceptance?optionalRead(send,`/candidate/visibility/customer-orders/${orderPath}/acceptance-readiness`,signal):null,
     checkAcceptance?optionalRead(send,`/candidate/workflow/applicability/SAL-04/${orderPath}`,signal):null,
     mode==='derive' && order.facts.state==='Accepted'?optionalRead(send,`/candidate/customer-orders/${orderPath}/derived-sales-order`,signal):null,
-    readProductNames(send,companyId,order.facts.lines.map(line=>line.productId),signal)
+    readProductNames(send,companyId,order.facts.lines.map(line=>line.productId),signal),
+    checkAcceptance?optionalRead(send,`/candidate/checkpoint/customer-orders/${orderPath}/pricing`,signal):null
   ]);
   const matchingParty=party?.relationship?.companyId===companyId && party.relationship.id===relationship;
   const view=visibility?.readiness;
@@ -71,7 +74,7 @@ async function readEvidence(send:Send,order:OrderView<CustomerOrderFacts>,signal
     (link.salesOrder===null || (link.exists && typeof link.salesOrder?.id==='string' && !!link.salesOrder.id &&
       typeof link.salesOrder.number==='string' && !!link.salesOrder.number.trim()));
   return {
-    products,customerName:matchingParty && typeof party.displayName==='string'?party.displayName.trim() || null:null,
+    quote:validQuote(pricing,order),products,customerName:matchingParty && typeof party.displayName==='string'?party.displayName.trim() || null:null,
     relationshipActive:matchingParty && ['Active','Inactive'].includes(party.relationship.state) && typeof party.acceptOrder==='boolean'?party.acceptOrder:null,
     readiness:matchedReadiness && visibility.version===order.version?view:null,
     approval:matchedApproval && approval.version===order.version?approval:null,
@@ -151,20 +154,25 @@ export function CustomerAcceptanceSelector({send,companyId,canBrowse,order,onSel
 }
 
 export function CustomerAcceptanceSummary({order,evidence}:{order:OrderView<CustomerOrderFacts>;evidence?:Evidence}){
+  const prices=evidence?.quote?.lines ?? order.facts.pricing?.lines;
+  const showPricing=order.facts.state==='Open' || !!order.facts.pricing;
   return <>
     <dl className="order-create-summary">
       <dt>شمارهٔ سفارش</dt><dd><bdi>{order.facts.businessNumber}</bdi></dd>
       <dt>مشتری</dt><dd>{evidence?evidence.customerName ?? 'نام مشتری در دسترس نیست':'در حال خواندن نام مشتری…'}</dd>
       <dt>وضعیت سفارش</dt><dd>{stateLabels[order.facts.state]}</dd>
+      <dt>توضیحات</dt><dd className="order-notes">{order.facts.notes ?? "—"}</dd>
     </dl>
     {order.facts.lines.length===0?<p>سفارش هیچ قلمی ندارد.</p>:<div className="acceptance-lines"><table>
-      <thead><tr><th scope="col">کالا</th><th scope="col">مقدار</th><th scope="col">واحد اندازه‌گیری</th></tr></thead>
+      <thead><tr><th scope="col">کالا</th><th scope="col">مقدار</th><th scope="col">واحد اندازه‌گیری</th>{showPricing && <><th>قیمت فروش واحد (ریال)</th><th>مبلغ ردیف (ریال)</th></>}</tr></thead>
       <tbody>{order.facts.lines.map(line=><tr key={line.lineId}>
-        <td>{evidence?evidence.products.get(line.productId) ?? 'نام کالا در دسترس نیست':'در حال خواندن نام کالا…'}</td>
+        <td>{evidence?evidence.quote?.lines.find(l=>l.lineId===line.lineId)?.productName ?? evidence.products.get(line.productId) ?? 'نام کالا در دسترس نیست':'در حال خواندن نام کالا…'}</td>
         <td><BusinessQuantity value={line.quantity.amount}/></td>
         <td>{line.quantity.uom==='EA'?'عدد':<bdi>{line.quantity.uom}</bdi>}</td>
+        {showPricing && <><td><bdi>{prices?.find(p=>p.lineId===line.lineId)?.unitPrice ?? '—'}</bdi></td><td><bdi>{prices?.find(p=>p.lineId===line.lineId)?.lineAmount ?? '—'}</bdi></td></>}
       </tr>)}</tbody>
     </table></div>}
+    {order.facts.pricing && <FinancialTotals gross={order.facts.pricing.grossTotal} discount={order.facts.pricing.discount} net={order.facts.pricing.netTotal}/>}
   </>;
 }
 
@@ -196,7 +204,7 @@ export function readAcceptedResult(value:Record<string,unknown>,target:string,ac
   const acceptance=value.acceptance as AcceptedResult['acceptance']|undefined;
   if(value.id!==target || typeof value.number!=='string' || !value.number.trim() || typeof value.version!=='string' || !value.version.trim() ||
     acceptance?.actorId!==actor || typeof acceptance.occurredAt!=='string' || !Number.isFinite(Date.parse(acceptance.occurredAt)))return null;
-  return {id:target,number:value.number,version:value.version,acceptance};
+  return {id:target,number:value.number,version:value.version,acceptance,pricing:value.pricing as AcceptedPricing|null|undefined};
 }
 
 export function CustomerAcceptanceResult({value}:{value:AcceptedResult}){
@@ -208,5 +216,6 @@ export function CustomerAcceptanceResult({value}:{value:AcceptedResult}){
       <dt>ثبت‌کنندهٔ پذیرش</dt><dd><bdi>{value.acceptance.actorId}</bdi></dd>
       <dt>زمان پذیرش</dt><dd><BusinessTime value={value.acceptance.occurredAt}/></dd>
     </dl>
+    {value.pricing && <FinancialTotals gross={value.pricing.grossTotal} discount={value.pricing.discount} net={value.pricing.netTotal}/>}
   </div>;
 }

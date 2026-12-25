@@ -40,6 +40,18 @@ test('checkpoint acceptance binding preserves exact request and terminal closure
     assert.ok(item.post.responses['409'].content['application/json'].schema.properties.code.enum.includes('NotApplied'));
   }
 });
+test('Product sales price contract retires overrides and keeps exact captured price semantics',async()=>{
+  const contract=await SwaggerParser.validate(fileURLToPath(new URL('../contract/checkpoint-product-pricing.openapi.yaml',import.meta.url)));
+  assert.equal(contract.paths['/candidate/checkpoint/sales-orders/{id}/line-price-correlated'].post.deprecated,true);
+  assert.equal(contract.paths['/candidate/checkpoint/sales-orders/{id}/line-price'].post.deprecated,true);
+  assert.deepEqual(contract.components.schemas.SalesLineInput.required,['lineId','productId','amount','uom']);
+  assert.equal(contract.components.schemas.SalesLineInput.properties.price,undefined);
+  assert.ok(contract.paths['/candidate/checkpoint/customer-orders/{id}/derive-sales-order'].post.responses['422']);
+  assert.equal(contract.components.schemas.Product.properties.salesUnitPrice.properties.currency.enum[0],'IRR');
+  assert.ok(contract.paths['/candidate/products'].post.requestBody.content['application/json'].schema.required.includes('uom'));
+  assert.ok(contract.paths['/candidate/products/{id}/uom'].post.responses['409']);
+  assert.equal(contract.components.schemas.Product.properties.uom.nullable,true);
+});
 function valid(schema,value){
   if(schema.$ref) return valid(resolve(schema.$ref.split('/').at(-1)),value);
   if(schema.enum && !schema.enum.includes(value)) return false;

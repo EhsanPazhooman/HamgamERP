@@ -30,7 +30,7 @@ public class SalesBoundaryFailureTests
         var access = new Access(mode); var auth = new Auth(authThrows); var ct = TestContext.Current.CancellationToken;
         Assert.Equal(DerivedOrderCode.TechnicalFailure, (await new DeriveSalesOrder(access, auth, null, null, null).ExecuteAsync(new("co"), new("v"), "k", ct)).Code);
         Assert.Equal(CommitSalesOrderCode.TechnicalFailure, (await new CommitSalesOrder(access, auth, null, null, null, null, TimeProvider.System, null).ExecuteAsync(new("so"), new("v"), "k", ct)).Code);
-        Assert.Equal(SalesOrderAccessCode.TechnicalFailure, (await new SalesDraftAccess(access, auth, null, null).SetPriceAsync(new("so"), new("v"), new("x"), null, ct)).Code);
+        Assert.Equal(SalesOrderAccessCode.TechnicalFailure, (await new SalesDraftAccess(access, auth, null, null).ReadAsync(new("so"), ct)).Code);
     }
     [Fact] public async Task Missing_denied_and_cancellation_remain_distinct()
     {

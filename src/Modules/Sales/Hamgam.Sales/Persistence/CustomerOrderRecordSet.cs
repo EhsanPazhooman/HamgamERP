@@ -10,7 +10,7 @@ namespace Hamgam.Sales.Persistence;
 
 // Inactive logical records only: no SQL schema, persistence, or number policy.
 internal sealed record CustomerOrderRootRecord(string Id, string Company, string Relationship, string Number,
-    CustomerOrderState State, string Version);
+    CustomerOrderState State, string Version, string? Notes = null, AcceptancePricing? Pricing = null);
 internal sealed record CustomerOrderLineRecord(string OrderId, string Company, int Position, string Id,
     string Product, decimal Amount, string Uom);
 internal sealed record CustomerOrderDecisionRecord(string OrderId, string Company, CustomerOrderState Kind,
@@ -39,7 +39,7 @@ internal static class CustomerOrderRecordMapper
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         var root = new CustomerOrderRootRecord(snapshot.Id.Value, snapshot.Company.Value, snapshot.Relationship.Value,
-            snapshot.Number.Value, snapshot.State, snapshot.Version.OpaqueValue);
+            snapshot.Number.Value, snapshot.State, snapshot.Version.OpaqueValue, snapshot.Notes, snapshot.Pricing);
         var lines = snapshot.Lines.Select((line, index) => new CustomerOrderLineRecord(root.Id, root.Company, index,
             line.Id.Value, line.Product.Value, line.Quantity.Amount, line.Quantity.Uom.Value));
         CustomerOrderDecisionRecord? decision = snapshot.Acceptance is { } a
@@ -76,6 +76,6 @@ internal static class CustomerOrderRecordMapper
                 rejection = new(new ActorId(decision.Actor), decision.At, decision.Reason);
             else throw new ArgumentException("Invalid decision kind or fields.", nameof(records));
         }
-        return new(id, company, relationship, number, lines, root.State, acceptance, rejection, new(root.Version));
+        return new(id, company, relationship, number, lines, root.State, acceptance, rejection, new(root.Version), root.Notes, root.Pricing);
     }
 }

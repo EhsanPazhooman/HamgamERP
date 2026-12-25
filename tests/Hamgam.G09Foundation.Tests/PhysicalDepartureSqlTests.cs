@@ -94,8 +94,8 @@ public sealed class PhysicalDepartureSqlTests
                 await partiesStore.TryCreateAsync(new(new(relationship.Value), new PartyReference.Company(new("party")), company, "Fixture customer"), ct));
             Assert.True(await new EfWarehouseStore(inventory).TryCreateAsync(new(warehouse, company, "Central warehouse"), ct));
             var productStore = new EfProductStore(products);
-            Assert.True(await productStore.TryCreateAsync(new(new(good.Value), company, ProductKind.Good, "Laptop"), ct));
-            Assert.True(await productStore.TryCreateAsync(new(new(otherGood.Value), company, ProductKind.Good, "Monitor"), ct));
+            Assert.True(await productStore.TryCreateAsync(new(new(good.Value), company, ProductKind.Good, "Laptop", new(100,new("IRR")),uom:new("EA")), ct));
+            Assert.True(await productStore.TryCreateAsync(new(new(otherGood.Value), company, ProductKind.Good, "Monitor", new(100,new("IRR")),uom:new("EA")), ct));
             foreach (var (product, quantity) in new[] { (good, 65m), (otherGood, 3m) })
                 inventory.OnHand.Add(new() { Company = Key(company.Value), Warehouse = Key(warehouse.Value),
                     Good = Key(product.Value), Uom = Key(amount.Value), AmountBits = Bits(quantity) });
@@ -103,9 +103,8 @@ public sealed class PhysicalDepartureSqlTests
             inventory.ChangeTracker.Clear();
 
             var drafts = new SqlSalesDraftStore(sales, references);
-            var price = new MonetaryAmount(100, new("IRR"));
             var draft = await drafts.CreateDirectAsync(company, source, relationship,
-                [new(new("sales-line-1"), null, good, Q(50), price), new(new("sales-line-2"), null, otherGood, Q(5), price)],
+                [new(new("sales-line-1"), null, good, Q(50), null), new(new("sales-line-2"), null, otherGood, Q(5), null)],
                 new SqlSalesDraftNumberIssuer(sales, new CheckpointSalesDraftNumberPolicy()), ct);
             Assert.Equal(SqlSalesDraftStatus.Success, draft.Status);
             var commit = new SqlCommitSalesOrderTransaction(sales, drafts, new SqlSalesMaterialReplayStore(sales), references);
@@ -377,6 +376,7 @@ public sealed class PhysicalDepartureSqlTests
 
     private sealed class SalesReferences : ISalesDraftReferenceValidator, ISalesMaterialTransactionGuard
     {
+        public Task<MonetaryAmount?> ReadSalesPriceAsync(DbTransaction tx, CompanyId company, CustomerOrderProductReference product, CancellationToken ct) => Task.FromResult<MonetaryAmount?>(new(100,new("IRR")));
         public Task<bool> ValidateAsync(DbTransaction tx, SalesOrderDraft order, CancellationToken ct) => Task.FromResult(true);
         public Task<bool> ValidateAsync(DbTransaction tx, SalesMaterialAction action, SalesOrderDraft order, CancellationToken ct) => Task.FromResult(true);
     }
