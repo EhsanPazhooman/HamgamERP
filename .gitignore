@@ -42,6 +42,8 @@
 # Local release configuration
 /deploy/release/environment.env
 /deploy/release/keycloak-settings.json
+/.test-build
+
 
 # Database export files
 *.bacpac
