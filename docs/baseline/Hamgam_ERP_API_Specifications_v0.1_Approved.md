@@ -677,6 +677,7 @@ All seven items are **refinement or follow-on design gates**, not permission to 
 - **Decision:** A — Original Outcome Replay.
 - **Rationale:** recovery outcome همان اجرای اصلی.
 - **Consequences:** same key+same request replays original outcome؛ same key+different request conflict؛ in-progress identifiable.
+- **Customer Order creation binding:** Scope preconditions are checked against the authenticated Actor and Company. The checkpoint authentication gate returns `401 AuthenticationRequiredBeforeExecution` before invoking the command. An absent receipt remains uncertain until an authorized closure commits a key fence. See [BUG-004](../decisions/BUG-004-Authentication-Expiry-and-Recovery.md).
 - **Affected API Areas:** Command Replay; Results.
 - **Related TAD:** TAD-D016, TAD-D020, TAD-D038.
 - **Related FSPEC:** FSPEC-XDOM-001, FSPEC-DEL-001.

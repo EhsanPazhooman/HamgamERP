@@ -24,14 +24,17 @@ export function CheckpointApp() {
       const material=(init.method ?? 'GET').toUpperCase()==='POST' && !path.endsWith('/departure-readiness');
       let externalSuppressed=externalLoggedOut;try{externalSuppressed=externalSuppressed || (!!window.hamgamAccessToken && sessionStorage.getItem('hamgam.external.loggedout')==='1');}catch{externalSuppressed=!!window.hamgamAccessToken;}
       const token=externalSuppressed?null:window.hamgamAccessToken?await window.hamgamAccessToken():await getDemoAccessToken();
-      if(!token) {if(active)setReads(unavailable);return new Response(null,{status:401});}
+      if(!token) {
+        if(active)setReads(unavailable);
+        return Response.json({code:'AuthenticationRequiredBeforeExecution'},{status:401});
+      }
       const headers=new Headers(init.headers); headers.set('Authorization',`Bearer ${token}`);
       // Bound the request duration. The scoped pending registry governs command
       // conflicts; timeout leaves the durable identity available for recovery.
       const deadline=material?AbortSignal.timeout(30_000):undefined;
       const signal=deadline && init.signal?AbortSignal.any([deadline,init.signal]):deadline ?? init.signal;
       const response=await fetch(path,{...init,headers,signal});
-      if(response.status===401){if(!window.hamgamAccessToken)clearDemoAccessToken();if(active)setReads(unavailable);}
+      if(response.status===401 && active){if(!window.hamgamAccessToken)clearDemoAccessToken();setReads(unavailable);}
       return response;
     };
     void (async()=>{ try {

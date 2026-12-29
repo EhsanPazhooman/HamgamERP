@@ -2,7 +2,7 @@ import {AcceptanceDiscount,FinancialTotals,matchesAcceptedPricing,netAmount,revi
 import {positiveQuantity} from './quantity-input';
 import {useEffect,useRef,useState} from 'react';
 import {recoveryDecimal,recoveryFingerprint,useWorkflow,type WorkflowPending,type StoredWorkflowPending} from './workflow';
-import {listPending,registerPending,resolvePending,clearResolved,markRecoveryNeeded,isOperationBlocked,type PendingOperation} from './PendingOperationRegistryV2';
+import {listPending,registerPending,resolvePending,clearResolved,markAuthenticationRejected,markRecoveryNeeded,conflictsWithPending,isOperationBlocked,type PendingOperation,type PendingScope} from './PendingOperationRegistryV2';
 import {OrderReadClient} from './order-read-client';
 import {usePendingSelection,useScopedPending,matchingPending} from './usePendingSelection';
 import {BusinessTime} from './BusinessTime';
@@ -22,7 +22,7 @@ export type CheckpointAction = 'create'|'accept'|'derive'|'price'|'commit'|'plan
 type CustomerCreateLine = {lineId:string;productOrSalesLineId:string;amount:string;uom:string};
 type CreateLine = {id:string;product:OrderCreateReference|null;quantity:string};
 const newCreateLine=():CreateLine=>({id:crypto.randomUUID(),product:null,quantity:""});
-type Fields = {acceptancePricing?:ReviewPricing;customerLines?:CustomerCreateLine[];notes?:string|null;relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;reservationId:string;reservedAmount:string;reservations:ReadonlyArray<{id:string;amount:string}>;price:string;currency:string;version:string;key:string;context:string;locality:string;address:string;receiver:string;occurredAt:string};
+type Fields = {acceptancePricing?:ReviewPricing;customerLines?:CustomerCreateLine[];notes?:string|null;createScope?:PendingScope;relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;reservationId:string;reservedAmount:string;reservations:ReadonlyArray<{id:string;amount:string}>;price:string;currency:string;version:string;key:string;context:string;locality:string;address:string;receiver:string;occurredAt:string};
 export type CheckpointCommandResult = {kind:'success';body:Record<string,unknown>} | {kind:'failure';code:string};
 export interface CheckpointCommandService {
   enabled(action:CheckpointAction):boolean;
@@ -36,7 +36,7 @@ export interface CheckpointCommandService {
   recoverDelivery?(fields:Fields):Promise<CheckpointCommandResult>;
 }
 const actions:ReadonlyArray<[CheckpointAction,string]>=[['create','ایجاد سفارش مشتری'],['accept','پذیرش سفارش مشتری'],['derive','ایجاد سفارش فروش از سفارش مشتری'],['commit','ثبت تعهد فروش'],['plan','برنامه‌ریزی اجرا'],['destination','ثبت مقصد تحویل'],['depart','ثبت خروج فیزیکی کالا'],['deliver','ثبت تحویل موفق']];
-const fields:ReadonlyArray<[Exclude<keyof Fields,'reservations'|'customerLines'|'notes'|'acceptancePricing'>,string]>=[['relationship','رابطهٔ مشتری'],['customer','شناسهٔ سفارش مشتری'],['sales','شناسهٔ سفارش فروش'],['fulfillment','شناسهٔ اجرا'],['line','شناسهٔ خط'],['sourceLine','شناسهٔ خط فروش'],['product','شناسهٔ کالا'],['warehouse','شناسهٔ انبار'],['amount','مقدار'],['uom','واحد'],['reservationId','شناسهٔ رزرو'],['reservedAmount','مقدار مصرف رزرو'],['price','قیمت واحد'],['currency','ارز'],['version','نسخهٔ مورد انتظار'],['key','کلید فرمان'],['context','زمینهٔ مقصد'],['locality','شهر یا محدوده مقصد'],['address','نشانی کامل مقصد'],['receiver','دریافت‌کننده'],['occurredAt','زمان وقوع (ISO 8601)']];
+const fields:ReadonlyArray<[Exclude<keyof Fields,'reservations'|'customerLines'|'notes'|'acceptancePricing'|'createScope'>,string]>=[['relationship','رابطهٔ مشتری'],['customer','شناسهٔ سفارش مشتری'],['sales','شناسهٔ سفارش فروش'],['fulfillment','شناسهٔ اجرا'],['line','شناسهٔ خط'],['sourceLine','شناسهٔ خط فروش'],['product','شناسهٔ کالا'],['warehouse','شناسهٔ انبار'],['amount','مقدار'],['uom','واحد'],['reservationId','شناسهٔ رزرو'],['reservedAmount','مقدار مصرف رزرو'],['price','قیمت واحد'],['currency','ارز'],['version','نسخهٔ مورد انتظار'],['key','کلید فرمان'],['context','زمینهٔ مقصد'],['locality','شهر یا محدوده مقصد'],['address','نشانی کامل مقصد'],['receiver','دریافت‌کننده'],['occurredAt','زمان وقوع (ISO 8601)']];
 const actionHelp:Record<CheckpointAction,string>={
   create:'مشتری را انتخاب کنید، اقلام سفارش را وارد کنید و پس از بازبینی نهایی سفارش را ثبت کنید.',
   accept:'اطلاعات سفارش و شرایط پذیرش را پیش از ثبت تصمیم بررسی کنید.',
@@ -85,7 +85,8 @@ function validPlan(value:Record<string,unknown>,fields:Fields):boolean {
     typeof lines[0]?.quantity?.amount==='string' && decimal(fields.amount)!==null && decimal(lines[0].quantity.amount)===decimal(fields.amount);
 }
 
-// This transport never supplies Actor or Company and never retries a material command.
+// The create scope is a precondition checked against the trusted session.
+// The transport never retries a material command automatically.
 // Availability is an explicit host-provided capability; the server remains authoritative.
 export class CheckpointHttpCommands implements CheckpointCommandService {
   constructor(private readonly send:(path:string,init:RequestInit)=>Promise<Response>,private readonly available:ReadonlySet<CheckpointAction>) {}
@@ -172,7 +173,7 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
     const version={expectedVersion:f.version,idempotencyKey:f.key};
     const line={lineId:f.line,productOrSalesLineId:action==='create'?f.product:f.sourceLine,amount:f.amount,uom:f.uom};
     const routes:Record<Exclude<CheckpointAction,'price'>,[string,object]>={
-      create:['customer-orders',createPayload(f)],
+      create:['customer-orders',{...createPayload(f),expectedCompanyId:f.createScope?.companyId,expectedActorId:f.createScope?.actorId}],
       accept:[`customer-orders/${encodeURIComponent(f.customer)}/accept`,{...version,pricing:f.acceptancePricing}],derive:[`customer-orders/${encodeURIComponent(f.customer)}/derive-sales-order`,version],
       commit:[`sales-orders/${encodeURIComponent(f.sales)}/commit`,version],plan:['fulfillments',{salesOrderId:f.sales,expectedVersion:f.version,warehouseId:f.warehouse,requestKey:f.key,lines:[line]}],
       destination:[`fulfillments/${encodeURIComponent(f.fulfillment)}/destination-correlated`,{expectedVersion:f.version,idempotencyKey:f.key,context:f.context,locality:f.locality,fullAddress:f.address}],
@@ -190,6 +191,11 @@ export class CheckpointHttpCommands implements CheckpointCommandService {
         if(action==='plan' && !validPlan(value,f)) return {kind:'failure',code:'UnknownOutcome'};
         if(validFields) return {kind:'success',body:value};
         return {kind:'failure',code:'UnknownOutcome'};
+      }
+      if(action==='create'){
+        if(response.status===401)return {kind:'failure',code:value?.code==='AuthenticationRequiredBeforeExecution'?'AuthenticationRejected':'AuthenticationRequired'};
+        if(response.status===409 && value?.code==='CorrelationConflict')return {kind:'failure',code:'AuthenticationRequired'};
+        if(response.status>=500)return {kind:'failure',code:value?.code==='LegacyRecoveryUnavailable'?'LegacyRecoveryUnavailable':'UnknownOutcome'};
       }
       if(action==='accept'){
         if(response.status===401)return {kind:'failure',code:'AuthenticationRequired'};
@@ -250,6 +256,8 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
     evidence:ReturnType<typeof useCustomerOrderAcceptance>['evidence'];
   })|null>(null);
   const pendingRef=useRef(false); const uncertainRef=useRef(false); const recoveryRequest=useRef<Fields|null>(null); const recoveryAction=useRef<'create'|'accept'|'derive'|'price'|'commit'|null>(null);
+  const mounted=useRef(false);
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   const durablePrice=useRef<StoredWorkflowPending|null>(null);const durableCreate=useRef<StoredWorkflowPending|null>(null);const durableAccept=useRef<StoredWorkflowPending|null>(null);const durableDerive=useRef<StoredWorkflowPending|null>(null);const durableCommit=useRef<StoredWorkflowPending|null>(null);const [scope,setScope]=useState<{companyId:string;actorId:string}|null>(null);
   useEffect(()=>{if(!send)return;let active=true;void send('/candidate/checkpoint/capabilities',{method:'GET',cache:'no-store'}).then(r=>r.ok?r.json():null).then(v=>{if(active && Array.isArray(v?.actions))setLookupGrants(new Set(v.actions.filter((x:unknown):x is string=>typeof x==='string')));}).catch(()=>{});return ()=>{active=false;};},[send]);
   const [createRecoveryTarget,setCreateRecoveryTarget]=useState<string|undefined>();
@@ -398,11 +406,12 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
       if(action==='create'){
         if(!send || !scope || !validCreate || !customerSelection)return;
         try {
-          request={...values,relationship:customerSelection.reference.id,key:crypto.randomUUID(),
+          request={...values,relationship:customerSelection.reference.id,key:crypto.randomUUID(),createScope:scope,
             notes:normalizedNotes(createNotes),customerLines:createLines.map(line=>({lineId:line.id,productOrSalesLineId:line.product!.reference.id,amount:positiveQuantity(line.quantity)!,uom:line.product!.uom!}))};
-          const lines=createPayload(request).lines.map(line=>({...line,productId:line.productOrSalesLineId}));
+          const payload=createPayload(request);
+          const lines=payload.lines.map(line=>({...line,productId:line.productOrSalesLineId}));
           const saved:WorkflowPending={...scope,operation:'CO-create',key:request.key,target:request.relationship,
-            submittedAt:new Date().toISOString(),contextIdentity:await createEvidence(request.relationship,lines,request.notes)};
+            submittedAt:new Date().toISOString(),createRequest:JSON.stringify(payload),contextIdentity:await createEvidence(request.relationship,lines,request.notes)};
           durableCreate.current=registerPending(saved);
           workflow?.setUncertain('checkpoint');
         } catch {
@@ -451,7 +460,17 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         }
       }
       const outcome=await commands.execute(action,request);
+      if(outcome.kind==='failure' && outcome.code==='AuthenticationRejected' && action==='create' && durableCreate.current){
+        const saved=durableCreate.current;
+        markAuthenticationRejected(saved,saved.recordId);
+        uncertainRef.current=true;setUncertain(true);
+        setResult('ورود دوباره لازم است. درخواست اصلی برای تلاش مجدد محفوظ است.');
+        return;
+      }
       if(outcome.kind==='success') {
+        // Keep the durable entry if sign-in or navigation replaced this workspace
+        // while creation was running. The next workspace can recover the reference.
+        if(action==='create' && durableCreate.current && !mounted.current)return;
         const body=outcome.body;
         if(action==='derive' && durableDerive.current){
           const saved=durableDerive.current;const source=derivation.order;
@@ -598,12 +617,63 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         else {setAcceptanceOverride(saved.target);setAcceptanceRevision(value=>value+1);setResult('درخواست اصلی بدون ثبت پذیرش بسته شد. برای اقدام جدید، اطلاعات را دوباره بررسی کنید.');}
       }catch{setResult('بازیابی نتیجه در دسترس نیست.');}finally{pendingRef.current=false;setPending(false);}return;
     }
-    if(recoveryAction.current==='create' && durableCreate.current && send) {
+    if(recoveryAction.current==='create' && durableCreate.current && send && scope) {
       if(pendingRef.current || !uncertainRef.current)return;const saved=durableCreate.current;pendingRef.current=true;setPending(true);
-      try{const response=await send('/candidate/checkpoint/customer-orders/recover-create-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({idempotencyKey:saved.key})});const value=await response.json().catch(()=>null);
-        if(!response.ok || value?.replayed!==true || value.actorId!==saved.actorId || value.relationshipId!==saved.target || typeof value.id!=='string' || !value.id || typeof value.number!=='string' || !value.number || typeof value.version!=='string' || !value.version || !Array.isArray(value.lines) || (value.notes!=null && typeof value.notes!=='string') || await createEvidence(value.relationshipId,value.lines,value.notes)!==saved.contextIdentity){setResult('نتیجه ایجاد سفارش تأیید نشد و همچنان نامشخص است. درخواست جدید ثبت نکنید؛ برای بررسی با پشتیبانی تماس بگیرید.');return;}
-        resolvePending(durableCreate.current!,durableCreate.current!.recordId);clearResolved(durableCreate.current!,durableCreate.current!.recordId);durableCreate.current=null;recoveryRequest.current=null;recoveryAction.current=null;uncertainRef.current=false;setUncertain(false);workflow?.setUncertain(null);setValues(current=>({...current,customer:value.id,version:value.version,key:'',sales:'',fulfillment:'',sourceLine:''}));publish('create',value);setAcceptanceOverride(undefined);setAcceptedResult(null);resetCreateForm();setSuggested('accept');setResult('نتیجه اصلی ایجاد سفارش بازیابی شد.');
-      }catch{setResult('بازیابی نتیجه در دسترس نیست و نتیجه همچنان نامشخص است. اتصال را بررسی کنید؛ اگر مشکل ادامه داشت با پشتیبانی تماس بگیرید.');}finally{pendingRef.current=false;setPending(false);}return;
+      try{
+        let value:Record<string,unknown>;
+        if(mode==='retry'){
+          if(!saved.createRequest || !commands?.enabled('create'))return;
+          const original=JSON.parse(saved.createRequest) as ReturnType<typeof createPayload>;
+          if(original.idempotencyKey!==saved.key || original.relationshipId!==saved.target ||
+            await createEvidence(original.relationshipId,original.lines.map(line=>({...line,productId:line.productOrSalesLineId})),original.notes)!==saved.contextIdentity)
+            throw Error('Invalid original creation request');
+          if(!window.confirm('درخواست اصلی با همان اطلاعات و همان کلید دوباره ارسال می‌شود و ممکن است سفارش ثبت شود. ادامه می‌دهید؟'))return;
+          const current=listPending(scope);
+          if(!current.some(x=>x.recordId===saved.recordId && x.key===saved.key && x.createRequest===saved.createRequest) ||
+            current.some(x=>x.recordId!==saved.recordId && conflictsWithPending(x,'CO-create',saved.target)))return;
+          // A lost response to this retry must be treated as uncertain.
+          markRecoveryNeeded(scope,saved.recordId);
+          const outcome=await commands.execute('create',{...initial,relationship:saved.target,key:saved.key,
+            createScope:scope,customerLines:original.lines,notes:original.notes});
+          if(outcome.kind==='failure'){
+            setResult(`درخواست اصلی محفوظ است. نتیجهٔ تلاش مجدد: ${outcome.code}`);return;
+          }
+          value=outcome.body;
+        }else{
+          const closing=mode==='close';
+          if(closing && (!lookupGrants.has('close-customer-create-key') ||
+            !window.confirm('اگر سفارش قبلاً ثبت شده باشد، همان سفارش بازیابی می‌شود. در غیر این صورت، درخواست اصلی بسته می‌شود. ادامه می‌دهید؟')))return;
+          const route=closing?'close-create-key':'recover-create-key';
+          const request=closing?{idempotencyKey:saved.key,expectedCompanyId:scope.companyId,expectedActorId:scope.actorId}:{idempotencyKey:saved.key};
+          const response=await send(`/candidate/checkpoint/customer-orders/${route}`,{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify(request),cache:'no-store'});
+          const original=await response.json().catch(()=>null);
+          if(response.status===409 && original?.code==='NotApplied'){
+            if(!mounted.current)return;
+            clearCreateRecovery(saved);
+            resetCreateForm();setCreateRecoveryTarget(undefined);
+            setResult('درخواست اصلی بدون ثبت سفارش بسته شد. می‌توانید سفارش جدیدی ایجاد کنید.');
+            return;
+          }
+          if(!response.ok || original?.replayed!==true || original.actorId!==saved.actorId || original.relationshipId!==saved.target ||
+            !Array.isArray(original.lines) || (original.notes!=null && typeof original.notes!=='string') ||
+            await createEvidence(original.relationshipId,original.lines,original.notes)!==saved.contextIdentity){
+            setResult(closing?'تعیین تکلیف درخواست تأیید نشد. درخواست اصلی محفوظ است و می‌توانید نتیجه را دوباره بررسی کنید.':
+              saved.createRequest?'نتیجه ایجاد سفارش تأیید نشد. می‌توانید درخواست اصلی را با همان کلید دوباره ارسال کنید.':
+              'نتیجه ایجاد سفارش تأیید نشد و اطلاعات کامل درخواست اولیه برای تلاش مجدد در دسترس نیست.');return;
+          }
+          value=original;
+        }
+        const {id,number,version}=value;
+        if(typeof id!=='string' || !id || typeof number!=='string' || !number || typeof version!=='string' || !version)throw Error('Invalid creation outcome');
+        if(!mounted.current)return;
+        clearCreateRecovery(saved);
+        setValues(current=>({...current,customer:id,version,key:'',sales:'',fulfillment:'',sourceLine:''}));
+        publish('create',value);setAcceptanceOverride(undefined);setAcceptedResult(null);
+        resetCreateForm();setSuggested('accept');
+        setResult(mode==='retry'?JSON.stringify(value):'نتیجه اصلی ایجاد سفارش بازیابی شد.');
+      }catch{setResult('بازیابی نتیجه در دسترس نیست. درخواست اصلی محفوظ است.');}
+      finally{pendingRef.current=false;setPending(false);}return;
     }
     const action=recoveryAction.current; const recover=action==='create'?commands?.recoverCreate?.bind(commands):action==='accept'?commands?.recoverAccept?.bind(commands):action==='derive'?commands?.recoverDerive?.bind(commands):action==='commit'?commands?.recoverCommit?.bind(commands):undefined;
     if(!recover || !recoveryRequest.current || pendingRef.current || !uncertainRef.current) return;
@@ -624,6 +694,11 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
       } else setResult(`بازیابی نتیجه را تأیید نکرد: ${outcome.kind==='failure'?outcome.code:'UnknownOutcome'}`);
     } catch { setResult('نتیجه بازیابی نامشخص است.'); }
     finally { pendingRef.current=false;setPending(false); }
+  }
+  function clearCreateRecovery(saved:StoredWorkflowPending) {
+    resolvePending(saved,saved.recordId);clearResolved(saved,saved.recordId);
+    durableCreate.current=null;recoveryRequest.current=null;recoveryAction.current=null;
+    uncertainRef.current=false;setUncertain(false);workflow?.setUncertain(null);
   }
   function chooseAction(next:CheckpointAction, departureId?:string) {
     setAction(next);setReview(false);setSuggested(null);
@@ -847,8 +922,15 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         : <p>پیش از ثبت، مقادیر بالا و مرجع انتخاب‌شده را بررسی کنید.</p>}
       <button type="button" className="button" disabled={!canReview} onClick={()=>{setReview(false);if(reviewedValues!==reviewSnapshot()){setResult('اطلاعات تغییر کرده است؛ لطفاً دوباره بازبینی کنید.');return;}void run(action);}}>تأیید و {reviewLabel}</button> <button type="button" disabled={pending} onClick={()=>setReview(false)}>بازگشت به ویرایش</button></div>)}
     </div>
-    {(inlinePending || localRecovery) && <p role="status">نتیجهٔ درخواست پیشین {inlineNumber && <bdi>{inlineNumber}</bdi>} نامشخص است. اقدامات وابسته تا تعیین تکلیف محدود می‌مانند.</p>}
-    {((inlinePending?.operation==='CO-create') || (localRecovery && action==='create')) && <button id="checkpoint-recovery" type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی نتیجهٔ ایجاد سفارش مشتری</button>}
+    {(inlinePending || localRecovery) && <p role="status">{inlinePending?.state==='AuthenticationRejected'
+      ?'نشست پیش از ثبت درخواست منقضی شد. اطلاعات درخواست اصلی برای تلاش مجدد محفوظ است.'
+      :<>نتیجهٔ درخواست پیشین {inlineNumber && <bdi>{inlineNumber}</bdi>} نامشخص است. اقدامات وابسته تا تعیین تکلیف محدود می‌مانند.</>}</p>}
+    {((inlinePending?.operation==='CO-create') || (localRecovery && action==='create')) &&
+      <button id="checkpoint-recovery" type="button" disabled={pending} onClick={()=>void recoverCommand()}>بازیابی نتیجهٔ ایجاد سفارش مشتری</button>}
+    {inlinePending?.operation==='CO-create' && inlinePending.createRequest &&
+      <button type="button" disabled={pending || !commands?.enabled('create')} onClick={()=>void recoverCommand('retry')}>ارسال دوبارهٔ درخواست اصلی ایجاد سفارش</button>}
+    {inlinePending?.operation==='CO-create' && lookupGrants.has('close-customer-create-key') &&
+      <button type="button" disabled={pending} onClick={()=>void recoverCommand('close')}>صرف‌نظر از درخواست و شروع مجدد</button>}
     {((inlinePending?.operation==='CO-accept') || (localRecovery && action==='accept')) && <section className="journey-confirm" aria-label="بازیابی پذیرش سفارش مشتری">
       <h4>بازیابی پذیرش سفارش مشتری {inlineNumber && <bdi>{inlineNumber}</bdi>}</h4>
       {inlinePending && <><p>زمان ثبت درخواست اصلی: <BusinessTime value={inlinePending.submittedAt}/></p>{recoveryChecks[inlinePending.recordId] && <p>زمان آخرین بررسی نتیجه (محلی): <BusinessTime value={recoveryChecks[inlinePending.recordId]}/></p>}</>}

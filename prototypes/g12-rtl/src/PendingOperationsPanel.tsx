@@ -36,8 +36,8 @@ export function PendingOperationsPanel({send,onSelect}:{send:(path:string,init:R
   },[records,send]);
   if(!unavailable && records.length===0)return null;
   return <section className="card" dir="rtl" aria-label="درخواست‌های نیازمند بازیابی"><h2>درخواست‌های نیازمند بازیابی</h2>
-    {unavailable?<p role="alert">هویت یا اطلاعات بازیابی قابل تأیید نیست؛ فرمان جدید ارسال نکنید و با پشتیبانی تماس بگیرید.</p>:<><p>نتیجه این درخواست‌ها هنوز تأیید نشده است. اقدامات وابسته تا تعیین تکلیف محدود می‌مانند. اطلاعات مرورگر را پاک نکنید.</p><ul>{records.map(x=><li key={x.recordId}><strong>{operationLabels[x.operation]}</strong> · {numbers[x.recordId]?<bdi dir="ltr">{numbers[x.recordId]}</bdi>:'شماره مرجع در دسترس نیست'} · <span>نتیجه نیازمند بررسی</span> · زمان ثبت درخواست اصلی: <BusinessTime value={x.submittedAt}/>
-      <p>{x.operation==='CO-accept'?'پذیرش، رد و اقدامات وابسته به این سفارش تا تعیین تکلیف محدودند. ایجاد مستقل سفارش مشتری امکان‌پذیر است.':'اقداماتی که وابستگی یا تعارض آن‌ها مشخص نشده است تا بازیابی محدود می‌مانند.'}</p>
+    {unavailable?<p role="alert">هویت یا اطلاعات بازیابی قابل تأیید نیست؛ فرمان جدید ارسال نکنید و با پشتیبانی تماس بگیرید.</p>:<><p>اقدامات وابسته تا تعیین تکلیف این درخواست‌ها محدود می‌مانند. اطلاعات مرورگر را پاک نکنید.</p><ul>{records.map(x=><li key={x.recordId}><strong>{operationLabels[x.operation]}</strong> · {numbers[x.recordId]?<bdi dir="ltr">{numbers[x.recordId]}</bdi>:'شماره مرجع در دسترس نیست'} · <span>{x.state==='AuthenticationRejected'?'درخواست اجرا نشد':'نتیجه نیازمند بررسی'}</span> · زمان ثبت درخواست اصلی: <BusinessTime value={x.submittedAt}/>
+      <p>{x.state==='AuthenticationRejected'?'می‌توانید ایجاد سفارش را با همان درخواست دوباره امتحان کنید.':x.operation==='CO-accept'?'پذیرش، رد و اقدامات وابسته به این سفارش تا تعیین تکلیف محدودند. ایجاد مستقل سفارش مشتری امکان‌پذیر است.':'اقداماتی که وابستگی یا تعارض آن‌ها مشخص نشده است تا بازیابی محدود می‌مانند.'}</p>
       <button type="button" onClick={()=>{onSelect?.(x.operation);requestPendingSelection(x.recordId);}}>انتخاب برای بازیابی</button></li>)}</ul></>}
   </section>;
 }

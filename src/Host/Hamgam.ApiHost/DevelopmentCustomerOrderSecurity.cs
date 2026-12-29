@@ -1,4 +1,6 @@
 using Hamgam.ApiHost.G12;
+using Hamgam.Application.Sales;
+using Hamgam.Application.Security;
 using FoundationActor = Hamgam.Foundation.Contracts.ActorId;
 using FoundationCompany = Hamgam.Foundation.Contracts.CompanyId;
 
@@ -6,7 +8,7 @@ namespace Hamgam.ApiHost;
 
 // A single explicitly configured Development identity. This is not a user
 // directory and never creates Actor, Company or membership records.
-public sealed class DevelopmentCustomerOrderSecurity : IExternalActorDirectory,IInstanceCompanyResolver,IActorCompanyResolver,ICustomerOrderCommandPolicy
+public sealed class DevelopmentCustomerOrderSecurity : IExternalActorDirectory,IInstanceCompanyResolver,IActorCompanyResolver,ICustomerOrderCommandPolicy,ICustomerCreateReconciliationAuthorizer
 {
     private readonly string issuer,subject;
     private readonly FoundationActor actor;
@@ -71,5 +73,12 @@ public sealed class DevelopmentCustomerOrderSecurity : IExternalActorDirectory,I
         ct.ThrowIfCancellationRequested();
         var allowed=identity.Actor==actor && identity.Company==company && (operation switch { CustomerOrderCommand.Create=>create,CustomerOrderCommand.Accept=>accept,_=>additional.Contains(operation) });
         return ValueTask.FromResult(allowed?ReadPolicyDecision.Allow:ReadPolicyDecision.Deny);
+    }
+
+    // This interface is bound only when the isolated demo closure grant is enabled.
+    public ValueTask<bool> CanReconcileAsync(IEffectiveContext context,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(create && context.Actor==actor && context.Company==company);
     }
 }

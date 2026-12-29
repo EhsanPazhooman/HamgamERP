@@ -231,8 +231,17 @@ if(configured && demoSecurity is not null)
 if(args.Contains("--initialize-demo-data",StringComparer.Ordinal)) {
     Environment.ExitCode=await DevelopmentDemoDataBootstrap.RunAsync(builder.Configuration,builder.Environment);return;
 }
-var app = builder.Build();
 var customerCreateIntentTestEnabled=builder.Environment.IsDevelopment() && createEnabled && string.Equals(builder.Configuration["CheckpointA:CustomerCreateIntent:TestOnlyEnabled"],"true",StringComparison.OrdinalIgnoreCase);
+var customerCreateClosureEnabled=builder.Configuration.GetValue<bool>("CheckpointA:CustomerCreateIntent:LocalClosureEnabled");
+if(customerCreateClosureEnabled)
+{
+    var sql=new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString);
+    if(demoIssuer is null || demoSecurity is null || !createEnabled || customerCreateIntentTestEnabled ||
+        !sql.IntegratedSecurity || !string.Equals(sql.DataSource,Environment.MachineName,StringComparison.OrdinalIgnoreCase) || sql.InitialCatalog!="HamgamERP")
+        throw new InvalidOperationException("Customer creation closure requires the single-writer local demo binding.");
+    builder.Services.AddSingleton<ICustomerCreateReconciliationAuthorizer>(demoSecurity);
+}
+var app = builder.Build();
 if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentUom:Enabled"],out var uomRequested) && uomRequested && !uomConfigured)
     app.Logger.LogWarning("{Diagnostic}",uomDiagnostic);
 if(builder.Environment.IsDevelopment() && bool.TryParse(builder.Configuration["CheckpointA:DevelopmentSecurity:Enabled"],out var demoRequested) && demoRequested && (!configured || (!createEnabled && !acceptEnabled && !deriveEnabled && !priceEnabled && !commitEnabled && !planEnabled && !destinationEnabled && !deliveryEnabled)))
@@ -319,6 +328,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
                 if(await security.IsAllowedAsync(context,WorkflowPermission.RecordDecision,ct)) actions.Add("workflow-record");
                 if(await security.IsAllowedAsync(context,WorkflowPermission.RevokeDecision,ct)) actions.Add("workflow-revoke");
                 if(createEnabled && await security.CanCreateCustomerOrderAsync(context,ct)) actions.Add("create");
+                if(customerCreateClosureEnabled && await demoSecurity!.CanReconcileAsync(context,ct)) actions.Add("close-customer-create-key");
                 if(acceptEnabled && await security.CanAcceptAsync(context,ct)) actions.Add("accept");
                 if(orderReadEnabled && await http.RequestServices.GetRequiredService<ICustomerOrderRejectionAuthorizer>().CanRejectAsync(context,ct)) actions.Add("reject");
                 if(orderReadEnabled) {var party=http.RequestServices.GetRequiredService<IPartyOperationAuthorizer>();
@@ -388,7 +398,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             endpoints.MapGet("/candidate/visibility/management/fulfillment-aggregate/{stage}",async (HttpContext http,SqlFulfillmentManagementAggregateReader reader,string stage,int? limit,string? cursor,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";var result=await reader.DrillThroughAsync(stage,limit ?? 25,cursor,ct);return result.Code switch {"Success"=>Results.Ok(result.View),"Unauthorized"=>Results.StatusCode(403),"InvalidInput"=>Results.BadRequest(new {code=result.Code}),_=>Results.Json(new {code=result.Code},statusCode:503)};});
         }
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders",async (HttpContext http,CustomerCreateRequest request,CancellationToken ct) =>
-            await AuthenticatedCommand(http,ct,controller=>controller.Create(request,ct)));
+            await AuthenticatedCommand(http,ct,controller=>controller.Create(request,ct),request.ExpectedCompanyId,request.ExpectedActorId));
         if(orderReadEnabled && reservationEnabled && departureReadEnabled && deliveryReadEnabled) endpoints.MapGet("/candidate/visibility/management/company-scan",async (HttpContext http,SqlCompanyManagementScanReader reader,string? category,int? offset,int? dimensionOffset,string? product,string? uom,int? lineOffset,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";var result=await reader.ReadAsync(category,offset ?? 0,dimensionOffset ?? 0,product,uom,lineOffset ?? 0,ct);return result.Code switch {"Success"=>Results.Ok(result.View),"Unauthorized"=>Results.StatusCode(403),"InvalidInput"=>Results.BadRequest(new {code=result.Code}),_=>Results.Json(new {code=result.Code},statusCode:503)};});
         if(orderReadEnabled) {
             endpoints.MapGet("/candidate/visibility/management/customer-aggregate",async (HttpContext http,SqlCustomerManagementAggregateReader reader,CancellationToken ct)=>{http.Response.Headers.CacheControl="no-store";var result=await reader.ReadAsync(ct);return result.Code switch {"Success"=>Results.Ok(result.View),"Unauthorized"=>Results.StatusCode(403),_=>Results.Json(new {code=result.Code},statusCode:503)};});
@@ -462,6 +472,10 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreate(request,ct)));
         if(createEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/recover-create-key",async (HttpContext http,CustomerCreateKeyRecoveryRequest request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.RecoverCreateByKey(request,ct)));
+        if(customerCreateClosureEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/close-create-key",async (HttpContext http,CustomerCreateKeyClosureRequest request,CancellationToken ct) =>
+            http.Connection.RemoteIpAddress is { } remote && System.Net.IPAddress.IsLoopback(remote)
+                ? await AuthenticatedCommand(http,ct,controller=>controller.CloseCreateByKey(request,ct),request.ExpectedCompanyId,request.ExpectedActorId)
+                : Results.NotFound());
         if(acceptEnabled) endpoints.MapGet("/candidate/checkpoint/customer-orders/{id}/pricing",G12AcceptancePricing.QuoteAsync);
         if(acceptEnabled) endpoints.MapPost("/candidate/checkpoint/customer-orders/{id}/accept",async (HttpContext http,string id,VersionedCommand request,CancellationToken ct) =>
             await AuthenticatedCommand(http,ct,controller=>controller.Accept(id,request,ct)));
@@ -598,11 +612,19 @@ static IResult CommandResponse(IActionResult result) => result is ObjectResult v
     ? Results.Json(value.Value,statusCode:value.StatusCode ?? StatusCodes.Status500InternalServerError)
     : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
-static async Task<IResult> AuthenticatedCommand(HttpContext http,CancellationToken ct,Func<G12CheckpointCommands,Task<IActionResult>> action)
+static async Task<IResult> AuthenticatedCommand(HttpContext http,CancellationToken ct,Func<G12CheckpointCommands,Task<IActionResult>> action,
+    string? expectedCompanyId=null,string? expectedActorId=null)
 {
     http.Response.Headers.CacheControl="no-store";
     http.Response.Headers["X-Correlation-ID"]=System.Diagnostics.Activity.Current?.TraceId.ToString() ?? http.TraceIdentifier;
-    try { if(await http.RequestServices.GetRequiredService<KeycloakCustomerOrderSecurity>().GetAsync(ct) is null) return Results.Unauthorized(); }
+    try
+    {
+        var context=await http.RequestServices.GetRequiredService<KeycloakCustomerOrderSecurity>().GetAsync(ct);
+        if(context is null) return Results.Json(new {code="AuthenticationRequiredBeforeExecution"},statusCode:401);
+        if((expectedCompanyId is not null || expectedActorId is not null) &&
+            (context.Company?.Value!=expectedCompanyId || context.Actor?.Value!=expectedActorId))
+            return Results.Json(new {code="CorrelationConflict"},statusCode:409);
+    }
     catch(OperationCanceledException) { throw; }
     catch(Exception) { return Results.Json(new { code="TechnicalFailure" },statusCode:503); }
     try { return CommandResponse(await action(ActivatorUtilities.CreateInstance<G12CheckpointCommands>(http.RequestServices))); }

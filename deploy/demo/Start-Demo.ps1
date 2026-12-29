@@ -1,7 +1,8 @@
 [CmdletBinding()]
-param([int]$ApiPort=5088,[int]$WebPort=4173,[switch]$LocalDemo,[switch]$InitializeData)
+param([int]$ApiPort=5088,[int]$WebPort=4173,[switch]$LocalDemo,[switch]$InitializeData,[switch]$EnableCustomerCreateClosure)
 $ErrorActionPreference='Stop'
 if ($InitializeData -and !$LocalDemo) { throw 'Demo data initialization requires -LocalDemo.' }
+if ($EnableCustomerCreateClosure -and !$LocalDemo) { throw 'Customer creation closure requires -LocalDemo.' }
 if ($ApiPort -lt 1 -or $ApiPort -gt 65535 -or $WebPort -lt 1 -or $WebPort -gt 65535 -or $ApiPort -eq $WebPort) { throw 'Choose two distinct valid ports.' }
 $repo=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $runtime=Join-Path $PSScriptRoot '.runtime'
@@ -29,6 +30,7 @@ if ($InitializeData) {
 }
 New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 $overrides=@{ASPNETCORE_ENVIRONMENT='Development';ASPNETCORE_URLS="http://127.0.0.1:$ApiPort";HAMGAM_DEMO_WEB_PORT="$WebPort";HAMGAM_DEMO_API_PORT="$ApiPort"}
+$overrides['CheckpointA__CustomerCreateIntent__LocalClosureEnabled']="$($EnableCustomerCreateClosure.IsPresent)"
 if($LocalDemo) {
     $credentialFile=Join-Path $runtime 'credentials.json'
     if(!(Test-Path -LiteralPath $credentialFile -PathType Leaf)){throw 'First run Initialize-DemoIdentity.ps1 -EnableLocalDemo as this Windows user.'}

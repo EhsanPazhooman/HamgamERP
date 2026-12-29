@@ -823,6 +823,8 @@ The Product Owner approved the Persian RTL «مشاهده سند تحویل» wo
 3. Material commands require idempotency. A single user submission has a stable scoped key for retries of the **same canonical request**. Same key+different request must not be sent intentionally; if detected, display IdempotencyConflict.
 4. Pending UI prevents conflicting duplicate submissions on target, not all navigation. Network timeout may mean committed outcome; cannot claim failure without evidence.
 5. Recovery (`UI-D032`): explain Outcome Unknown; use published same-key replay/reconciliation where actually provided; original result is authoritative. Retention, in-progress response and recovery endpoint bindings (G-02) deferred. No unbounded retry promise.
+
+   Customer Order creation preserves the reviewed request and key through reauthentication under the original Actor and Company. A confirmed rejection before execution permits explicit same-key retry. An interrupted or unconfirmed attempt supports receipt lookup, explicit replay with the saved request, or explicit confirmed closure where separately authorized. See [BUG-004](../decisions/BUG-004-Authentication-Expiry-and-Recovery.md).
 6. No rolled-back material fact is inferred from failure to publish an Integration Event after commit; post-commit failure is separate from transaction success.
 
 ## 18. Localization & Accessibility

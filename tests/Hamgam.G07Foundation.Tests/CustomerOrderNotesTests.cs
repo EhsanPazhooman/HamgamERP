@@ -69,6 +69,13 @@ public sealed class CustomerOrderNotesTests
             var recovered=await creator.RecoverByActorAndKeyAsync(Company,Actor,"notes-key",ct);
             Assert.Equal(AtomicOrderCreateStatus.Replayed,recovered.Status);Assert.Equal(Notes,recovered.Order!.Notes);Assert.Equal(created.Version,recovered.Version);
             Assert.Equal(AtomicOrderCreateStatus.Replayed,(await creator.RecoverMatchingAsync(Company,Actor,Relationship,[Line()],"notes-key",ct,Notes)).Status);
+            var retry=await creator.CreateWithActorAsync(Company,new("retry"),Relationship,[Line()],"notes-key",_=>Task.FromResult(true),Actor,ct,Notes);
+            Assert.Equal(AtomicOrderCreateStatus.Replayed,retry.Status);
+            Assert.Equal(created.Order.Id,retry.Order?.Id);
+            Assert.Equal(created.Version,retry.Version);
+            Assert.Null(await reader.FindByIdAsync(Company,new("retry"),ct));
+            Assert.Equal(AtomicOrderCreateStatus.RecoveryUnavailable,(await creator.RecoverByActorAndKeyAsync(Company,new("other"),"notes-key",ct)).Status);
+            Assert.Equal(AtomicOrderCreateStatus.RecoveryUnavailable,(await creator.RecoverByActorAndKeyAsync(new("other"),Actor,"notes-key",ct)).Status);
             Assert.Equal(AtomicOrderCreateStatus.Conflict,(await creator.RecoverMatchingAsync(Company,Actor,Relationship,[Line()],"notes-key",ct,"changed")).Status);
             Assert.Equal(AtomicOrderCreateStatus.Conflict,(await creator.CreateWithActorAsync(Company,new("duplicate"),Relationship,[Line()],"notes-key",_=>Task.FromResult(true),Actor,ct,null)).Status);
             var optional=await creator.CreateWithActorAsync(Company,new("optional"),Relationship,[Line()],"optional-key",_=>Task.FromResult(true),Actor,ct);

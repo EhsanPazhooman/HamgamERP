@@ -2,13 +2,13 @@
 // a shared JSON array. The server owns command outcomes.
 export type PendingOperation='CO-create'|'CO-accept'|'CO-reject'|'RelationshipLifecycle'|'DerivedSalesCreate'|'DirectSalesCreate'|'DirectSalesMaintain'|'SalesCommit'|'SalesPrice'|'FulfillmentPlan'|'FulfillmentCancel'|'FulfillmentDestination'|'ReservationCreate'|'ReservationRelease'|'ReservationPolicy'|'StockDeparture'|'ShipmentRecord'|'SuccessfulDelivery'|'SAL-13'|'SAL-14'|'SAL-15'|'WF-01'|'WF-02'|'CFG-04';
 export type PendingScope={companyId:string;actorId:string};
-export type PendingInput=PendingScope & {operation:PendingOperation;key:string;target:string;submittedAt:string;businessNumber?:string;customerOrderId?:string|null;contextIdentity?:string;expectedVersion?:string;expectedRevision?:number;action?:string;decision?:string;prerequisite?:string;planRequest?:string;departureRequest?:string;deliveryRequest?:string;policyRequest?:string;acceptanceRequest?:string};
-export type PendingRecord=PendingInput & {recordId:string;schema:2;endpoint:string;state:'Pending'|'RecoveryNeeded'|'Resolved'};
+export type PendingInput=PendingScope & {operation:PendingOperation;key:string;target:string;submittedAt:string;businessNumber?:string;customerOrderId?:string|null;contextIdentity?:string;expectedVersion?:string;expectedRevision?:number;action?:string;decision?:string;prerequisite?:string;planRequest?:string;departureRequest?:string;deliveryRequest?:string;policyRequest?:string;acceptanceRequest?:string;createRequest?:string};
+export type PendingRecord=PendingInput & {recordId:string;schema:2;endpoint:string;state:'Pending'|'RecoveryNeeded'|'AuthenticationRejected'|'Resolved'};
 const prefix='hamgam.workflow.pending.v2.';
 const legacyKey='hamgam.workflow.pending.v1';
 const operations:PendingOperation[]=['CO-create','CO-accept','CO-reject','RelationshipLifecycle','DerivedSalesCreate','DirectSalesCreate','DirectSalesMaintain','SalesCommit','SalesPrice','FulfillmentPlan','FulfillmentCancel','FulfillmentDestination','ReservationCreate','ReservationRelease','ReservationPolicy','StockDeparture','ShipmentRecord','SuccessfulDelivery','SAL-13','SAL-14','SAL-15','WF-01','WF-02','CFG-04'];
 const endpoints:Record<PendingOperation,string>={'CO-create':'customer-create-key','CO-accept':'customer-accept','CO-reject':'customer-reject','RelationshipLifecycle':'relationship-lifecycle','DerivedSalesCreate':'derived-sales','DirectSalesCreate':'direct-sales-create','DirectSalesMaintain':'direct-sales-maintain','SalesCommit':'sales-commit','SalesPrice':'sales-price','FulfillmentPlan':'fulfillment-plan','FulfillmentCancel':'fulfillment-cancel','FulfillmentDestination':'fulfillment-destination','ReservationCreate':'reservation-create','ReservationRelease':'reservation-release','ReservationPolicy':'reservation-policy','StockDeparture':'stock-departure','ShipmentRecord':'shipment-key','SuccessfulDelivery':'delivery','SAL-13':'sales-termination-key','SAL-14':'sales-finalization-key','SAL-15':'sales-finalization-key','WF-01':'workflow-decision-key','WF-02':'workflow-revoke-key','CFG-04':'workflow-policy-key'};
-const fields=['companyId','actorId','operation','key','target','submittedAt','businessNumber','customerOrderId','contextIdentity','expectedVersion','expectedRevision','action','decision','prerequisite','planRequest','departureRequest','deliveryRequest','policyRequest','acceptanceRequest'];
+const fields=['companyId','actorId','operation','key','target','submittedAt','businessNumber','customerOrderId','contextIdentity','expectedVersion','expectedRevision','action','decision','prerequisite','planRequest','departureRequest','deliveryRequest','policyRequest','acceptanceRequest','createRequest'];
 function changed(){window.dispatchEvent(new Event('hamgam-pending-changed'));}
 function parseInput(value:unknown):PendingInput {
   if(!value || typeof value!=='object' || Array.isArray(value))throw Error('Invalid pending record');
@@ -20,6 +20,7 @@ function parseInput(value:unknown):PendingInput {
   if(v.departureRequest!==undefined && (v.operation!=='StockDeparture' || typeof v.departureRequest!=='string' || !v.departureRequest))throw Error('Invalid saved departure request');
   if(v.deliveryRequest!==undefined && (v.operation!=='SuccessfulDelivery' || typeof v.deliveryRequest!=='string' || !v.deliveryRequest))throw Error('Invalid saved delivery request');
   if(v.acceptanceRequest!==undefined && (v.operation!=='CO-accept' || typeof v.acceptanceRequest!=='string' || !v.acceptanceRequest))throw Error('Invalid saved acceptance request');
+  if(v.createRequest!==undefined && (v.operation!=='CO-create' || typeof v.createRequest!=='string' || !v.createRequest))throw Error('Invalid saved creation request');
   if(v.policyRequest!==undefined && (v.operation!=='ReservationPolicy' || typeof v.policyRequest!=='string' || !v.policyRequest))throw Error('Invalid saved policy request');
   if(v.operation==='ReservationPolicy' && (v.expectedRevision===undefined || !v.contextIdentity || !v.policyRequest))throw Error('Missing policy correlation');
   if(v.expectedRevision!==undefined && (typeof v.expectedRevision!=='number' || !Number.isSafeInteger(v.expectedRevision) || v.expectedRevision<0))throw Error('Invalid pending revision');
@@ -32,7 +33,8 @@ function parseInput(value:unknown):PendingInput {
 }
 function parseRecord(raw:string,key:string):PendingRecord {
   const v=JSON.parse(raw) as Record<string,unknown>;const input=parseInput(v);
-  if(v.schema!==2 || typeof v.recordId!=='string' || key!==prefix+v.recordId || v.endpoint!==endpoints[input.operation] || !['Pending','RecoveryNeeded','Resolved'].includes(String(v.state)))throw Error('Invalid registry record');
+  if(v.schema!==2 || typeof v.recordId!=='string' || key!==prefix+v.recordId || v.endpoint!==endpoints[input.operation] || !['Pending','RecoveryNeeded','AuthenticationRejected','Resolved'].includes(String(v.state)) ||
+     (v.state==='AuthenticationRejected' && !input.createRequest))throw Error('Invalid registry record');
   return {...input,recordId:v.recordId,schema:2,endpoint:v.endpoint as string,state:v.state as PendingRecord['state']};
 }
 function all():PendingRecord[] {
@@ -44,8 +46,8 @@ function scoped(record:PendingRecord,scope:PendingScope){return record.companyId
 export function migrateLegacyPending(scope:PendingScope):void {
   const raw=localStorage.getItem(legacyKey);if(raw===null)return;
   const input=parseInput(JSON.parse(raw));
-  // Never assign an untrusted or different identity to the active session.
-  if(input.companyId!==scope.companyId || input.actorId!==scope.actorId)throw Error('Legacy identity mismatch');
+  // Leave another actor or company's legacy record for its original session.
+  if(input.companyId!==scope.companyId || input.actorId!==scope.actorId)return;
   const key=prefix+'legacy';const existing=localStorage.getItem(key);
   if(existing!==null){const found=parseRecord(existing,key);if(JSON.stringify(parseInput(found))!==JSON.stringify(input))throw Error('Legacy migration conflict');}
   else localStorage.setItem(key,JSON.stringify({...input,recordId:'legacy',schema:2,endpoint:endpoints[input.operation],state:'RecoveryNeeded'}));
@@ -61,7 +63,15 @@ export function registerPending(input:PendingInput):PendingRecord {
   const record:PendingRecord={...valid,recordId:crypto.randomUUID(),schema:2,endpoint:endpoints[valid.operation],state:'Pending'};
   localStorage.setItem(prefix+record.recordId,JSON.stringify(record));changed();return record;
 }
-function transition(scope:PendingScope,id:string,state:PendingRecord['state']):void {const key=prefix+id;const raw=localStorage.getItem(key);if(raw===null)throw Error('Pending missing');const item=parseRecord(raw,key);if(!scoped(item,scope) || item.state==='Resolved')throw Error('Pending scope mismatch');localStorage.setItem(key,JSON.stringify({...item,state}));changed();}
+function transition(scope:PendingScope,id:string,state:PendingRecord['state']):void {
+  const key=prefix+id;const raw=localStorage.getItem(key);
+  if(raw===null)throw Error('Pending missing');
+  const item=parseRecord(raw,key);
+  if(!scoped(item,scope) || item.state==='Resolved')throw Error('Pending scope mismatch');
+  if(state==='AuthenticationRejected' && (item.state!=='Pending' || !item.createRequest))return;
+  localStorage.setItem(key,JSON.stringify({...item,state}));changed();
+}
+export function markAuthenticationRejected(scope:PendingScope,id:string):void {transition(scope,id,'AuthenticationRejected');}
 export function markRecoveryNeeded(scope:PendingScope,id:string):void {transition(scope,id,'RecoveryNeeded');}
 export function resolvePending(scope:PendingScope,id:string):void {transition(scope,id,'Resolved');}
 export function clearResolved(scope:PendingScope,id:string):void {const key=prefix+id;const raw=localStorage.getItem(key);if(raw===null)throw Error('Pending missing');const item=parseRecord(raw,key);if(!scoped(item,scope) || item.state!=='Resolved')throw Error('Unresolved operation');localStorage.removeItem(key);changed();}
@@ -72,6 +82,7 @@ const customerCommands:PendingOperation[]=['CO-accept','CO-reject','DerivedSales
 const salesCommands:PendingOperation[]=['DirectSalesMaintain','SalesPrice','SalesCommit','FulfillmentPlan','SAL-13','SAL-14','SAL-15'];
 const executionCommands:PendingOperation[]=['FulfillmentCancel','FulfillmentDestination','StockDeparture','SuccessfulDelivery','ShipmentRecord','ReservationCreate','ReservationRelease'];
 export function conflictsWithPending(item:PendingRecord,operation:PendingOperation,target:string,deps:OperationDependencies={}):boolean {
+  if(item.state==='AuthenticationRejected')return operation==='CO-create' && (!target || item.target===target);
   if(operation==='CO-create') {
     if(item.operation==='CO-create')return !target || item.target===target;
     return ['RelationshipLifecycle','CFG-04','WF-01','WF-02'].includes(item.operation);

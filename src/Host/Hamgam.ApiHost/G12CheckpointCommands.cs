@@ -22,10 +22,12 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace Hamgam.ApiHost.G12;
 
 public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,string Amount,string? Uom=null);
-public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines,string? Notes=null);
+public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines,string? Notes=null,
+    string? ExpectedCompanyId=null,string? ExpectedActorId=null);
 public sealed record CustomerCreateIntentRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines,Guid EnvironmentId,long Generation,string? Notes=null);
 public sealed record CustomerCreateIntentRecoveryRequest(string IdempotencyKey,Guid EnvironmentId);
 public sealed record CustomerCreateKeyRecoveryRequest(string IdempotencyKey);
+public sealed record CustomerCreateKeyClosureRequest(string IdempotencyKey,string ExpectedCompanyId,string ExpectedActorId);
 public sealed record VersionedCommand(string ExpectedVersion,string IdempotencyKey,AcceptancePriceRequest? Pricing=null);
 public sealed record CustomerRejectionRequest(string ExpectedVersion,string IdempotencyKey,string? Reason);
 public sealed record FulfillmentCancellationRequest(string ExpectedVersion,string IdempotencyKey,string Reason);
@@ -409,11 +411,24 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             var context=await contexts.GetAsync(ct);if(context?.Actor is null || context.Company is null)return Result("ContextUnavailable");
             if(!await authorizer.CanCreateCustomerOrderAsync(context,ct))return Result("Unauthorized");
             if(request is null || string.IsNullOrWhiteSpace(request.IdempotencyKey) || request.IdempotencyKey.Length>200)return Result("InvalidInput");
-            var result=await writer.RecoverByActorAndKeyAsync(context.Company,context.Actor,request.IdempotencyKey,ct);
-            if(result.Status==AtomicOrderCreateStatus.LegacyRecoveryUnavailable)return Result("LegacyRecoveryUnavailable");
-            if(result.Status!=AtomicOrderCreateStatus.Replayed || result.Order is null || result.Version is null)return Result("UnknownOutcome");
-            var order=result.Order;return Result("Success",new {id=order.Id.Value,number=order.BusinessNumber.Value,version=result.Version.OpaqueValue,actorId=context.Actor.Value,relationshipId=order.Relationship.Value,notes=order.Notes,lines=order.Lines.Select(x=>new {lineId=x.Id.Value,productId=x.Product.Value,amount=x.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value}).ToArray(),replayed=true});
+            return CreationKeyOutcome(await writer.RecoverByActorAndKeyAsync(context.Company,context.Actor,request.IdempotencyKey,ct),context.Actor.Value);
         } catch(OperationCanceledException){throw;} catch(Exception e) when(Invalid(e)){return Result("InvalidInput");} catch(Exception){return Result("UnknownOutcome");}
+    }
+    public async Task<IActionResult> CloseCreateByKey(CustomerCreateKeyClosureRequest request,CancellationToken ct)
+    {
+        if(string.IsNullOrWhiteSpace(request.IdempotencyKey) || request.IdempotencyKey.Length>200 ||
+            string.IsNullOrWhiteSpace(request.ExpectedCompanyId) || string.IsNullOrWhiteSpace(request.ExpectedActorId))return Result("InvalidInput");
+        var reconciliation=services.GetRequiredService<CustomerCreateReconciliation>();
+        var outcome=await reconciliation.CloseLegacyAsync(request.IdempotencyKey,ct);
+        return outcome is null?Result("Unauthorized"):CreationKeyOutcome(outcome,request.ExpectedActorId);
+    }
+    private IActionResult CreationKeyOutcome(AtomicOrderCreateResult result,string actor)
+    {
+        if(result.Status==AtomicOrderCreateStatus.Fenced)return Result("NotApplied");
+        if(result.Status==AtomicOrderCreateStatus.LegacyRecoveryUnavailable)return Result("LegacyRecoveryUnavailable");
+        if(result.Status!=AtomicOrderCreateStatus.Replayed || result.Order is null || result.Version is null)return Result("UnknownOutcome");
+        var order=result.Order;
+        return Result("Success",new {id=order.Id.Value,number=order.BusinessNumber.Value,version=result.Version.OpaqueValue,actorId=actor,relationshipId=order.Relationship.Value,notes=order.Notes,lines=order.Lines.Select(x=>new {lineId=x.Id.Value,productId=x.Product.Value,amount=x.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value}).ToArray(),replayed=true});
     }
     [HttpPost("customer-orders/{id}/accept")]
     public async Task<IActionResult> Accept(string id,VersionedCommand request,CancellationToken ct)

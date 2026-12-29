@@ -33,9 +33,20 @@ internal sealed class CustomerCreateIntentStore(SalesOrderPersistenceContext db)
     // Only invoke after the caller has proved that legacy writers are quiesced
     // and every writer now honors this same lock. No absence-based conclusion
     // is valid while an old writer can still commit without consulting it.
-    internal async Task<bool> FenceNewIdentityAsync(byte[] company, byte[] key, byte[] actor, Guid environment, CancellationToken ct)
+    internal Task<bool> FenceNewIdentityAsync(byte[] company, byte[] key, byte[] actor, Guid environment, CancellationToken ct)
     {
-        if (company.Length == 0 || key.Length == 0 || actor.Length == 0 || environment == Guid.Empty) throw new ArgumentException("Invalid scope.");
+        if (environment == Guid.Empty) throw new ArgumentException("Invalid environment.");
+        return InsertFenceAsync(company,key,actor,environment,ct);
+    }
+
+    // Empty environment identifies a legacy closure, which has no guarded
+    // execution generation. Every writer rejects the durable fence.
+    internal Task<bool> FenceLegacyIdentityAsync(byte[] company, byte[] key, byte[] actor, CancellationToken ct)
+        => InsertFenceAsync(company,key,actor,Guid.Empty,ct);
+
+    private async Task<bool> InsertFenceAsync(byte[] company, byte[] key, byte[] actor, Guid environment, CancellationToken ct)
+    {
+        if (company.Length == 0 || key.Length == 0 || actor.Length == 0) throw new ArgumentException("Invalid scope.");
         var hash = SHA256.HashData(key);
         var current = await LockAsync(company, hash, ct);
         if (current is not null) return false;

@@ -177,6 +177,99 @@ test('customer creation keeps form data after unknown outcome until the original
   await chooseCustomer();fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
   assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'');
 });
+test('pre-execution authentication rejection preserves customer creation for explicit same-key retry after sign-in',async()=>{
+  const submissions=[];
+  const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commandTransport:customerOrderFixture(['create','accept'],(path,init)=>{
+    if(path!=='/candidate/checkpoint/customer-orders')return;
+    submissions.push(JSON.parse(init.body));
+    if(submissions.length===1)return Response.json({code:'AuthenticationRequiredBeforeExecution'},{status:401});
+    return Response.json({id:'co',number:'CO-1',version:'v1'});
+  })};
+  const before=render(React.createElement(App,{orderReads:reads}));journey();await fillOrder();
+  await submitAction('ایجاد سفارش مشتری');
+  await screen.findByText(/نشست پیش از ثبت درخواست منقضی شد/);
+  const [submitted]=submissions;
+  assert.equal(submitted.expectedCompanyId,'c');assert.equal(submitted.expectedActorId,'a');
+  before.unmount();
+  render(React.createElement(App,{orderReads:reads}));journey();
+  const retry=await screen.findByRole('button',{name:'ارسال دوبارهٔ درخواست اصلی ایجاد سفارش'});
+  assert.equal(submissions.length,1);
+  const previousConfirm=window.confirm;window.confirm=()=>true;
+  try {await act(async()=>fireEvent.click(retry));} finally {window.confirm=previousConfirm;}
+  await screen.findByText('CO-1',{selector:'.journey-result bdi'});
+  assert.deepEqual(submissions,[submitted,submitted]);
+  assert.ok(screen.getByRole('button',{name:'بررسی پذیرش سفارش مشتری'}));
+  assert.equal(screen.queryByRole('button',{name:'ارسال دوبارهٔ درخواست اصلی ایجاد سفارش'}),null);
+});
+test('session expiry during customer creation preserves the committed result for the workspace after sign-in',async()=>{
+  let submitted;let creates=0;let expired=false;let finishCreate;
+  const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commandTransport:customerOrderFixture(['create','accept'],async(path,init)=>{
+    if(path==='/candidate/checkpoint/customer-orders'){
+      creates++;submitted=JSON.parse(init.body);
+      return new Promise(resolve=>{finishCreate=resolve;});
+    }
+    if(path==='/candidate/checkpoint/customer-orders/recover-create-key'){
+      assert.equal(expired,false);
+      assert.deepEqual(JSON.parse(init.body),{idempotencyKey:submitted.idempotencyKey});
+      return Response.json({id:'co',number:'CO-1',version:'v1',replayed:true,actorId:'a',relationshipId:'relationship',
+        lines:submitted.lines.map(l=>({lineId:l.lineId,productId:l.productOrSalesLineId,amount:l.amount,uom:l.uom}))});
+    }
+  })};
+  const before=render(React.createElement(App,{orderReads:reads}));journey();await fillOrder();
+  await submitAction('ایجاد سفارش مشتری');
+  await waitForUi(()=>assert.equal(creates,1));
+  expired=true;before.unmount();
+  await act(async()=>finishCreate(Response.json({id:'co',number:'CO-1',version:'v1'})));
+  assert.ok(Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).some(k=>k?.startsWith('hamgam.workflow.pending.v2.')));
+  expired=false;
+  render(React.createElement(App,{orderReads:reads}));journey();
+  const recover=await screen.findByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'});
+  await act(async()=>fireEvent.click(recover));
+  await screen.findByText('نتیجه اصلی ایجاد سفارش بازیابی شد.');
+  assert.equal(creates,1);
+  assert.ok(screen.getByRole('button',{name:'بررسی پذیرش سفارش مشتری'}));
+});
+for(const committed of [false,true])test(`legacy customer creation abandonment ${committed?'recovers a committed order':'waits for terminal closure before releasing the record'}`,async()=>{
+  const recordId='legacy-create';
+  const storageKey='hamgam.workflow.pending.v2.'+recordId;
+  const unrelatedKey='hamgam.workflow.pending.v2.unrelated';
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['relationship','line','product','1','EA'])));
+  const contextIdentity=Buffer.from(digest).toString('hex');
+  const record={companyId:'c',actorId:'a',operation:'CO-create',key:'original',target:'relationship',
+    submittedAt:acceptanceDate,contextIdentity,recordId,schema:2,endpoint:'customer-create-key',state:'RecoveryNeeded'};
+  localStorage.setItem(storageKey,JSON.stringify(record));
+  localStorage.setItem(unrelatedKey,JSON.stringify({...record,recordId:'unrelated',key:'unrelated',target:'other-relationship',submittedAt:'2026-03-02T10:00:00Z'}));
+  const calls=[];
+  const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},
+    commandTransport:customerOrderFixture(['create','accept','close-customer-create-key'],(path,init)=>{
+      if(path==='/candidate/checkpoint/customer-orders/close-create-key'){
+        calls.push(JSON.parse(init.body));
+        if(calls.length===1)return Response.json({code:'InProgress'},{status:409});
+        if(committed)return Response.json({id:'co',number:'CO-1',version:'v1',replayed:true,actorId:'a',relationshipId:'relationship',
+          lines:[{lineId:'line',productId:'product',amount:'1',uom:'EA'}]});
+        return Response.json({code:'NotApplied'},{status:409});
+      }
+    })};
+  render(React.createElement(App,{orderReads:reads}));journey();
+  const label='صرف‌نظر از درخواست و شروع مجدد';
+  const abandon=await screen.findByRole('button',{name:label});
+  const previousConfirm=window.confirm;
+  try{
+    window.confirm=()=>false;
+    await act(async()=>fireEvent.click(abandon));
+    assert.deepEqual(calls,[]);
+    window.confirm=()=>true;
+    await act(async()=>fireEvent.click(abandon));
+    await screen.findByText(/تعیین تکلیف درخواست تأیید نشد/);
+    assert.equal(localStorage.getItem(storageKey),JSON.stringify(record));
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:label})));
+  }finally{window.confirm=previousConfirm;}
+  await screen.findByText(committed?'نتیجه اصلی ایجاد سفارش بازیابی شد.':'درخواست اصلی بدون ثبت سفارش بسته شد. می‌توانید سفارش جدیدی ایجاد کنید.');
+  assert.equal(!!screen.queryByRole('button',{name:'بررسی پذیرش سفارش مشتری'}),committed);
+  assert.equal(localStorage.getItem(storageKey),null);
+  assert.ok(localStorage.getItem(unrelatedKey));
+  assert.deepEqual(calls,Array.from({length:2},()=>({idempotencyKey:'original',expectedCompanyId:'c',expectedActorId:'a'})));
+});
 test('customer order optional notes survive all four steps, appear in review and clear after confirmed success',async()=>{
   const notes='تحویل در صبح\nبا هماهنگی مشتری';let submitted;
   const reads={async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commandTransport:customerOrderFixture(['create','accept'],(path,init)=>{

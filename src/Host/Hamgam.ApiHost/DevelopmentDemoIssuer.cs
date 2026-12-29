@@ -48,9 +48,10 @@ public sealed class DevelopmentDemoIssuer
         var user=SHA256.HashData(Encoding.UTF8.GetBytes(credentials?.Username ?? ""));var password=SHA256.HashData(Encoding.UTF8.GetBytes(credentials?.Password ?? ""));
         if(!CryptographicOperations.FixedTimeEquals(user,usernameHash) | !CryptographicOperations.FixedTimeEquals(password,passwordHash)) {await Task.Delay(300,http.RequestAborted);http.Response.StatusCode=401;return;}
         var now=DateTime.UtcNow;var header=new JwtHeader(new SigningCredentials(new SymmetricSecurityKey(signing),SecurityAlgorithms.HmacSha256)) {["typ"]="at+jwt"};
-        var payload=new JwtPayload(issuer,KeycloakReadAuthentication.ApiAudience,[new Claim("sub",subject),new Claim("azp",KeycloakReadAuthentication.AllowedClient)],now,now.AddMinutes(15),now);
+        const int accessTokenSeconds=30*60;
+        var payload=new JwtPayload(issuer,KeycloakReadAuthentication.ApiAudience,[new Claim("sub",subject),new Claim("azp",KeycloakReadAuthentication.AllowedClient)],now,now.AddSeconds(accessTokenSeconds),now);
         var token=new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(header,payload));
-        await http.Response.WriteAsJsonAsync(new {access_token=token,token_type="Bearer",expires_in=900},http.RequestAborted);
+        await http.Response.WriteAsJsonAsync(new {access_token=token,token_type="Bearer",expires_in=accessTokenSeconds},http.RequestAborted);
     }
     private sealed record Credentials(string? Username,string? Password);
 }

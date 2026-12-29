@@ -39,23 +39,40 @@ public sealed class AcceptanceRecoverySqlTests
             async (_,_)=>{if(gate is not null)await gate();return true;},(current,_)=>Task.FromResult<CustomerOrder?>(current.Accept(who??actor,DateTimeOffset.UtcNow)),(_,_,_)=>Task.FromResult(true),(_,_,_,_)=>fail?Task.FromException(new InvalidOperationException("Injected rollback")):Task.CompletedTask,ct);
         try {
             await db.GetService<IMigrator>().MigrateAsync("20261129192628_AddCustomerCreateEnvironment",ct);
-            var old=await Create("legacy");
-            var owner=InternalIdentityKeyV1.Encode(company.Value);var target=InternalIdentityKeyV1.Encode(old.Id.Value);
+            // Seed with the historical columns because the current EF model
+            // includes Notes and AcceptedPricing from later migrations.
+            var oldId=new CustomerOrderId("legacy");
+            var owner=InternalIdentityKeyV1.Encode(company.Value);var target=InternalIdentityKeyV1.Encode(oldId.Value);
+            var relationship=InternalIdentityKeyV1.Encode("relationship");
+            var line=InternalIdentityKeyV1.Encode("line-legacy");
+            var product=InternalIdentityKeyV1.Encode("product");
+            var unit=InternalIdentityKeyV1.Encode("EA");
+            var quantity=new byte[16];quantity[0]=1;
+            CustomerOrderVersion oldVersion;
             byte[] originalResultVersion;
             await using(var tx=await db.Database.BeginTransactionAsync(ct)) {
-                var header=await db.Headers.SingleAsync(x=>x.Id==target,ct);
-                var lines=await db.Lines.Where(x=>x.OrderId==target).OrderBy(x=>x.Position).ToArrayAsync(ct);
-                var original=CustomerOrderReadMaterialMapper.Restore(SqlCustomerOrderReader.RestoreMaterial(header,lines,[])).Order;
-                CustomerOrderWritePreparation.Stage(db,header,lines,[],company,old.Id,old.Version,original.Accept(actor,DateTimeOffset.UtcNow));
-                await db.SaveChangesAsync(ct);originalResultVersion=header.Version.ToArray();
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO sales.CustomerOrderNumberCounters (Company,LastNumber) VALUES ({owner},1);
+                    INSERT INTO sales.CustomerOrders (Id,Company,Relationship,NumberSequence,State) VALUES ({target},{owner},{relationship},1,0);
+                    INSERT INTO sales.CustomerOrderLines (OrderId,Position,LineId,Product,Uom,QuantityBits) VALUES ({target},0,{line},{product},{unit},{quantity});
+                    """,ct);
+                var previousVersion=await db.Database.SqlQuery<byte[]>($"SELECT Version AS Value FROM sales.CustomerOrders WHERE Id={target}").SingleAsync(ct);
+                oldVersion=new(Convert.ToBase64String(previousVersion));
+                var actorKey=InternalIdentityKeyV1.Encode(actor.Value);
+                var acceptedAt=DateTimeOffset.UtcNow;
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE sales.CustomerOrders SET State=1 WHERE Id={target};
+                    INSERT INTO sales.CustomerOrderHistory (OrderId,State,Actor,At) VALUES ({target},1,{actorKey},{acceptedAt});
+                    """,ct);
+                originalResultVersion=await db.Database.SqlQuery<byte[]>($"SELECT Version AS Value FROM sales.CustomerOrders WHERE Id={target}").SingleAsync(ct);
                 var keyBytes=SqlCustomerOrderMaintenance.Encode("legacy-key");
-                db.AcceptanceRequests.Add(new(){Company=owner,OrderId=target,KeyBytes=keyBytes,KeyHash=SHA256.HashData(keyBytes),RequestBytes=SqlCustomerOrderMaintenance.Encode(old.Id.Value,old.Version.OpaqueValue),ResultVersion=originalResultVersion,CommittedAt=DateTimeOffset.UtcNow});
+                db.AcceptanceRequests.Add(new(){Company=owner,OrderId=target,KeyBytes=keyBytes,KeyHash=SHA256.HashData(keyBytes),RequestBytes=SqlCustomerOrderMaintenance.Encode(oldId.Value,oldVersion.OpaqueValue),ResultVersion=originalResultVersion,CommittedAt=acceptedAt});
                 await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
             }
             db.ChangeTracker.Clear();
             await db.Database.MigrateAsync(ct);
             var writer=new SqlCustomerOrderMaintenance(db);
-            var legacy=await writer.RecoverAcceptanceAsync(company,actor,old.Id,old.Version,"legacy-key",ct,true);
+            var legacy=await writer.RecoverAcceptanceAsync(company,actor,oldId,oldVersion,"legacy-key",ct,true);
             Assert.Equal(SqlMaintenanceStatus.Replayed,legacy.Status);Assert.Equal(Convert.ToBase64String(originalResultVersion),legacy.Version!.OpaqueValue);
             Assert.Empty(await db.ClosedAcceptanceKeys.ToListAsync(ct));
 

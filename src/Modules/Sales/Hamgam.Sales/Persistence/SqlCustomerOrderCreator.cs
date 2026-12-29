@@ -126,15 +126,39 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
     }
 
     // Actor-scoped key lookup reconstructs the original result only from durable owner evidence.
-    public async Task<AtomicOrderCreateResult> RecoverByActorAndKeyAsync(CompanyId company,ActorId actor,string key,CancellationToken ct=default)
+    public Task<AtomicOrderCreateResult> RecoverByActorAndKeyAsync(CompanyId company,ActorId actor,string key,CancellationToken ct=default)
+        => ReconcileByActorAndKeyAsync(company,actor,key,closeUnused:false,ct);
+
+    // The application authorizes closure separately. Receipt lookup and fence
+    // insertion share the key lock used by both creation paths and Prepare.
+    internal Task<AtomicOrderCreateResult> CloseLegacyByActorAndKeyAsync(CompanyId company,ActorId actor,string key,CancellationToken ct)
+        => ReconcileByActorAndKeyAsync(company,actor,key,closeUnused:true,ct);
+
+    private async Task<AtomicOrderCreateResult> ReconcileByActorAndKeyAsync(CompanyId company,ActorId actor,string key,bool closeUnused,CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(company);ArgumentNullException.ThrowIfNull(actor);ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        var owner=InternalIdentityKeyV1.Encode(company.Value);var keyBytes=EncodeStrings(key);var hash=SHA256.HashData(keyBytes);
+        if(key.Length>200)return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        var owner=InternalIdentityKeyV1.Encode(company.Value);var actorBytes=InternalIdentityKeyV1.Encode(actor.Value);
+        var keyBytes=EncodeStrings(key);var hash=SHA256.HashData(keyBytes);
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        var store=new CustomerCreateIntentStore(db);
+        var intent=await store.LockAsync(owner,hash,ct);
+        if(intent is not null && (!intent.KeyBytes.SequenceEqual(keyBytes) || !intent.Actor.SequenceEqual(actorBytes)))
+            return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         var prior=await db.Requests.AsNoTracking().SingleOrDefaultAsync(x=>x.Company==owner && x.KeyHash==hash,ct);
-        if(prior is null || !prior.KeyBytes.SequenceEqual(keyBytes))return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        if(prior is null){
+            if(intent is {State:2,Generation:>0,ReconciledAt:not null} && intent.ReconciledBy?.SequenceEqual(actorBytes)==true)
+                return new(AtomicOrderCreateStatus.Fenced);
+            if(intent is not null || !closeUnused || !await store.FenceLegacyIdentityAsync(owner,keyBytes,actorBytes,ct))
+                return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+            await tx.CommitAsync(ct);
+            return new(AtomicOrderCreateStatus.Fenced);
+        }
+        if(!prior.KeyBytes.SequenceEqual(keyBytes) ||
+            (intent is not null && (intent.State!=1 || intent.RequestBytes?.SequenceEqual(prior.RequestBytes)!=true)))
+            return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         if(prior.Actor is null)return new(AtomicOrderCreateStatus.LegacyRecoveryUnavailable);
-        if(!prior.Actor.SequenceEqual(InternalIdentityKeyV1.Encode(actor.Value)) || prior.OriginalVersion is not {Length:8})return new(AtomicOrderCreateStatus.RecoveryUnavailable);
+        if(!prior.Actor.SequenceEqual(actorBytes) || prior.OriginalVersion is not {Length:8})return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         try {
             var (relationship,lines,notes)=DecodeRequest(prior.RequestBytes);
             if(!EncodeRequest(relationship,lines,notes).SequenceEqual(prior.RequestBytes))return new(AtomicOrderCreateStatus.RecoveryUnavailable);
