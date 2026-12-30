@@ -29,7 +29,8 @@ public sealed record ResourceRef(string CompanyId, string ObjectType, string Id)
 public sealed record ResourceView<T>(ResourceRef Ref, string Version, T Facts);
 public sealed record QuantityView(string Amount, string Uom);
 public sealed record MoneyView(string Amount, string Currency);
-public sealed record CustomerLineView(string LineId, string ProductId, QuantityView Quantity);
+public sealed record CustomerLineView(string LineId, string ProductId, QuantityView Quantity,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] CustomerOrderBundle? Bundle = null);
 public sealed record SalesLineView(string LineId, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceLineId, string ProductId, QuantityView Quantity, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MoneyView? Price, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MoneyView? LineAmount = null);
 public sealed record CommittedSalesLineView(string LineId, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceLineId, string ProductId, string ProductKind, QuantityView Quantity, MoneyView Price);
 public sealed record SalesCommitmentView(string ActorId, DateTimeOffset At, string PartyKind, string PartyId, IReadOnlyList<CommittedSalesLineView> Lines,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] MoneyView? Discount=null);
@@ -92,7 +93,7 @@ public sealed class G12OrderReads(IG12TrustedIdentityProvider? identities, IG12R
             if (result.Code != CustomerOrderReadCode.Success || result.Value is null || bridge.Found?.Version is null || string.IsNullOrWhiteSpace(bridge.Found.Version.OpaqueValue)) return Error(503,"TechnicalFailure");
             var o=result.Value;
             return new(200,new ResourceView<CustomerFacts>(Ref(o.Company,"CustomerOrder",o.Id.Value),bridge.Found.Version.OpaqueValue,
-                new(o.BusinessNumber.Value,Ref(o.Company,"CustomerRelationship",o.Relationship.Value),o.State.ToString(),o.Lines.Select(l=>new CustomerLineView(l.Id.Value,l.Product.Value,Quantity(l.Quantity))).ToArray(),o.Notes,G12AcceptancePricing.Accepted(bridge.Found.Order))));
+                new(o.BusinessNumber.Value,Ref(o.Company,"CustomerRelationship",o.Relationship.Value),o.State.ToString(),o.Lines.Select(l=>new CustomerLineView(l.Id.Value,l.Product.Value,Quantity(l.Quantity),l.Bundle)).ToArray(),o.Notes,G12AcceptancePricing.Accepted(bridge.Found.Order))));
         } catch (OperationCanceledException) { throw; } catch (Exception) { return Error(503,"TechnicalFailure"); }
     }
     public async ValueTask<Outcome> SalesByNumberAsync(string? number, Hamgam.Sales.Persistence.SqlSalesDraftStore? store,

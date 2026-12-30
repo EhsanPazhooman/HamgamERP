@@ -5,6 +5,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Hamgam.Product.Contracts;
 
 namespace Hamgam.Product.Persistence;
 
@@ -26,6 +27,25 @@ public sealed class ProductDbContext(DbContextOptions<ProductDbContext> options)
         var comparer = new ValueComparer<byte[]>((a, b) => a != null && b != null && a.SequenceEqual(b), a => a.Aggregate(17, (h, b) => unchecked(h * 31 + b)), a => (byte[])a.Clone());
         row.Metadata.FindProperty(nameof(ProductRow.Id))!.SetValueComparer(comparer);
         row.Metadata.FindProperty(nameof(ProductRow.CompanyKey))!.SetValueComparer(comparer);
+
+        var bundle = modelBuilder.Entity<ProductBundleRow>();
+        bundle.ToTable("ProductBundles");
+        bundle.HasKey(x => x.Id);
+        bundle.Property(x => x.Id).ValueGeneratedNever();
+        bundle.Property(x => x.CompanyKey).HasMaxLength(258).IsRequired();
+        bundle.Property(x => x.Code).HasMaxLength(BundleDefinition.CodeLimit).UseCollation("Latin1_General_100_CI_AS");
+        bundle.Property(x => x.Name).HasMaxLength(BundleDefinition.NameLimit).UseCollation("Latin1_General_100_CI_AS");
+        bundle.Property(x => x.Description).HasMaxLength(BundleDefinition.DescriptionLimit);
+        bundle.Property(x => x.Version).IsRowVersion();
+        bundle.HasIndex(x => new { x.CompanyKey, x.Code }).IsUnique();
+        var component = modelBuilder.Entity<ProductBundleComponentRow>();
+        component.ToTable("ProductBundleComponents");
+        component.HasKey(x => new { x.BundleId, x.Position });
+        component.Property(x => x.ProductId).HasMaxLength(258).IsRequired();
+        component.Property(x => x.QuantityBits).HasColumnType("binary(16)").IsRequired();
+        component.Ignore(x => x.Quantity);
+        bundle.HasMany(x => x.Components).WithOne().HasForeignKey(x => x.BundleId);
+        component.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
     }
     private void ValidateChanges()
     {

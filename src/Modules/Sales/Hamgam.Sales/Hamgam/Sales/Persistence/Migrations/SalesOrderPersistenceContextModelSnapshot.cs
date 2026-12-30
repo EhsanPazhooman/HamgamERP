@@ -674,6 +674,17 @@ namespace Hamgam.Sales.Persistence.Migrations
                     b.Property<int>("Position")
                         .HasColumnType("int");
 
+                    b.Property<string>("BundleCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid?>("BundleGroupId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("BundleName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<byte[]>("LineId")
                         .IsRequired()
                         .HasColumnType("varbinary(258)");

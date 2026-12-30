@@ -37,7 +37,8 @@ public sealed class CreateEmptyCustomerOrder(IEffectiveContextAccessor? contexts
         if (authorizer is null || !await authorizer.CanCreateCustomerOrderAsync(context, ct)) return new(CreateCustomerOrderCode.Unauthorized);
         if (relationshipId is null || initialLines is null || string.IsNullOrWhiteSpace(idempotencyKey) || creator is null) return new(CreateCustomerOrderCode.InvalidInput);
         var lines = initialLines.ToArray();
-        if (lines.Any(x => x is null) || lines.Select(x => x.Id).Distinct().Count() != lines.Length) return new(CreateCustomerOrderCode.InvalidInput);
+        if (lines.Any(x => x is null) || lines.Select(x => x.Id).Distinct().Count() != lines.Length ||
+            !CustomerOrderBundle.HasConsistentSnapshots(lines)) return new(CreateCustomerOrderCode.InvalidInput);
         try
         {
             var orderId = ids.NewId();

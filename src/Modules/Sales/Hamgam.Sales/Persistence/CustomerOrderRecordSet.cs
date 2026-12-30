@@ -12,7 +12,7 @@ namespace Hamgam.Sales.Persistence;
 internal sealed record CustomerOrderRootRecord(string Id, string Company, string Relationship, string Number,
     CustomerOrderState State, string Version, string? Notes = null, AcceptancePricing? Pricing = null);
 internal sealed record CustomerOrderLineRecord(string OrderId, string Company, int Position, string Id,
-    string Product, decimal Amount, string Uom);
+    string Product, decimal Amount, string Uom, CustomerOrderBundle? Bundle = null);
 internal sealed record CustomerOrderDecisionRecord(string OrderId, string Company, CustomerOrderState Kind,
     string Actor, DateTimeOffset At, string? Reason);
 
@@ -41,7 +41,7 @@ internal static class CustomerOrderRecordMapper
         var root = new CustomerOrderRootRecord(snapshot.Id.Value, snapshot.Company.Value, snapshot.Relationship.Value,
             snapshot.Number.Value, snapshot.State, snapshot.Version.OpaqueValue, snapshot.Notes, snapshot.Pricing);
         var lines = snapshot.Lines.Select((line, index) => new CustomerOrderLineRecord(root.Id, root.Company, index,
-            line.Id.Value, line.Product.Value, line.Quantity.Amount, line.Quantity.Uom.Value));
+            line.Id.Value, line.Product.Value, line.Quantity.Amount, line.Quantity.Uom.Value, line.Bundle));
         CustomerOrderDecisionRecord? decision = snapshot.Acceptance is { } a
             ? new(root.Id, root.Company, CustomerOrderState.Accepted, a.Actor.Value, a.At, null)
             : snapshot.Rejection is { } r ? new(root.Id, root.Company, CustomerOrderState.Rejected, r.Actor.Value, r.At, r.Reason) : null;
@@ -63,7 +63,7 @@ internal static class CustomerOrderRecordMapper
         if (ordered.Where((line, position) => line.Position != position).Any())
             throw new ArgumentException("Invalid line positions.", nameof(records));
         var lines = ordered.Select(line => new CustomerOrderLine(new(line.Id), new(line.Product),
-            new Quantity(line.Amount, new UomId(line.Uom)))).ToArray();
+            new Quantity(line.Amount, new UomId(line.Uom)), line.Bundle)).ToArray();
         CustomerOrderAcceptance? acceptance = null;
         CustomerOrderRejection? rejection = null;
         if (records.Decision is { } decision)

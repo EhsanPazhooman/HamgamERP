@@ -31,17 +31,37 @@ public sealed record CustomerOrderProductReference
     public CustomerOrderProductReference(string value) { InternalIdentityKeyV1.Validate(value); Value = value; }
     public string Value { get; }
 }
+public sealed record CustomerOrderBundle
+{
+    public CustomerOrderBundle(Guid groupId, string code, string name)
+    {
+        if (groupId == Guid.Empty || string.IsNullOrWhiteSpace(code) || code.Length > 100 ||
+            string.IsNullOrWhiteSpace(name) || name.Length > 200)
+            throw new ArgumentException("Invalid bundle snapshot.");
+        GroupId = groupId;
+        Code = code;
+        Name = name;
+    }
+    public Guid GroupId { get; }
+    public string Code { get; }
+    public string Name { get; }
+
+    public static bool HasConsistentSnapshots(IEnumerable<CustomerOrderLine> items) => items
+        .Where(x => x.Bundle is not null).Select(x => x.Bundle!).Distinct().GroupBy(x => x.GroupId).All(x => x.Count() == 1);
+}
+
 public sealed record CustomerOrderLine
 {
-    public CustomerOrderLine(CustomerOrderLineId id, CustomerOrderProductReference product, Quantity quantity)
+    public CustomerOrderLine(CustomerOrderLineId id, CustomerOrderProductReference product, Quantity quantity, CustomerOrderBundle? bundle = null)
     {
         ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(product); ArgumentNullException.ThrowIfNull(quantity);
         if (quantity.Amount <= 0) throw new ArgumentOutOfRangeException(nameof(quantity));
-        Id = id; Product = product; Quantity = quantity;
+        Id = id; Product = product; Quantity = quantity; Bundle = bundle;
     }
     public CustomerOrderLineId Id { get; }
     public CustomerOrderProductReference Product { get; }
     public Quantity Quantity { get; }
+    public CustomerOrderBundle? Bundle { get; }
 }
 public sealed record CustomerOrderAcceptance
 {
@@ -70,7 +90,8 @@ public sealed class CustomerOrder
         ArgumentNullException.ThrowIfNull(id); ArgumentNullException.ThrowIfNull(company);
         ArgumentNullException.ThrowIfNull(relationship); ArgumentNullException.ThrowIfNull(number);
         var copy = items.ToArray();
-        if (copy.Any(x => x is null) || copy.Select(x => x.Id).Distinct().Count() != copy.Length) throw new ArgumentException("Invalid or duplicate line identity.", nameof(items));
+        if (copy.Any(x => x is null) || copy.Select(x => x.Id).Distinct().Count() != copy.Length || !CustomerOrderBundle.HasConsistentSnapshots(copy))
+            throw new ArgumentException("Invalid lines or inconsistent bundle snapshots.", nameof(items));
         Id = id; Company = company; Relationship = relationship; BusinessNumber = number; Acceptance = acceptance; Rejection = rejection; Notes = NormalizeNotes(notes);
         if (pricing is not null) { if (acceptance is null) throw new ArgumentException("Pricing requires acceptance."); _ = pricing.Totals(copy); }
         Pricing = pricing;
@@ -119,7 +140,8 @@ public sealed class CustomerOrder
     {
         RequireOpen(); ArgumentNullException.ThrowIfNull(line);
         if (!lines.Any(x => x.Id == line.Id)) throw new ArgumentException("Line not found.", nameof(line));
-        return new(Id, Company, Relationship, BusinessNumber, lines.Select(x => x.Id == line.Id ? line : x), null, null, Notes);
+        return new(Id, Company, Relationship, BusinessNumber, lines.Select(x => x.Id == line.Id
+            ? new CustomerOrderLine(line.Id, line.Product, line.Quantity, x.Bundle) : x), null, null, Notes);
     }
     public CustomerOrder DeleteLine(CustomerOrderLineId id)
     {

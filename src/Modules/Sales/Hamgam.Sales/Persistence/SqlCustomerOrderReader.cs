@@ -88,7 +88,8 @@ public sealed class SqlCustomerOrderReader(SalesOrderPersistenceContext db) : IC
             previousPosition = row.Position;
             using var reader = new BinaryReader(new MemoryStream(row.QuantityBits));
             var amount = new decimal(new[] { reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32() });
-            return new CustomerOrderLine(new(InternalIdentityKeyV1.Decode(row.LineId)), new(InternalIdentityKeyV1.Decode(row.Product)), new Quantity(amount, new UomId(InternalIdentityKeyV1.Decode(row.Uom))));
+            return new CustomerOrderLine(new(InternalIdentityKeyV1.Decode(row.LineId)), new(InternalIdentityKeyV1.Decode(row.Product)),
+                new Quantity(amount, new UomId(InternalIdentityKeyV1.Decode(row.Uom))), row.ReadBundle());
         }).ToArray();
         CustomerOrderAcceptance? acceptance = null; CustomerOrderRejection? rejection = null;
         if (facts.Length == 1)

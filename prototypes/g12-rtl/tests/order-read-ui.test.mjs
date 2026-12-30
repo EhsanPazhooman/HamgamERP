@@ -13,6 +13,7 @@ afterEach(()=>{cleanup();localStorage.clear();});
 const ref=(objectType,id)=>({companyId:'c',objectType,id});
 const customer={ref:ref('CustomerOrder','co'),version:'co-v',facts:{businessNumber:'CO',state:'Accepted',relationship:ref('CustomerRelationship','r'),lines:[]}};
 const sales={ref:ref('SalesOrder','so'),version:'so-v',facts:{businessNumber:'SO',state:'Draft',source:ref('CustomerOrder','co'),relationship:ref('CustomerRelationship','r'),lines:[]}};
+const independentRow=index=>within(screen.getByRole('table',{name:'اقلام مستقل'})).getAllByRole('row')[index];
 test('navigation exposes only workspaces supported by current capabilities',()=>{
   render(React.createElement(App,{orderReads:{capabilities:['customer-read'],async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');}}}));
   assert.ok(screen.getByRole('button',{name:'خواندن اطلاعات'}));
@@ -83,7 +84,7 @@ async function fillOrder(){
   await chooseCustomer();
   fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
   await selectReference('کالا','کالای نمونه');
-  fireEvent.change(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار'),{target:{value:'1'}});
+  fireEvent.change(within(independentRow(1)).getByLabelText('مقدار'),{target:{value:'1'}});
 }
 async function submitAction(label){
   if(label==='ایجاد سفارش مشتری')fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));
@@ -101,8 +102,8 @@ test('journey preserves form input across actions and requires explicit confirma
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'تأیید و ایجاد سفارش مشتری'})));assert.equal(calls,1);
   assertCreateStepper(2);
   assert.ok(screen.getByText('مشتری: شرکت نمونه'));
-  assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'1');
-  assert.ok(within(screen.getByRole('group',{name:'قلم 1'})).getByRole('button',{name:/^کالا کالای نمونه/}));
+  assert.equal(within(independentRow(1)).getByLabelText('مقدار').value,'1');
+  assert.ok(within(independentRow(1)).getByRole('button',{name:/^کالا کالای نمونه/}));
 });
 test('successful action offers a user-selected continuation without executing it',async()=>{
   const calls=[];const commands={enabled:()=>true,async execute(name){calls.push(name);return {kind:'success',body:{id:'co',number:'CO-1',version:'v1'}};}};
@@ -118,7 +119,7 @@ test('successful customer creation resets the entire wizard while retaining the 
   render(React.createElement(App,{orderReads:{async customer(){throw Error('unexpected');},async sales(){throw Error('unexpected');},commands,commandTransport:customerOrderFixture(['create','accept'])}}));journey();
   await fillOrder();assertCreateStepper(2);
   fireEvent.click(screen.getByRole('button',{name:'افزودن قلم'}));
-  const second=within(screen.getByRole('group',{name:'قلم 2'}));
+  const second=within(independentRow(2));
   fireEvent.click(second.getByRole('button',{name:/^کالا /}));fireEvent.click(await screen.findByRole('option',{name:/کالای دوم/}));
   fireEvent.change(second.getByLabelText('مقدار'),{target:{value:'0'}});
   assert.ok(screen.getByText('مقدار معتبر و بزرگ‌تر از صفر وارد کنید.'));
@@ -139,7 +140,7 @@ test('successful customer creation resets the entire wizard while retaining the 
   action('create');assertCreateStepper(1);assert.ok(screen.getByRole('button',{name:'مشتری انتخاب کنید'}));
   await chooseCustomer();fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
   assertCreateStepper(2);assert.equal(screen.queryByRole('group',{name:'قلم 2'}),null);
-  const first=within(screen.getByRole('group',{name:'قلم 1'}));
+  const first=within(independentRow(1));
   assert.ok(first.getByRole('button',{name:'کالا انتخاب کنید'}));assert.equal(first.getByLabelText('مقدار').value,'');
   assert.equal(screen.queryByText('مقدار معتبر و بزرگ‌تر از صفر وارد کنید.'),null);
   assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
@@ -159,7 +160,7 @@ test('customer creation keeps form data after unknown outcome until the original
   await submitAction('ایجاد سفارش مشتری');
   const assertPreserved=()=>{
     assertCreateStepper(2);assert.ok(screen.getByText('مشتری: شرکت نمونه'));
-    const first=within(screen.getByRole('group',{name:'قلم 1'}));
+    const first=within(independentRow(1));
     assert.ok(first.getByRole('button',{name:/^کالا کالای نمونه/}));assert.equal(first.getByLabelText('مقدار').value,'1');
     assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
   };
@@ -175,7 +176,7 @@ test('customer creation keeps form data after unknown outcome until the original
   assert.ok(screen.getByRole('button',{name:'بررسی پذیرش سفارش مشتری'}));
   assert.equal(creates,1);assert.equal(recoveries,2);
   await chooseCustomer();fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
-  assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'');
+  assert.equal(within(independentRow(1)).getByLabelText('مقدار').value,'');
 });
 test('pre-execution authentication rejection preserves customer creation for explicit same-key retry after sign-in',async()=>{
   const submissions=[];
@@ -285,7 +286,7 @@ test('customer order optional notes survive all four steps, appear in review and
   fireEvent.click(screen.getByRole('button',{name:'بازگشت به اقلام سفارش'}));assertCreateStepper(2);
   fireEvent.click(screen.getByRole('button',{name:'بازگشت به انتخاب مشتری'}));assertCreateStepper(1);
   fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
-  assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'1');
+  assert.equal(within(independentRow(1)).getByLabelText('مقدار').value,'1');
   fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));assert.equal(input().value,notes);
   fireEvent.click(screen.getByRole('button',{name:'ادامه به بازبینی سفارش'}));assertCreateStepper(4);
   assert.equal(document.querySelector('.order-create .order-notes').textContent,notes);
@@ -434,15 +435,15 @@ test('customer creation generates and persists its technical identity before sub
   await selectReference('کالا','کالای نمونه');
   assert.equal(screen.getByLabelText('واحد اندازه‌گیری').textContent,'عدد');
   assert.equal(screen.queryByRole('combobox',{name:'واحد اندازه‌گیری'}),null);
-  fireEvent.change(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار'),{target:{value:'۲٫۵'}});
+  fireEvent.change(within(independentRow(1)).getByLabelText('مقدار'),{target:{value:'۲٫۵'}});
   fireEvent.click(screen.getByRole('button',{name:'افزودن قلم'}));
-  const second=within(screen.getByRole('group',{name:'قلم 2'}));
+  const second=within(independentRow(2));
   fireEvent.click(second.getByRole('button',{name:/^کالا /}));
   fireEvent.click(await screen.findByRole('option',{name:/کالای دوم/}));
   assert.equal(second.getByLabelText('واحد اندازه‌گیری').textContent,'KG');
   fireEvent.change(second.getByLabelText('مقدار'),{target:{value:'3'}});
   fireEvent.click(screen.getByRole('button',{name:'افزودن قلم'}));
-  fireEvent.click(within(screen.getByRole('group',{name:'قلم 3'})).getByRole('button',{name:'حذف قلم'}));
+  fireEvent.click(within(independentRow(3)).getByRole('button',{name:'حذف قلم'}));
   fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));
   fireEvent.click(screen.getByRole('button',{name:'ادامه به بازبینی سفارش'}));
   const review=screen.getByRole('group',{name:'مرحلهٔ ۴ از ۴ — بازبینی و ایجاد سفارش'});
@@ -457,18 +458,18 @@ test('customer creation generates and persists its technical identity before sub
   assert.equal(Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).some(k=>k?.startsWith('hamgam.workflow.pending.v2.')),false);
   fireEvent.click(screen.getByRole('button',{name:'بازگشت به توضیحات'}));
   fireEvent.click(screen.getByRole('button',{name:'بازگشت به اقلام سفارش'}));
-  assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'۲٫۵');
-  assert.equal(within(screen.getByRole('group',{name:'قلم 2'})).getByLabelText('مقدار').value,'3');
+  assert.equal(within(independentRow(1)).getByLabelText('مقدار').value,'۲٫۵');
+  assert.equal(within(independentRow(2)).getByLabelText('مقدار').value,'3');
   fireEvent.click(screen.getByRole('button',{name:'بازگشت به انتخاب مشتری'}));
   assert.ok(screen.getByRole('button',{name:/^مشتری شرکت نمونه/}));
   fireEvent.click(screen.getByRole('button',{name:'پاک کردن مشتری'}));
   assert.equal(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}).disabled,true);
   await chooseCustomer();
   fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
-  assert.ok(within(screen.getByRole('group',{name:'قلم 1'})).getByRole('button',{name:/^کالا کالای نمونه/}));
-  assert.ok(within(screen.getByRole('group',{name:'قلم 2'})).getByRole('button',{name:/^کالا کالای دوم/}));
-  assert.equal(within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار').value,'۲٫۵');
-  assert.equal(within(screen.getByRole('group',{name:'قلم 2'})).getByLabelText('مقدار').value,'3');
+  assert.ok(within(independentRow(1)).getByRole('button',{name:/^کالا کالای نمونه/}));
+  assert.ok(within(independentRow(2)).getByRole('button',{name:/^کالا کالای دوم/}));
+  assert.equal(within(independentRow(1)).getByLabelText('مقدار').value,'۲٫۵');
+  assert.equal(within(independentRow(2)).getByLabelText('مقدار').value,'3');
   assert.equal(creates,0);
   await submitAction('ایجاد سفارش مشتری');
   assert.ok(submitted,document.body.textContent);assert.match(submitted.idempotencyKey,/^[0-9a-f-]{36}$/i);
@@ -538,7 +539,7 @@ test('customer creation requires at least one configured line',async()=>{
   fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
   assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
   await selectReference('کالا','کالای نمونه');
-  const quantity=within(screen.getByRole('group',{name:'قلم 1'})).getByLabelText('مقدار');
+  const quantity=within(independentRow(1)).getByLabelText('مقدار');
   assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
   fireEvent.change(quantity,{target:{value:'0'}});
   assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
@@ -546,7 +547,7 @@ test('customer creation requires at least one configured line',async()=>{
   assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,false);
   fireEvent.click(screen.getByRole('button',{name:'افزودن قلم'}));
   assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
-  fireEvent.click(within(screen.getByRole('group',{name:'قلم 2'})).getByRole('button',{name:'حذف قلم'}));
+  fireEvent.click(within(independentRow(2)).getByRole('button',{name:'حذف قلم'}));
   fireEvent.click(screen.getByRole('button',{name:'حذف قلم'}));
   assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
   assert.equal(screen.queryByRole('button',{name:'تأیید و ایجاد سفارش مشتری'}),null);
@@ -561,12 +562,169 @@ test('customer creation blocks review when the selected Good has no authoritativ
   journey();await chooseCustomer();
   fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
   await selectReference('کالا','کالای بدون واحد');
-  const line=within(screen.getByRole('group',{name:'قلم 1'}));
+  const line=within(independentRow(1));
   assert.equal(line.getByLabelText('واحد اندازه‌گیری').textContent,'—');
   assert.equal(line.getByLabelText('مقدار').disabled,true);
   assert.ok(line.getByText('واحد کالا در اطلاعات پایه تنظیم نشده است.'));
   assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
   assert.equal(screen.queryByRole('button',{name:'تأیید و ایجاد سفارش مشتری'}),null);
+});
+test('grouped customer creation preserves customized bundles, independent quantities and recovery evidence',async()=>{
+  const choices=[
+    {reference:{id:'first'},displayName:'پکیج اول',code:'K-1'},
+    {reference:{id:'second'},displayName:'پکیج دوم',code:'K-2'}
+  ];
+  const product={reference:ref('Product','product'),displayName:'کالای نمونه',kind:'Good',uom:'EA'};
+  const other={reference:ref('Product','second'),displayName:'کالای دوم',kind:'Good',uom:'KG'};
+  const submitted=[];
+  let alteredReceipt=true;
+  let lookups=0;
+  const rows=()=>submitted[0].lines.map(line=>({lineId:line.lineId,productId:line.productOrSalesLineId,
+    quantity:{amount:line.amount,uom:line.uom},bundle:line.bundle}));
+  const reads={capabilities:['create','accept','customer-read'],async customer(){
+    return {kind:'success',value:acceptanceOrder('co','v1','Open',rows())};
+  },async sales(){throw Error('unexpected');},commandTransport:customerOrderFixture(['create','accept'],(path,init)=>{
+    const url=new URL(path,'http://fixture');
+    if(url.pathname==='/candidate/reference/product-bundles'){
+      const query=url.searchParams.get('q');
+      return Response.json({items:choices.filter(x=>!query || x.code.includes(query) || x.displayName.includes(query)),nextCursor:null});
+    }
+    if(url.pathname.startsWith('/candidate/reference/product-bundles/')){
+      const choice=choices.find(x=>x.reference.id===url.pathname.split('/').at(-1));
+      return Response.json({id:choice.reference.id,name:choice.displayName,code:choice.code,components:choice.code==='K-1'
+        ?[{product,quantity:'2.5'},{product:other,quantity:'1'}]:[{product,quantity:'3'}]});
+    }
+    if(path==='/candidate/checkpoint/customer-orders'){
+      submitted.push(JSON.parse(init.body));
+      throw Error('lost response');
+    }
+    if(path==='/candidate/checkpoint/customer-orders/recover-create-key'){
+      lookups++;
+      assert.equal(JSON.parse(init.body).idempotencyKey,submitted[0].idempotencyKey);
+      const lines=submitted[0].lines.map(({productOrSalesLineId,...line})=>({...line,productId:productOrSalesLineId}));
+      if(alteredReceipt)lines[0].bundle={...lines[0].bundle,name:'نام دیگر'};
+      return Response.json({id:'co',number:'CO-1',version:'v1',actorId:'a',relationshipId:'relationship',replayed:true,lines});
+    }
+  })};
+  const view=render(React.createElement(App,{orderReads:reads}));journey();
+  await fillOrder();
+  const selected=()=>within(screen.getByRole('region',{name:'پکیج‌های انتخاب‌شده'}));
+  const add=async(code,quantity,name)=>{
+    fireEvent.click(selected().getByRole('button',{name:'پکیج انتخاب کنید'}));
+    fireEvent.change(selected().getByRole('combobox'),{target:{value:code}});
+    fireEvent.click(await selected().findByRole('option',{name:new RegExp(code)}));
+    fireEvent.change(selected().getByLabelText('تعداد پکیج'),{target:{value:quantity}});
+    fireEvent.click(selected().getByRole('button',{name:'افزودن پکیج'}));
+    return (await selected().findByText(name,{selector:'summary strong'})).closest('details');
+  };
+  const first=await add('K-1','۲','پکیج اول');
+  assert.deepEqual(within(first).getAllByLabelText('مقدار').map(x=>x.value),['5','2']);
+  fireEvent.change(within(first).getAllByLabelText('مقدار')[0],{target:{value:'4.5'}});
+  fireEvent.click(within(first).getAllByRole('button',{name:'حذف قلم'})[1]);
+  const second=await add('K-2','1','پکیج دوم');
+  fireEvent.click(within(second).getByRole('button',{name:'افزودن قلم'}));
+  const added=within(within(second).getAllByRole('row')[2]);
+  fireEvent.click(added.getByRole('button',{name:'کالا انتخاب کنید'}));
+  fireEvent.click(await added.findByRole('option',{name:/کالای دوم/}));
+  fireEvent.change(added.getByLabelText('مقدار'),{target:{value:'2'}});
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));
+  fireEvent.click(screen.getByRole('button',{name:'بازگشت به اقلام سفارش'}));
+  assert.equal(within(selected().getByText('پکیج اول').closest('details')).getByLabelText('مقدار').value,'4.5');
+  assert.equal(within(independentRow(1)).getByLabelText('مقدار').value,'1');
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به بازبینی سفارش'}));
+  assertCreateStepper(4);
+  assert.equal(within(selected().getByRole('table',{name:'پکیج اول'})).getAllByRole('row').length,2);
+  assert.equal(within(selected().getByRole('table',{name:'پکیج دوم'})).getAllByRole('row').length,3);
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'تأیید و ایجاد سفارش مشتری'})));
+  await waitForUi(()=>assert.equal(submitted.length,1));
+  const material=submitted[0].lines;
+  assert.deepEqual(material.map(l=>[l.productOrSalesLineId,l.amount,l.bundle?.code]),[
+    ['product','4.5','K-1'],['product','3','K-2'],['second','2','K-2'],['product','1',undefined]
+  ]);
+  assert.equal(material[1].bundle.groupId,material[2].bundle.groupId);
+  assert.notEqual(material[0].bundle.groupId,material[1].bundle.groupId);
+  assert.ok(material.every(l=>!('price' in l)));
+  const record=Array.from({length:localStorage.length},(_,i)=>localStorage.getItem(localStorage.key(i)))
+    .map(value=>JSON.parse(value)).find(value=>value?.createRequest);
+  assert.deepEqual(JSON.parse(record.createRequest).lines,material);
+  view.unmount();
+  render(React.createElement(App,{orderReads:reads}));journey();
+  const recovery=await screen.findByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'});
+  await act(async()=>fireEvent.click(recovery));
+  assert.equal(lookups,1);
+  await screen.findByText(/نتیجه ایجاد سفارش تأیید نشد/);
+  alteredReceipt=false;
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'})));
+  assert.equal(lookups,2);
+  await screen.findByText('نتیجه اصلی ایجاد سفارش بازیابی شد.');
+  assert.equal(submitted.length,1);
+  lookup();
+  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش مشتری'),{target:{value:'co'}});
+  fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش مشتری'}));
+  const result=within(await screen.findByRole('region',{name:'نتیجهٔ سفارش مشتری'}));
+  assert.ok(result.getByRole('table',{name:'پکیج اول'}));
+  assert.ok(result.getByRole('table',{name:'پکیج دوم'}));
+  assert.ok(result.getByRole('heading',{name:'اقلام مستقل'}));
+});
+test('product bundle master supports searching, creating, editing and deactivating from the sidebar',async()=>{
+  let bundle=null;
+  let components=[];
+  const writes=[];
+  const product={reference:ref('Product','product'),displayName:'کالای نمونه',kind:'Good',uom:'EA'};
+  const grants=['product-price-read','product-create','product-price-maintain'];
+  const transport=customerOrderFixture(grants,(path,init)=>{
+    const url=new URL(path,'http://fixture');
+    if(!url.pathname.startsWith('/candidate/product-bundles'))return;
+    if(init.method==='GET'){
+      if(url.pathname.endsWith('/id'))return Response.json({bundle,components,currentValue:null,missingPrice:true});
+      const query=url.searchParams.get('q');
+      return Response.json({items:bundle && (!query || bundle.code.includes(query) || bundle.name.includes(query))?[bundle]:[],nextCursor:null});
+    }
+    const body=JSON.parse(init.body);
+    writes.push({path,method:init.method,body});
+    const version=String(writes.length);
+    if(url.pathname.endsWith('/deactivate'))bundle={...bundle,version,active:false};
+    else {
+      bundle={id:'id',code:body.code,name:body.name,description:body.description,active:true,version};
+      components=body.components.map(line=>({product,quantity:line.quantity}));
+    }
+    return Response.json({id:'id'});
+  });
+  render(React.createElement(App,{orderReads:{capabilities:grants,commandTransport:transport,async customer(){throw Error();},async sales(){throw Error();}}}));
+  const sidebar=within(screen.getByRole('navigation',{name:'بخش‌های سامانه'}));
+  const buttons=sidebar.getAllByRole('button');
+  const entry=sidebar.getByRole('button',{name:'پکیج‌های کالا'});
+  assert.equal(buttons[buttons.indexOf(entry)-1].title,'اطلاعات پایه کالا');
+  fireEvent.click(entry);
+  await screen.findByText('پکیجی یافت نشد.');
+  fireEvent.click(screen.getByRole('button',{name:'ایجاد پکیج'}));
+  assert.equal(screen.getByRole('button',{name:'ذخیره پکیج'}).disabled,true);
+  fireEvent.change(screen.getByLabelText('کد پکیج'),{target:{value:'KIT-1'}});
+  fireEvent.change(screen.getByLabelText('نام پکیج'),{target:{value:'پکیج نمونه'}});
+  await selectReference('کالا','کالای نمونه');
+  const editor=within(screen.getByRole('table',{name:'اقلام پکیج'}));
+  assert.equal(editor.getByLabelText('واحد اندازه‌گیری').textContent,'عدد');
+  fireEvent.change(editor.getByLabelText('مقدار'),{target:{value:'۲٫۵'}});
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'ذخیره پکیج'})));
+  assert.deepEqual(writes[0].body.components,[{productId:'product',quantity:'2.5'}]);
+  await screen.findByText(/قیمت یک یا چند قلم تنظیم نشده است/);
+  fireEvent.click(screen.getByRole('button',{name:'ویرایش پکیج'}));
+  fireEvent.change(screen.getByLabelText('نام پکیج'),{target:{value:'پکیج ویرایش‌شده'}});
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'ذخیره پکیج'})));
+  assert.equal(writes[1].method,'PUT');
+  assert.equal(writes[1].body.expectedVersion,'1');
+  const confirm=window.confirm;
+  window.confirm=()=>true;
+  try {await act(async()=>fireEvent.click(screen.getByRole('button',{name:'غیرفعال کردن پکیج'})));}
+  finally {window.confirm=confirm;}
+  assert.equal(writes[2].body.expectedVersion,'2');
+  await screen.findByText('غیرفعال');
+  const search=screen.getByLabelText('جست‌وجوی نام یا کد پکیج');
+  fireEvent.change(search,{target:{value:'missing'}});
+  await screen.findByText('پکیجی یافت نشد.');
+  fireEvent.change(search,{target:{value:'KIT-1'}});
+  assert.ok(await screen.findByRole('button',{name:'مشاهده پکیج ویرایش‌شده'}));
 });
 test('checkpoint carries server identities and versions through explicit actions',async()=>{
   const calls=[];let accepted=false;

@@ -373,7 +373,7 @@ Customer master workspace (Product Owner authorized, 2026-12-24) is labelled «�
 | **Related Business Objects** | Customer Order, Order Lines, Relationship |
 | **Related FSPEC** | FSPEC-SALES-001..004,FSPEC-SALES-010 |
 | **Navigation Entry Points** | Sales Workspace → Customer Orders؛ Process Entry؛ related links |
-| **Information Displayed** | Business Number، Open/Accepted/Rejected، lines، decision actor/time، actual SO linkage |
+| **Information Displayed** | Business Number، Open/Accepted/Rejected، independent lines and captured bundle groups (ADR-012)، decision actor/time، actual SO linkage |
 | **Data Authority / Freshness** | Owner authoritative query برای State/Facts؛ derived query با provenance و در صورت projection با freshness metadata؛ Result پس از command authoritative است. |
 | **User Inputs** | ADR-011 and Product Owner notes extension (2026-12-24): four-step creation: select one Customer, add/remove one or more Good lines with positive quantities, optionally enter multiline notes, then review the Customer, all line quantities and units, and notes before explicit confirmation. The graphical RTL stepper remains centered below the active step and actions. Notes appear in order detail and are cleared only after confirmed creation or verified recovery. Search by name or existing reference code; display Product-owned UoM read-only beside quantity. Preserve input when navigating backward; require selection and valid lines before advancing. Open maintenance preserves historical units. Previously supported Open empty records remain valid. |
 | **Available Actions** | Create Open؛ Explicit Save on Open؛ Accept/Reject explicit; Derive via action link to Sales Order |
@@ -387,6 +387,8 @@ Customer master workspace (Product Owner authorized, 2026-12-24) is labelled «�
 | **Historical & Traceability Requirements** | Accepted immutable decision؛ source line identities preserved |
 | **Responsive / Accessibility** | Task-adaptive layout؛ فارسی RTL؛ keyboard focus و visible labels، critical messages non-color-only؛ precise device testing deferred. |
 | **Acceptance Criteria** | Open empty save and Reject allowed؛ Accept Open empty blocked؛ Accept no automatic Sales Order. |
+
+ADR-012 (Confirmed): the «پکیج‌های کالا» sidebar entry follows Product Master Data and opens the searchable bundle master. The existing wizard's step two shows «پکیج‌های انتخاب‌شده» as collapsible teal cards and «اقلام مستقل» as a separate editable table. Users add a bundle with a quantity, customize its components, and review the groups in step four. The Persian RTL layout uses Vazirmatn, the existing teal palette, and the bottom-centered stepper.
 
 ### UI-SCR-013 — Sales Order Collection / Detail / Draft Form
 | Screen contract field | Normative specification |

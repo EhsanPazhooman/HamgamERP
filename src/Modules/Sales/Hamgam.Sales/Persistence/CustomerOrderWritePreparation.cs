@@ -50,7 +50,8 @@ internal static class CustomerOrderWritePreparation
         {
             OrderId = header.Id.ToArray(), Position = oldById.TryGetValue(line.Id.Value, out var old) ? old.Position : checked(++lastPosition),
             LineId = InternalIdentityKeyV1.Encode(line.Id.Value), Product = InternalIdentityKeyV1.Encode(line.Product.Value),
-            Uom = InternalIdentityKeyV1.Encode(line.Quantity.Uom.Value), QuantityBits = DecimalBytes(line.Quantity.Amount)
+            Uom = InternalIdentityKeyV1.Encode(line.Quantity.Uom.Value), QuantityBits = DecimalBytes(line.Quantity.Amount),
+            BundleGroupId = line.Bundle?.GroupId, BundleCode = line.Bundle?.Code, BundleName = line.Bundle?.Name
         }).ToArray();
         SalesOrderFact? fact = updated.Acceptance is { } acceptance
             ? new() { OrderId = header.Id.ToArray(), State = (int)CustomerOrderState.Accepted, Actor = InternalIdentityKeyV1.Encode(acceptance.Actor.Value), At = acceptance.At }
@@ -70,6 +71,7 @@ internal static class CustomerOrderWritePreparation
             if (!newIds.Contains(oldId)) { db.Remove(old); continue; }
             var row = rows.Single(x => x.Position == old.Position);
             old.Product = row.Product; old.Uom = row.Uom; old.QuantityBits = row.QuantityBits;
+            old.BundleGroupId = row.BundleGroupId; old.BundleCode = row.BundleCode; old.BundleName = row.BundleName;
         }
         foreach (var row in rows.Where(row => !oldById.ContainsKey(InternalIdentityKeyV1.Decode(row.LineId)))) db.Add(row);
         if (fact is not null) db.Add(fact);

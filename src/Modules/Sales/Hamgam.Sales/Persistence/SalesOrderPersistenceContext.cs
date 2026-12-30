@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Hamgam.Sales.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace Hamgam.Sales.Persistence;
@@ -55,6 +56,8 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
         l.Property(x => x.Product).HasColumnType("varbinary(258)").IsRequired();
         l.Property(x => x.Uom).HasColumnType("varbinary(258)").IsRequired();
         l.Property(x => x.QuantityBits).HasColumnType("binary(16)").IsRequired();
+        l.Property(x => x.BundleCode).HasMaxLength(100);
+        l.Property(x => x.BundleName).HasMaxLength(200);
         l.HasIndex(x => new { x.OrderId, x.LineId }).IsUnique();
         l.HasOne<SalesOrderHeader>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Restrict);
         var c = model.Entity<SalesNumberCounter>();
@@ -228,7 +231,22 @@ public sealed class SalesOrderPersistenceContext(DbContextOptions<SalesOrderPers
 }
 
 internal sealed class SalesOrderHeader { public byte[] Id { get; set; } = []; public byte[] Company { get; set; } = []; public byte[] Relationship { get; set; } = []; public long NumberSequence { get; set; } public string? Notes { get; set; } public string? AcceptedPricing { get; set; } public int State { get; set; } public byte[] Version { get; set; } = []; }
-internal sealed class SalesOrderLine { public byte[] OrderId { get; set; } = []; public int Position { get; set; } public byte[] LineId { get; set; } = []; public byte[] Product { get; set; } = []; public byte[] Uom { get; set; } = []; public byte[] QuantityBits { get; set; } = []; }
+internal sealed class SalesOrderLine
+{
+    public byte[] OrderId { get; set; } = [];
+    public int Position { get; set; }
+    public byte[] LineId { get; set; } = [];
+    public byte[] Product { get; set; } = [];
+    public byte[] Uom { get; set; } = [];
+    public byte[] QuantityBits { get; set; } = [];
+    public Guid? BundleGroupId { get; set; }
+    public string? BundleCode { get; set; }
+    public string? BundleName { get; set; }
+
+    internal CustomerOrderBundle? ReadBundle() =>
+        BundleGroupId is null && BundleCode is null && BundleName is null ? null :
+        new(BundleGroupId ?? Guid.Empty, BundleCode!, BundleName!);
+}
 internal sealed class SalesNumberCounter { public byte[] Company { get; set; } = []; public long LastNumber { get; set; } }
 internal sealed class SalesCreateRequest { public byte[] Company { get; set; } = []; public byte[] KeyHash { get; set; } = []; public byte[] KeyBytes { get; set; } = []; public byte[] RequestBytes { get; set; } = []; public byte[] OrderId { get; set; } = []; public byte[]? OriginalVersion { get; set; } public byte[]? Actor { get; set; } public DateTimeOffset CommittedAt { get; set; } }
 // State 0=prepared, 1=committed, 2=fenced. Not active until all writers are guarded.

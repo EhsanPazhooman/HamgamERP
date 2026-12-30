@@ -1,4 +1,6 @@
 using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text;
 using Hamgam.Application.Party;
 using Hamgam.Application.Sales;
 using Hamgam.Application.Security;
@@ -6,6 +8,7 @@ using Hamgam.Foundation.Contracts;
 using Hamgam.Party.Domain;
 using Hamgam.Party.Persistence;
 using Hamgam.Product.Domain;
+using Hamgam.Product.Contracts;
 using Hamgam.Product.Persistence;
 using Hamgam.Sales.Domain;
 using Hamgam.Sales.Contracts;
@@ -35,6 +38,147 @@ public sealed class ProductSalesPricingSqlTests
     {
         public Task<bool> ValidateAsync(DbTransaction transaction,CompanyId company,CustomerOrderLine line,CancellationToken ct)
             => Task.FromResult(company.Value=="fixture" && line.Quantity.Uom.Value=="EA" && line.Quantity.Amount>0);
+    }
+
+    [Fact]
+    public async Task Product_bundles_keep_customized_order_snapshots_and_repeated_lines_through_recovery_and_sales()
+    {
+        var server = Environment.GetEnvironmentVariable("HAMGAM_PRICING_SQL_SERVER");
+        if (string.IsNullOrWhiteSpace(server)) Assert.Skip("Isolated pricing SQL server opt-in required.");
+        var catalog = "HamgamBundles_" + Guid.NewGuid().ToString("N");
+        var connection = $"Server={server};Database={catalog};Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False";
+        DbContextOptions<T> Options<T>(string schema) where T : DbContext => new DbContextOptionsBuilder<T>()
+            .UseSqlServer(connection, sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", schema)).Options;
+        await using var products = new ProductDbContext(Options<ProductDbContext>("product"));
+        await using var parties = new PartyDbContext(Options<PartyDbContext>("party"));
+        await using var sales = new SalesOrderPersistenceContext(Options<SalesOrderPersistenceContext>("sales"));
+        var ct = TestContext.Current.CancellationToken;
+        var company = new CompanyId("fixture");
+        var foreign = new CompanyId("foreign");
+        var actor = new ActorId("actor");
+        var access = new Access(new(actor, company));
+        var relation = new CustomerRelationshipReference("relationship");
+        var productStore = new EfProductStore(products);
+        var partyStore = new EfCustomerRelationshipStore(parties);
+        var bundles = new EfProductBundleStore(products);
+        var units = new FixtureUnits();
+        var writer = new SqlCustomerOrderCreator(sales);
+        var coordinator = new CoordinatedCustomerOrderCreator(writer, sales, units, checkpointGoodOnly:true, contexts:access);
+        var reader = new SqlCustomerOrderReader(sales);
+        var definition = new BundleDefinition("KIT-1", "پکیج اول", "شرح", [new(new("a"), 2), new(new("b"), 0.25m)]);
+        try
+        {
+            await products.Database.MigrateAsync(ct);
+            await parties.Database.MigrateAsync(ct);
+            await sales.Database.MigrateAsync(ct);
+            Assert.Equal(Hamgam.Party.Contracts.CreateRelationshipStoreResult.Created,
+                await partyStore.TryCreateAsync(new(new(relation.Value), new PartyReference.Company(new("party")), company), ct));
+            foreach (var (productId, owner, price) in new[] { ("a", company, 10m), ("b", company, 30m), ("foreign-good", foreign, 1m) })
+                Assert.True(await productStore.TryCreateAsync(new(new(productId), owner, ProductKind.Good, productId, new(price, new("IRR")), uom:new("EA")), ct));
+            Assert.True(await productStore.TryCreateAsync(new(new("unpriced"), company, ProductKind.Service, "Service"), ct));
+
+            foreach (var invalid in new[] { definition with { Name = " " }, definition with { Code = "" },
+                definition with { Components = [] }, definition with { Components = [new(new("a"), 0)] },
+                definition with { Components = [new(new("foreign-good"), 1)] },
+                definition with { Components = [new(new("missing"), 1)] } })
+                Assert.Equal(BundleWriteCode.InvalidInput, (await bundles.SaveAsync(company, null, null, invalid, ct)).Code);
+            var first = (await bundles.SaveAsync(company, null, null, definition, ct)).Id!.Value;
+            var secondDefinition = new BundleDefinition("KIT-2", "پکیج دوم", null, [new(new("a"), 3)]);
+            var second = (await bundles.SaveAsync(company, null, null, secondDefinition, ct)).Id!.Value;
+            Assert.Equal(BundleWriteCode.DuplicateCode, (await bundles.SaveAsync(company, null, null, definition with { Code = " kit-1 " }, ct)).Code);
+            Assert.Equal(BundleWriteCode.Success, (await bundles.SaveAsync(foreign, null, null,
+                definition with { Components = [new(new("foreign-good"), 1)] }, ct)).Code);
+            var missing = (await bundles.SaveAsync(company, null, null,
+                new("KIT-3", "Incomplete value", null, [new(new("a"), 1), new(new("unpriced"), 1)]), ct)).Id!.Value;
+            Assert.Null((await bundles.ReadAsync(company, missing, false, ct))!.CurrentValue());
+            Assert.Null(await bundles.ReadAsync(foreign, first, false, ct));
+            Assert.Equal(BundleWriteCode.NotFound, (await bundles.DeactivateAsync(foreign, first, "version", ct)).Code);
+            Assert.Equal(first, Assert.Single(await bundles.SearchAsync(company, true, "kit-1", 0, 25, ct)).Id);
+            Assert.Equal(second, Assert.Single(await bundles.SearchAsync(company, true, "دوم", 0, 25, ct)).Id);
+            var master = (await bundles.ReadAsync(company, first, false, ct))!;
+            Assert.Equal(27.5m, master.CurrentValue());
+            Assert.All(master.Components, component => Assert.Equal("EA", component.Product.Uom!.Value));
+
+            var group1 = new CustomerOrderBundle(Guid.NewGuid(), definition.Code, definition.Name);
+            var group2 = new CustomerOrderBundle(Guid.NewGuid(), secondDefinition.Code, secondDefinition.Name);
+            CustomerOrderLine Line(string id, string product, decimal quantity, CustomerOrderBundle? group = null) =>
+                new(new(id), new(product), new(quantity, new("EA")), group);
+            var lines = new[] { Line("one", "a", 4.5m, group1), Line("custom", "b", 2, group2),
+                Line("two", "a", 3, group2), Line("independent", "a", 5) };
+            var invalidSnapshot = new[] { Line("invalid", "a", 1, new(Guid.NewGuid(), definition.Code, "Wrong name")) };
+            Assert.Equal(AtomicOrderCreateStatus.ReferenceUnavailable, (await coordinator.CreateAsync(company, new("invalid"), relation,
+                invalidSnapshot, "invalid-snapshot", _ => Task.FromResult(true), ct)).Status);
+            sales.ChangeTracker.Clear();
+            var id = new CustomerOrderId("grouped");
+            var created = await coordinator.CreateAsync(company, id, relation, lines, "create-grouped", _ => Task.FromResult(true), ct, "یادداشت");
+            Assert.Equal(AtomicOrderCreateStatus.Created, created.Status);
+            sales.ChangeTracker.Clear();
+            Assert.Equal(lines, (await reader.FindByIdAsync(company, id, ct))!.Lines);
+            Assert.Equal(new[] { 2m, 0.25m }, (await bundles.ReadAsync(company, first, false, ct))!.Components.Select(x => x.Quantity));
+            Assert.Single((await bundles.ReadAsync(company, second, false, ct))!.Components);
+
+            var currentA = (await productStore.FindAsync(company, new("a"), ct))!;
+            Assert.NotNull(await productStore.UpdateSalesPriceAsync(company, currentA.Id, currentA.Version!, new(12, new("IRR")), ct));
+            Assert.Equal(31.5m, (await bundles.ReadAsync(company, first, false, ct))!.CurrentValue());
+            Assert.Equal(BundleWriteCode.Success, (await bundles.SaveAsync(company, first, master.Bundle.Version,
+                definition with { Code = "KIT-NEW", Name = "نام جدید", Components = [new(new("b"), 7)] }, ct)).Code);
+            var edited = (await bundles.ReadAsync(company, first, false, ct))!;
+            Assert.Equal("KIT-NEW", edited.Bundle.Code);
+            Assert.Equal("b", Assert.Single(edited.Components).Product.Id.Value);
+            Assert.Equal(BundleWriteCode.StaleConflict, (await bundles.DeactivateAsync(company, first, master.Bundle.Version, ct)).Code);
+            Assert.Equal(BundleWriteCode.Success, (await bundles.DeactivateAsync(company, first, edited.Bundle.Version, ct)).Code);
+            Assert.Null(await bundles.ReadAsync(company, first, true, ct));
+            Assert.Empty(await bundles.SearchAsync(company, true, "KIT-NEW", 0, 25, ct));
+            Assert.False((await bundles.ReadAsync(company, first, false, ct))!.Bundle.Active);
+            Assert.Equal(lines, (await reader.FindByNumberAsync(company, created.Order!.BusinessNumber, ct))!.Lines);
+
+            var recovered = await writer.RecoverByActorAndKeyAsync(company, actor, "create-grouped", ct);
+            Assert.Equal(AtomicOrderCreateStatus.Replayed, recovered.Status);
+            Assert.Equal(lines, recovered.Order!.Lines);
+            Assert.Equal("یادداشت", recovered.Order.Notes);
+            Assert.Equal(created.Version, recovered.Version);
+            Assert.Equal(AtomicOrderCreateStatus.RecoveryUnavailable, (await writer.RecoverByActorAndKeyAsync(company, new("other"), "create-grouped", ct)).Status);
+            var moved = lines.ToArray();
+            moved[0] = Line("one", "a", 4.5m, group2);
+            Assert.Equal(AtomicOrderCreateStatus.Conflict, (await writer.RecoverMatchingAsync(company, actor, relation, moved, "create-grouped", ct, "یادداشت")).Status);
+            var retry = await coordinator.CreateAsync(company, new("retry"), relation, lines, "create-grouped",
+                _ => throw new InvalidOperationException("A replay must precede owner validation."), ct, "یادداشت");
+            Assert.Equal(AtomicOrderCreateStatus.Replayed, retry.Status);
+            Assert.Equal(id, retry.Order!.Id);
+            Assert.Single(await sales.Headers.ToListAsync(ct));
+            sales.ChangeTracker.Clear();
+
+            var policy = new SqlCheckpointApprovalPolicy();
+            var validator = new SqlCustomerOrderMaintenanceReferenceValidator(units);
+            var maintenance = new SqlCustomerOrderMaintenance(sales);
+            var actions = new CustomerOrderActions(access, access, partyStore, productStore, policy,
+                new SqlCustomerOrderMaintenanceAdapter(maintenance, validator),
+                new SqlCustomerOrderAcceptanceAdapter(maintenance, access, new SqlCustomerOrderAcceptanceCoordinator(policy), validator, true), TimeProvider.System);
+            var quote = new AcceptancePricing(lines.Select(x => new AcceptedLinePrice(x.Id.Value, x.Product.Value == "a" ? 12 : 30)).ToArray(), 10);
+            var accepted = await actions.AcceptAsync(id, created.Version, "accept-grouped", ct, quote);
+            Assert.Equal(CustomerOrderActionCode.Success, accepted.Code);
+            Assert.Equal("200", accepted.Order!.Pricing!.Totals(lines).Net.Amount);
+            Assert.Equal(lines, accepted.Order.Lines);
+            Assert.Equal(SqlMaintenanceStatus.Replayed, (await maintenance.RecoverAcceptanceAsync(company, actor, id,
+                created.Version!, "accept-grouped", ct, pricing:quote)).Status);
+            var referenceValidator = new SqlSalesDraftReferenceValidator(validator, policy);
+            var drafts = new SqlSalesDraftStore(sales, referenceValidator);
+            var derive = new DeriveSalesOrder(access, access, partyStore, productStore, new SqlDeriveSalesOrderTransaction(sales, drafts,
+                new SqlSalesDraftNumberIssuer(sales, new CheckpointSalesDraftNumberPolicy()), new SqlSalesMaterialReplayStore(sales), referenceValidator));
+            var derived = await derive.ExecuteAsync(id, accepted.Version, "derive-grouped", ct);
+            Assert.Equal(DerivedOrderCode.Success, derived.Code);
+            Assert.Equal(lines.Select(x => x.Id), derived.Order!.Lines.Select(x => x.SourceLineId));
+            Assert.Equal(12.5m, derived.Order.Lines.Where(x => x.Product.Value == "a").Sum(x => x.Quantity.Amount));
+            Assert.Equal(4, derived.Order.Lines.Select(x => x.Id).Distinct().Count());
+            Assert.Equal(10m, derived.Order.Discount);
+            var commit = new CommitSalesOrder(access, access, partyStore, productStore, policy,
+                new SqlCommitSalesOrderTransaction(sales, drafts, new SqlSalesMaterialReplayStore(sales), referenceValidator), TimeProvider.System, reader);
+            var committed = await commit.ExecuteAsync(derived.Order.Id, derived.Version, "commit-grouped", ct);
+            Assert.Equal(CommitSalesOrderCode.Success, committed.Code);
+            Assert.Equal(12.5m, committed.Order!.Commitment!.Lines.Where(x => x.Product.Value == "a").Sum(x => x.Quantity.Amount));
+            Assert.Equal(4, committed.Order.Commitment.Lines.Select(x => x.Id).Distinct().Count());
+        }
+        finally { await products.Database.EnsureDeletedAsync(CancellationToken.None); }
     }
 
     [Fact]
@@ -123,6 +267,11 @@ public sealed class ProductSalesPricingSqlTests
             var commitment=new CommitSalesOrder(authority,authority,partyStore,productStore,policy,new SqlCommitSalesOrderTransaction(sales,drafts,new SqlSalesMaterialReplayStore(sales),references),TimeProvider.System,null);
             var committed=await commitment.ExecuteAsync(order.Order.Id,replaced.Version,"commit",ct);
             Assert.Equal(CommitSalesOrderCode.Success,committed.Code);
+            var currentSnapshot=Encoding.UTF8.GetString(SqlSalesMaterialReplayStore.CaptureSnapshot(committed.Order!));
+            const string financialFields=",\"Discount\":null,\"CommittedDiscount\":null}";
+            Assert.EndsWith(financialFields,currentSnapshot);
+            var legacyHash=SHA256.HashData(Encoding.UTF8.GetBytes(currentSnapshot[..^financialFields.Length]+"}"));
+            Assert.True(SqlSalesMaterialReplayStore.MatchesCoverageSnapshot(committed.Order!,legacyHash));
             await productStore.UpdateSalesPriceAsync(company,a.Id,changed.Version!,new(50,new("IRR")),ct);
             var historical=await drafts.FindAsync(company,order.Order.Id,ct);
             Assert.Equal(12.5m,historical.Order!.Commitment!.Lines[0].Price.Amount);

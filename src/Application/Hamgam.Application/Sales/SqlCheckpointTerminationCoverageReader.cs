@@ -4,7 +4,6 @@ using System.Data;
 using System.Data.Common;
 using System.Linq;
 using System.IO;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Application.Fulfillment;
@@ -34,8 +33,13 @@ public sealed class SqlCheckpointTerminationCoverageReader : ISalesTerminationCo
     private const string CustomerCreateEnvironmentMigration="20261129192628_AddCustomerCreateEnvironment";
     // Adds only the Customer Order Acceptance unused-key closure table.
     private const string AcceptanceClosureMigration="20261220183834_CloseUnusedCustomerOrderAcceptanceKeys";
+    private const string CustomerOrderNotesMigration="20261223223744_AddCustomerOrderNotes";
+    private const string AcceptedOrderFinancialsMigration="20261223230417_AddAcceptedOrderFinancials";
+    private const string CustomerOrderBundleMigration="20261230190110_AddCustomerOrderBundleSnapshots";
     private static bool IsIndependentMigration(string id) => id is WorkflowMigration or ApprovalPrerequisitesMigration
-        or CustomerActorEvidenceMigration or SalesMaterialActorEvidenceMigration or CustomerCreateIntentMigration or CustomerCreateEnvironmentMigration or AcceptanceClosureMigration;
+        or CustomerActorEvidenceMigration or SalesMaterialActorEvidenceMigration or CustomerCreateIntentMigration
+        or CustomerCreateEnvironmentMigration or AcceptanceClosureMigration or CustomerOrderNotesMigration
+        or AcceptedOrderFinancialsMigration or CustomerOrderBundleMigration;
     public async Task<bool> IsFinalizationAvailableAsync(DbTransaction transaction,CancellationToken ct)
     {
         if(transaction.Connection is not SqlConnection connection || connection.State!=ConnectionState.Open || transaction.IsolationLevel!=IsolationLevel.Serializable)return false;
@@ -66,7 +70,7 @@ public sealed class SqlCheckpointTerminationCoverageReader : ISalesTerminationCo
         var header=await db.DraftHeaders.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id && x.Company==company && (x.State==1 || x.State==2 || x.State==3),ct);
         var certificate=await db.CheckpointCoverage.AsNoTracking().SingleOrDefaultAsync(x=>x.OrderId==id,ct);
         if(header is null || certificate is null || header.Version is not {Length:8} || certificate.Version is not {Length:8} ||
-           certificate.SnapshotHash is not {Length:32} || !CryptographicOperations.FixedTimeEquals(certificate.SnapshotHash,SHA256.HashData(SqlSalesMaterialReplayStore.CaptureSnapshot(order))) ||
+           certificate.SnapshotHash is not {Length:32} || !SqlSalesMaterialReplayStore.MatchesCoverageSnapshot(order,certificate.SnapshotHash) ||
            order.Commitment.Lines.Count==0) return null;
         var goods=order.Commitment.Lines.Where(x=>x.ProductKind==CommittedProductKind.Good).ToDictionary(x=>x.Id.Value,StringComparer.Ordinal);
         var totals=goods.ToDictionary(x=>x.Key,x=>new Quantity(0,x.Value.Quantity.Uom),StringComparer.Ordinal);

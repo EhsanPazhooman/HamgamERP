@@ -190,6 +190,8 @@ ADR-011 (Confirmed): Goods require an authoritative UoM managed in Product maste
 
 ADR-010 (Confirmed): Goods require a current positive unit sales price in IRR; authorized users can maintain it as Product master data. Existing Goods with no configured price remain referenceable but cannot supply newly priced Sales Order lines.
 
+ADR-012 (Confirmed): authorized users can search, create, view, edit and deactivate Product Bundles and view their current value when component prices are available.
+
 **BREQ-SHARED-004 — Human Business Reference**
 
 **Status:** Confirmed  
@@ -301,6 +303,8 @@ Customer Order باید حداقل:
 Price یا requested commercial amount در Customer Order قابل ثبت ولی optional است.
 
 ADR-011 (Confirmed): the production-phase creation UI selects Customer first, then captures one or more Good lines using searchable name or reference-code selectors, then optionally captures multiline order notes before final review and explicit create confirmation. Quantity uses the Product-owned unit automatically. (Customer Order notes authorized by the Product Owner, 2026-12-24.)
+
+ADR-012 (Confirmed): step two supports selected bundles and independent lines. Users can customize each selected group before submission. Review and saved detail preserve the groups, including repeated Products on distinct lines. Pricing and discount are captured at Acceptance.
 
 **BREQ-SALES-004 — Customer Order Decision**
 

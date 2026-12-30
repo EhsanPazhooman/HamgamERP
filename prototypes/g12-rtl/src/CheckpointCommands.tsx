@@ -11,6 +11,7 @@ import {FulfillmentDestination} from './FulfillmentDestination';
 import {PhysicalDeparture} from './PhysicalDeparture';
 import {SuccessfulDelivery} from './SuccessfulDelivery';
 import {CustomerOrderReferenceSelector,type OrderCreateReference} from './CustomerOrderReferenceSelector';
+import {BundleCard,GroupedItemReview,ItemEditor,OrderBundlePicker,hasItem,newItem,type BundleSelection,type BundleSnapshot,type ItemDraft,type OrderBundleDraft} from './BundleItems';
 import {CustomerAcceptanceConditions,CustomerAcceptanceResult,CustomerAcceptanceSelector,CustomerAcceptanceSummary,readAcceptedResult,useCustomerOrderAcceptance} from './CustomerOrderAcceptance';
 import {DerivationConditions,DerivationResult,DerivationReview,matchesDerivedScope,type DerivedSalesOutcome} from './DerivedSalesCreation';
 import {PricingContext,PricingLines,PricingOrderSelector,SavedPriceResult,useSalesOrderPricing} from './SalesOrderPricing';
@@ -19,9 +20,7 @@ import {CommitmentConditions,CommitmentEffects,CommitmentResult,commitmentCondit
 import './journey.css';
 
 export type CheckpointAction = 'create'|'accept'|'derive'|'price'|'commit'|'plan'|'destination'|'depart'|'deliver';
-type CustomerCreateLine = {lineId:string;productOrSalesLineId:string;amount:string;uom:string};
-type CreateLine = {id:string;product:OrderCreateReference|null;quantity:string};
-const newCreateLine=():CreateLine=>({id:crypto.randomUUID(),product:null,quantity:""});
+type CustomerCreateLine = {lineId:string;productOrSalesLineId:string;amount:string;uom:string;bundle?:BundleSnapshot|null};
 type Fields = {acceptancePricing?:ReviewPricing;customerLines?:CustomerCreateLine[];notes?:string|null;createScope?:PendingScope;relationship:string;customer:string;sales:string;fulfillment:string;line:string;sourceLine:string;product:string;warehouse:string;amount:string;uom:string;reservationId:string;reservedAmount:string;reservations:ReadonlyArray<{id:string;amount:string}>;price:string;currency:string;version:string;key:string;context:string;locality:string;address:string;receiver:string;occurredAt:string};
 export type CheckpointCommandResult = {kind:'success';body:Record<string,unknown>} | {kind:'failure';code:string};
 export interface CheckpointCommandService {
@@ -61,12 +60,18 @@ function createPayload(f:Fields) {
   return {relationshipId:f.relationship,idempotencyKey:f.key,...(notes===null?{}:{notes}),lines:f.customerLines ?? (f.line?[{lineId:f.line,productOrSalesLineId:f.product,amount:f.amount,uom:f.uom}]:[])};
 }
 
-function createEvidence(relationship:string, lines:{lineId:string;productId:string;amount:string;uom:string}[], notes?:string|null) {
-  // Keep the existing single-line fingerprint so pending requests survive upgrades.
+function createEvidence(relationship:string, lines:{lineId:string;productId:string;amount:string;uom:string;bundle?:BundleSnapshot|null}[], notes?:string|null) {
+  // Keep independent-only fingerprints so existing pending requests survive upgrades.
   const material=lines.map(line=>{
     const amount=typeof line?.amount==='string'?recoveryDecimal(line.amount):null;
     if(!line?.lineId || !line.productId || !amount || amount==='0' || !line.uom)throw Error('Invalid order line evidence');
-    return [line.lineId,line.productId,amount,line.uom];
+    const fields=[line.lineId,line.productId,amount,line.uom];
+    if(line.bundle){
+      const {groupId,code,name}=line.bundle;
+      if(!groupId || !code || !name)throw Error('Invalid bundle evidence');
+      fields.push(groupId,code,name);
+    }
+    return fields;
   });
   const evidence=material.length===1?[relationship,...material[0]]:[relationship,material];
   const normalized=normalizedNotes(notes);
@@ -229,11 +234,15 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
   const [customerSelection,setCustomerSelection]=useState<OrderCreateReference|null>(null);
   const [createStep,setCreateStep]=useState<1|2|3|4>(1);
   const [createNotes,setCreateNotes]=useState('');
-  const [createLines,setCreateLines]=useState<CreateLine[]>(()=>[newCreateLine()]);
-  const changeLine=(id:string,change:Partial<CreateLine>)=>setCreateLines(lines=>lines.map(line=>line.id===id?{...line,...change}:line));
+  const [createLines,setCreateLines]=useState<ItemDraft[]>(()=>[newItem()]);
+  const [createBundles,setCreateBundles]=useState<OrderBundleDraft[]>([]);
+  const [bundleSelection,setBundleSelection]=useState<BundleSelection>({choice:null,quantity:'1'});
+  const [bundleBusy,setBundleBusy]=useState(false);
   function resetCreateForm() {
     setCustomerSelection(null);
-    setCreateLines([newCreateLine()]);
+    setCreateLines([newItem()]);
+    setCreateBundles([]);
+    setBundleSelection({choice:null,quantity:'1'});
     setCreateNotes('');
     setCreateStep(1);
     setReview(false);
@@ -357,9 +366,16 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
   }
   const validCustomer=!!send && !!scope && customerSelection?.reference.companyId===scope.companyId;
   const displayedCreateStep=validCustomer?createStep:1;
-  const validCreate=validCustomer &&
-    createLines.length>0 && createLines.every(line=>line.product?.reference.companyId===scope.companyId && !!line.product.uom && !!positiveQuantity(line.quantity));
-  const reviewSnapshot=()=>JSON.stringify(action==='create'?[scope,customerSelection,createLines,createNotes]:
+  const orderItems=[
+    ...createBundles.flatMap(group=>group.lines.filter(hasItem).map(line=>({...line,bundle:group.bundle}))),
+    ...createLines.filter(hasItem).map(line=>({...line,bundle:undefined}))
+  ];
+  const validCreate=validCustomer && !bundleBusy && orderItems.length>0 &&
+    (createLines.every(hasItem) || (createBundles.length>0 && createLines.length===1 && !hasItem(createLines[0]))) &&
+    createBundles.every(group=>group.lines.length>0 && group.lines.every(hasItem)) &&
+    orderItems.every(line=>line.product?.reference.companyId===scope.companyId &&
+      line.product.kind!=='Service' && !!line.product.uom && !!positiveQuantity(line.quantity));
+  const reviewSnapshot=()=>JSON.stringify(action==='create'?[scope,customerSelection,orderItems,createNotes]:
     action==='accept'?[scope,acceptance.order?.ref,acceptance.order?.version,acceptancePricing]:
     action==='derive'?[scope,derivation.order?.ref,derivation.order?.version]:
     action==='price'?[scope,pricing.order?.ref,pricing.order?.version]:
@@ -407,7 +423,9 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         if(!send || !scope || !validCreate || !customerSelection)return;
         try {
           request={...values,relationship:customerSelection.reference.id,key:crypto.randomUUID(),createScope:scope,
-            notes:normalizedNotes(createNotes),customerLines:createLines.map(line=>({lineId:line.id,productOrSalesLineId:line.product!.reference.id,amount:positiveQuantity(line.quantity)!,uom:line.product!.uom!}))};
+            notes:normalizedNotes(createNotes),customerLines:orderItems.map(line=>({lineId:line.id,
+              productOrSalesLineId:line.product!.reference.id,amount:positiveQuantity(line.quantity)!,uom:line.product!.uom!,
+              ...(line.bundle?{bundle:line.bundle}:{})}))};
           const payload=createPayload(request);
           const lines=payload.lines.map(line=>({...line,productId:line.productOrSalesLineId}));
           const saved:WorkflowPending={...scope,operation:'CO-create',key:request.key,target:request.relationship,
@@ -786,21 +804,27 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         <div className="order-create-actions"><button type="button" className="button" disabled={!validCustomer || createDisabled} onClick={()=>setCreateStep(2)}>ادامه به اقلام سفارش</button></div>
       </fieldset> : createStep===2 ? <fieldset><legend>مرحلهٔ ۲ از ۴ — اقلام سفارش</legend>
         <p>مشتری: {customerSelection?.displayName || customerSelection?.reference.id}</p>
-        {createLines.map((line,index)=><fieldset key={line.id}><legend>قلم {index+1}</legend>
-          <CustomerOrderReferenceSelector send={send} companyId={scope.companyId} type="Product" value={line.product}
-            disabled={createDisabled} onSelect={item=>changeLine(line.id,{product:item})}/>
-          <div className="order-create-quantity">
-            <label>مقدار<input dir="ltr" inputMode="decimal" maxLength={40} disabled={!line.product?.uom || createDisabled}
-              value={line.quantity} onChange={event=>changeLine(line.id,{quantity:event.target.value})}/></label>
-            <span aria-label="واحد اندازه‌گیری">{line.product?.uom==='EA'?'عدد':line.product?.uom ?? '—'}</span>
-          </div>
-          {line.product && !line.product.uom && <p role="status">واحد کالا در اطلاعات پایه تنظیم نشده است.</p>}
-          {line.quantity.trim() && !positiveQuantity(line.quantity) && <p role="status">مقدار معتبر و بزرگ‌تر از صفر وارد کنید.</p>}
-          <button type="button" disabled={createDisabled} onClick={()=>setCreateLines(lines=>lines.filter(item=>item.id!==line.id))}>حذف قلم</button>
-        </fieldset>)}
-        <button type="button" disabled={createDisabled} onClick={()=>setCreateLines(lines=>[...lines,newCreateLine()])}>افزودن قلم</button>
+        <section className="bundle-order-section" aria-label="پکیج‌های انتخاب‌شده">
+          <h4>پکیج‌های انتخاب‌شده</h4>
+          <OrderBundlePicker send={send} companyId={scope.companyId} selection={bundleSelection}
+            onSelection={setBundleSelection} onBusy={setBundleBusy} disabled={createDisabled}
+            onAdd={group=>setCreateBundles(groups=>[...groups,group])}/>
+          {createBundles.map(group=><BundleCard key={group.bundle.groupId} bundle={group.bundle}>
+            {!group.lines.some(hasItem) && <p role="status">یک قلم اضافه کنید یا پکیج را حذف کنید.</p>}
+            <ItemEditor label={group.bundle.name} send={send} companyId={scope.companyId} items={group.lines} disabled={createDisabled}
+              onChange={change=>setCreateBundles(groups=>groups.map(item=>item.bundle.groupId===group.bundle.groupId
+                ?{...item,lines:typeof change==='function'?change(item.lines):change}:item))}/>
+            <button type="button" disabled={createDisabled}
+              onClick={()=>setCreateBundles(groups=>groups.filter(item=>item.bundle.groupId!==group.bundle.groupId))}>حذف پکیج</button>
+          </BundleCard>)}
+        </section>
+        <section className="bundle-order-section" aria-label="اقلام مستقل">
+          <h4>اقلام مستقل</h4>
+          <ItemEditor label="اقلام مستقل" send={send} companyId={scope.companyId} items={createLines}
+            disabled={createDisabled} onChange={setCreateLines}/>
+        </section>
         <div className="order-create-actions">
-          <button type="button" disabled={createDisabled} onClick={()=>setCreateStep(1)}>بازگشت به انتخاب مشتری</button>
+          <button type="button" disabled={createDisabled || bundleBusy} onClick={()=>setCreateStep(1)}>بازگشت به انتخاب مشتری</button>
           <button type="button" className="button" disabled={!canReview} onClick={()=>setCreateStep(3)}>ادامه به توضیحات</button>
         </div>
       </fieldset> : createStep===3 ? <fieldset><legend>مرحلهٔ ۳ از ۴ — توضیحات</legend>
@@ -814,14 +838,8 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
           <dt>مشتری</dt><dd>{customerSelection?.displayName?.trim() || customerSelection?.reference.id}</dd>
           <dt>توضیحات</dt><dd className="order-notes">{normalizedNotes(createNotes) ?? "—"}</dd>
         </dl>
-        <div className="acceptance-lines"><table aria-label="اقلام سفارش برای بازبینی">
-          <thead><tr><th scope="col">کالا</th><th scope="col">مقدار</th><th scope="col">واحد اندازه‌گیری</th></tr></thead>
-          <tbody>{createLines.map(line=><tr key={line.id}>
-            <td>{line.product?.displayName || line.product?.reference.id}</td>
-            <td><bdi>{positiveQuantity(line.quantity)}</bdi></td>
-            <td>{line.product?.uom==='EA'?'عدد':line.product?.uom}</td>
-          </tr>)}</tbody>
-        </table></div>
+        <GroupedItemReview items={orderItems.map(line=>({id:line.id,name:line.product?.displayName || line.product?.reference.id || '',
+          amount:positiveQuantity(line.quantity) ?? line.quantity,uom:line.product?.uom,bundle:line.bundle}))}/>
         <div className="order-create-actions">
           <button type="button" disabled={pending} onClick={()=>setCreateStep(3)}>بازگشت به توضیحات</button>
           <button type="button" className="button" disabled={!canReview} onClick={()=>{

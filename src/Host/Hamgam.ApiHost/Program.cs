@@ -32,6 +32,10 @@ builder.Services.AddDbContext<SalesOrderPersistenceContext>(options => options.U
 builder.Services.AddScoped<ICustomerRelationshipStore,EfCustomerRelationshipStore>();
 builder.Services.AddScoped<IProductUomHistoryGuard,SqlProductUomHistoryGuard>();
 builder.Services.AddScoped<IProductStore,EfProductStore>();
+builder.Services.AddScoped<IProductBundleStore,EfProductBundleStore>();
+builder.Services.AddScoped(services => new Hamgam.Application.Foundation.ProductBundleService(
+    services.GetService<IEffectiveContextAccessor>(), services.GetService<Hamgam.Application.Foundation.IMasterDataAuthorizer>(),
+    services.GetService<ISalesCreateAuthorizer>(), services.GetRequiredService<IProductBundleStore>()));
 builder.Services.AddScoped<IWarehouseStore,EfWarehouseStore>();
 // Concrete services are available for controlled composition only; no writer contract or route is bound.
 builder.Services.AddScoped<ICustomerCreateEnvironmentAuthority>(services => new SqlCustomerCreateEnvironmentAuthority(services.GetRequiredService<SalesOrderPersistenceContext>(),Environment.GetEnvironmentVariable("HAMGAM_CUSTOMER_CREATE_ENVIRONMENT")));
@@ -296,6 +300,7 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
 #pragma warning disable ASP0014 // Explicit endpoint dispatch must run before the terminal deny-all middleware.
     app.UseEndpoints(endpoints => {
         G12MasterReferenceLookups.Map(endpoints);
+        G12ProductBundles.Map(endpoints);
         G12CustomerMaster.Map(endpoints);
         if(uomConfigured) endpoints.MapGet("/candidate/reference/units", DevelopmentUnitReferences.ReadAsync);
         endpoints.MapGet("/candidate/reference/customer-relationships",G12RelationshipReferences.ReadAsync);

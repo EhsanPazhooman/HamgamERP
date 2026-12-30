@@ -113,6 +113,8 @@ Actor یک Business Object ایجاد، تغییر، تصمیم‌گیری یا 
 **Purpose**  
 فراهم‌کردن حداقل Master Data لازم برای MVP بدون تبدیل Scope به CRM/Product/Warehouse Administration جامع.
 
+ADR-012 (Confirmed): Product Bundle maintenance supports name/code search, scoped uniqueness, component validation, version-checked edits and deactivation. Show the current Product unit and the sum of current unit prices times component quantities when every component price is configured.
+
 **Trigger**  
 Actor نیاز دارد Party/Customer Relationship، Product یا Warehouse لازم برای flow را ایجاد، مشاهده یا نگهداری کند.
 
@@ -510,6 +512,7 @@ Sales Actor درخواست Customer را ثبت می‌کند.
 
 **Functional Behavior**
 - ADR-011: production-phase creation UI selects Customer in step one and one or more valid Goods and quantities in step two, then captures optional multiline order notes in step three and displays all selected material and notes for explicit confirmation in step four. Preserve entered values during navigation and on failure or unknown outcome. Reset the submitted form only on confirmed creation or verified recovery. Notes are nullable Unicode creation-time material; existing records and no-notes requests retain their original semantics. (Product Owner authorized, 2026-12-24.) Product supplies the authoritative unit for each new line. The prior Open empty behavior remains available at the domain boundary.
+- ADR-012 (Confirmed): selecting an active bundle multiplies its initial quantities by the entered bundle quantity. Users can add, remove and edit components in each group and maintain independent lines. Final lines and captured bundle names/codes appear in review and saved detail. Acceptance and execution continue to use each Product line identity.
 - Customer Order در Open ایجاد می‌شود و Business Number می‌گیرد.
 - Order می‌تواند در Open بدون line باشد.
 - هر line ایجادشده باید Product معتبر، Quantity مثبت و UoM داشته باشد.

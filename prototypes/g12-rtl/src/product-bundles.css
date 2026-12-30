@@ -1,0 +1,30 @@
+.bundle-workspace, .bundle-order-section, .bundle-card-content { display: grid; gap: .65rem; min-width: 0; }
+.bundle-order-section, .bundle-card { margin-block: .75rem; }
+.bundle-order-section h4, .bundle-card-content p { margin: 0; }
+.product-shell .card .bundle-card { border: 1px solid #b6d8d5; border-radius: .65rem; padding: 0; margin-block: .35rem; }
+.product-shell .card .bundle-card > summary { padding: .55rem .75rem; background: #e9f5f3; color: var(--hg-primary,#0f6e6e); border-radius: .6rem; }
+.bundle-card > summary bdi { margin-inline-start: .5rem; }
+.bundle-card-content { padding: .65rem; }
+.bundle-picker, .bundle-toolbar, .bundle-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.bundle-picker > .order-reference-picker { flex: 1 1 13rem; }
+.bundle-picker > label { width: 8rem; }
+.bundle-table { overflow-x: auto; }
+.bundle-table:has(input) { overflow: visible; }
+.product-shell .card .bundle-table table { display: table; width: 100%; border-collapse: collapse; text-align: start; }
+.product-shell .card .bundle-table th, .product-shell .card .bundle-table td { padding: .4rem .5rem; border-block-end: 1px solid #dbe8e7; }
+.product-shell .card .bundle-table th { background: #f3f8f7; }
+.bundle-table input { width: 6rem; }
+.bundle-table td:first-child .order-reference-picker { min-width: 11rem; }
+.bundle-table .order-reference-panel input { width: 100%; }
+.bundle-table small { display: block; }
+.bundle-table button { white-space: nowrap; }
+.bundle-fields label { flex: 1 1 13rem; }
+.bundle-workspace label { display: grid; gap: .25rem; }
+.bundle-card-content > button, .bundle-order-section > button { justify-self: start; }
+@media (max-width: 680px) {
+  .product-shell .card .bundle-table:has(input) table, .bundle-table:has(input) tbody { display: block; }
+  .bundle-table:has(input) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .bundle-table:has(input) tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; border-block-end: 1px solid #dbe8e7; }
+  .product-shell .card .bundle-table:has(input) td { border: 0; }
+  .bundle-table:has(input) td:first-child { grid-column: 1 / -1; }
+}

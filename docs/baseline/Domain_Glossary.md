@@ -410,6 +410,10 @@ Product و Item مترادف نیستند.
 
 **Status:** Confirmed
 
+**پکیج کالا — Product Bundle (ADR-012, Confirmed)**
+
+A reusable company-scoped collection of Products and quantities. A Product Bundle has no inventory, price, UoM, or independent sellable identity. A selected order group captures its name and code with the resulting Product lines.
+
 **6.2 کالا — Good**
 
 **Definition**

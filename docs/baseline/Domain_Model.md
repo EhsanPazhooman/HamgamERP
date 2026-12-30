@@ -261,6 +261,10 @@ Confirmed by ADR-010 for the first production release. Product owns one positive
 
 Good و Service Entity مستقل از Product نیستند؛ نوع معنایی Product هستند.
 
+**Product Bundle — Product master data (ADR-012, Confirmed)**
+
+Owned by Product within one Company, a bundle holds a unique code, name, optional description, active status and one or more Product references with positive quantities. UoM and indicative value are resolved from the components.
+
 **Item**
 
 Product و Item همچنان دو مفهوم مجزا هستند.
@@ -293,6 +297,7 @@ Customer Order درخواست Customer است، نه تعهد Company.
 - دقیقاً متعلق به Customer Order است.
 - Lifecycle مستقل ندارد.
 - به Product اشاره می‌کند.
+- ADR-012 (Confirmed): A line may carry a Customer Order group ID and the selected bundle's captured name and code. Independent lines have no group. Master changes never rewrite this snapshot.
 
 **Sales Order — Document / Aggregate Candidate**
 

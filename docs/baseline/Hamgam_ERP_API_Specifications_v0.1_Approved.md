@@ -147,6 +147,8 @@ Cross-cutting requirements in §§4–5 apply to *every* operation and are not r
 | `FND-04` | Create minimum Warehouse record | C-R | Approved minimum Warehouse attributes | Warehouse reference | Company valid; no invented Warehouse lifecycle | `FSPEC-SHARED-002` |
 | `FND-05` | Read/list/maintain Warehouse data | Q-A/C-R | Warehouse ref, allowlisted edits and expected version on mutation | Current Warehouse representation | No destructive history break; immutable Fulfillment warehouse after departure | `FSPEC-SHARED-002`, `FSPEC-FUL-005` |
 
+ADR-012 (Confirmed): `/candidate/product-bundles` supports paged `GET` with optional `q` and `cursor`, detail `GET /{id}`, `POST` create, `PUT /{id}` edit and `POST /{id}/deactivate`. Writes accept code, name, optional description and `components[{productId,quantity}]` as applicable. Edit and deactivation require `expectedVersion`. Detail includes current Product UoM and nullable calculated IRR value. The Customer Order create grant allows `GET /candidate/reference/product-bundles` and `GET /candidate/reference/product-bundles/{id}` for active bundles and component lookup.
+
 ### 6.2 Party and Customer Relationship
 
 | Operation ID | Logical contract | Kind | Conceptual input | Authoritative / query outcome | Essential guard or rule | Source FSPEC |
@@ -678,6 +680,7 @@ All seven items are **refinement or follow-on design gates**, not permission to 
 - **Rationale:** recovery outcome همان اجرای اصلی.
 - **Consequences:** same key+same request replays original outcome؛ same key+different request conflict؛ in-progress identifiable.
 - **Customer Order creation binding:** Scope preconditions are checked against the authenticated Actor and Company. The checkpoint authentication gate returns `401 AuthenticationRequiredBeforeExecution` before invoking the command. An absent receipt remains uncertain until an authorized closure commits a key fence. See [BUG-004](../decisions/BUG-004-Authentication-Expiry-and-Recovery.md).
+- **ADR-012 (Confirmed):** SAL-01 accepts optional `bundle: {groupId, code, name}` on each line. Lines in the same group have the same code and name. The canonical request includes this metadata and the final customized quantities. SAL-02 and creation-key recovery return captured line grouping. Legacy independent lines omit grouping or return null.
 - **Affected API Areas:** Command Replay; Results.
 - **Related TAD:** TAD-D016, TAD-D020, TAD-D038.
 - **Related FSPEC:** FSPEC-XDOM-001, FSPEC-DEL-001.

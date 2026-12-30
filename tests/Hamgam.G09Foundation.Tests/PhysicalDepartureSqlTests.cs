@@ -338,6 +338,64 @@ public sealed class PhysicalDepartureSqlTests
             Assert.Equal("50",reopenedDelivery.GetProperty("lines")[0].GetProperty("fulfilled").GetString());
             Assert.Equal("0",reopenedDelivery.GetProperty("lines")[0].GetProperty("remainingCommitment").GetString());
             Assert.Equal(completed.Document.Id.Value,reopenedDelivery.GetProperty("outcome").GetProperty("document").GetProperty("id").GetString());
+
+            // Repeated Goods from distinct Sales lines share stock while each
+            // fulfillment, reservation and delivery quantity retains its line.
+            var repeatedOrder = new SalesOrderId("repeated-good-order");
+            var repeatedTarget = new FulfillmentId("repeated-good-fulfillment");
+            var repeatedLines = new[] { (Sales: "repeated-sales-a", Fulfillment: new FulfillmentLineId("repeated-a"), Amount: 4m),
+                (Sales: "repeated-sales-b", Fulfillment: new FulfillmentLineId("repeated-b"), Amount: 5m) };
+            var repeatedDraft = await drafts.CreateDirectAsync(company, repeatedOrder, relationship,
+                repeatedLines.Select(item => new DerivedSalesOrderLine(new(item.Sales), null, good, Q(item.Amount), null)).ToArray(),
+                new SqlSalesDraftNumberIssuer(sales, new CheckpointSalesDraftNumberPolicy()), ct);
+            Assert.Equal(SqlSalesDraftStatus.Success, repeatedDraft.Status);
+            var repeatedCommit = await commit.ExecuteAsync(company, actor, repeatedOrder, new(repeatedDraft.Version!), "commit-repeated", (order, _) =>
+                ValueTask.FromResult(new CommitSalesOrderResult(CommitSalesOrderCode.Success, order.Commit(actor, at,
+                    new(company, relationship, true, true, [good], new(CommittedPartyKind.Company, "party"),
+                        new Dictionary<CustomerOrderProductReference, CommittedProductKind> { [good] = CommittedProductKind.Good })))), ct);
+            Assert.Equal(CommitSalesOrderCode.Success, repeatedCommit.Code);
+            fulfillment.ChangeTracker.Clear();
+            var repeatedPlan = await store.CreateAsync(company, repeatedOrder.Value, async (tx, token) =>
+            {
+                var number = await store.ReserveNumberAsync(tx, company, token);
+                return new(PlannedFulfillment.Create(repeatedTarget, number.Number, company, repeatedOrder.Value, warehouse.Value,
+                    repeatedLines.Select(item => new FulfillmentAllocation(item.Fulfillment, item.Sales, Q(item.Amount))).ToArray(),
+                    repeatedLines.Select(item => new PlanningCapacity(repeatedOrder.Value, item.Sales, company, true, true, Q(item.Amount), Q(0))).ToArray())
+                    .ChangeDestination(address, actor, at), number.NumberKeyHash);
+            }, ct, afterCreate: (tx, plan, token) => coverage.EstablishAsync(tx, company, plan.Id, token));
+            Assert.Equal(SqlPlanStatus.Success, repeatedPlan.Status);
+            var sharedGoodKey = Key(good.Value);
+            var sharedStock = await inventory.OnHand.SingleAsync(x => x.Good == sharedGoodKey, ct);
+            sharedStock.AmountBits = Bits(30);
+            await inventory.SaveChangesAsync(ct);
+            inventory.ChangeTracker.Clear();
+            await using (var tx = await inventory.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct))
+            {
+                foreach (var item in repeatedLines)
+                    await inventoryStore.CreateReservationAsync(tx.GetDbTransaction(), company, item.Fulfillment.Value, repeatedTarget.Value,
+                        item.Fulfillment.Value, warehouse.Value, good.Value, Q(item.Amount), Q(item.Amount), actor, at, ct);
+                await tx.CommitAsync(ct);
+            }
+            inventory.ChangeTracker.Clear();
+            var repeatedVersion = new FulfillmentVersion(repeatedPlan.Version!);
+            foreach (var item in repeatedLines)
+            {
+                var mapping = new[] { new ReservationConsumption(item.Fulfillment.Value, Q(item.Amount)) };
+                var executed = await depart.ExecuteAsync(repeatedTarget, item.Fulfillment, repeatedVersion, item.Sales, warehouse.Value, Q(item.Amount), at, mapping, ct);
+                Assert.Equal(DepartureCode.Success, executed.Code);
+                var replayed = await depart.ExecuteAsync(repeatedTarget, item.Fulfillment, repeatedVersion, item.Sales, warehouse.Value, Q(item.Amount), at, mapping, ct);
+                Assert.True(replayed.Replayed);
+                Assert.Equal(executed.Departure!.Id, replayed.Departure!.Id);
+                repeatedVersion = executed.Version!;
+            }
+            var repeatedDelivery = await delivery.ExecuteAsync(repeatedTarget, repeatedVersion, "deliver-repeated", "Receiver", at, ct);
+            Assert.Equal(DeliveryCode.Success, repeatedDelivery.Code);
+            Assert.Equal(repeatedLines.Select(item => item.Sales), repeatedDelivery.Delivery!.Lines.Select(item => item.SalesOrderLineId));
+            Assert.Equal(9m, repeatedDelivery.Delivery.Lines.Sum(item => item.Quantity.Amount));
+            Assert.Equal(21m, (await inventoryStore.ReadOnHandAsync(company, warehouse.Value, good.Value, ct))!.Quantity.Amount);
+            Assert.Equal(5, await inventory.Departures.CountAsync(ct));
+            Assert.Equal(DeliveryCode.BusinessPrecondition,
+                (await delivery.ExecuteAsync(repeatedTarget, repeatedDelivery.Version, "duplicate-repeated", "Receiver", at, ct)).Code);
         }
         finally
         {

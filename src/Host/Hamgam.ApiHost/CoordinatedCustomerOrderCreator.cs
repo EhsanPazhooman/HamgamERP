@@ -3,6 +3,7 @@ using Hamgam.Foundation.Contracts;
 using Hamgam.Party.Contracts;
 using Hamgam.Party.Domain;
 using Hamgam.Party.Persistence;
+using Hamgam.Product.Persistence;
 using Hamgam.Sales.Contracts;
 using Hamgam.Sales.Domain;
 using Hamgam.Sales.Persistence;
@@ -42,10 +43,25 @@ public sealed class CoordinatedCustomerOrderCreator(SqlCustomerOrderCreator sale
         var context=contexts is null?null:await contexts.GetAsync(ct);
         if(context?.Actor is null || context.Company!=company)return new(AtomicOrderCreateStatus.RecoveryUnavailable);
         var snapshot = lines.ToArray();
-        async Task<bool> Validate(CancellationToken token) => await new SqlCustomerOrderMaintenanceReferenceValidator(units).ValidateReferencesAsync(
-                transactionContext.Database.CurrentTransaction?.GetDbTransaction() ?? throw new InvalidOperationException("A Sales transaction is required."),
-                company, relationship, snapshot, token,requireActive:checkpointGoodOnly,requireGood:checkpointGoodOnly,requireConfiguredUnit:true)
-                && await validateOwnerReferences(token);
+        async Task<bool> Validate(CancellationToken token)
+        {
+            var transaction = transactionContext.Database.CurrentTransaction?.GetDbTransaction()
+                ?? throw new InvalidOperationException("A Sales transaction is required.");
+            if (!await new SqlCustomerOrderMaintenanceReferenceValidator(units).ValidateReferencesAsync(
+                transaction, company, relationship, snapshot, token, requireActive:checkpointGoodOnly,
+                requireGood:checkpointGoodOnly, requireConfiguredUnit:true)) return false;
+            var groups = snapshot.Select(x => x.Bundle).OfType<CustomerOrderBundle>().Distinct().ToArray();
+            if (groups.Length > 0)
+            {
+                await using var product = new ProductDbContext(new DbContextOptionsBuilder<ProductDbContext>()
+                    .UseSqlServer(transactionContext.Database.GetDbConnection()).Options);
+                await product.Database.UseTransactionAsync(transaction, token);
+                var bundles = new EfProductBundleStore(product);
+                foreach (var group in groups)
+                    if (!await bundles.IsActiveSnapshotAsync(company, group.Code, group.Name, token)) return false;
+            }
+            return await validateOwnerReferences(token);
+        }
         return guard is null
             ? await sales.CreateWithActorAsync(company,orderId,relationship,snapshot,key,Validate,context.Actor,ct,notes)
             : await sales.CreateGuardedWithActorAsync(company,orderId,relationship,snapshot,key,Validate,context.Actor,guard,ct,notes);

@@ -184,6 +184,8 @@ ADR-011 (Confirmed): each newly created Good MUST have a Product-owned authorita
 
 ADR-010 (Confirmed): newly created sellable Goods MUST have one positive IRR SalesUnitPrice. Authorized Product maintenance MAY change the current price under an expected version. Existing Goods with no configured price cannot supply new Sales Order lines.
 
+ADR-012 (Confirmed): Product Bundle codes MUST be unique within the Company. A bundle MUST contain at least one existing same-company Product with positive quantity. Its indicative value is unavailable if any current component price is missing. Deactivation excludes it from new order selection. Saved order groups retain the original name, code and customized line grouping.
+
 **BR-PROD-002 — Physical Fulfillment Scope**
 
 Physical Fulfillment rules در v0.1 فقط برای Good معتبر هستند.

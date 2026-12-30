@@ -1262,4 +1262,6 @@ Detailed Technical Designهای بعدی، از جمله persistence design، AP
 
 ADR-011: Product owns the current Good UoM and version. Sales validates the unit through a transaction-bound Product owner read. Product UoM maintenance is guarded by a host-composed transaction-bound Sales and Inventory history read.
 
+ADR-012: Product owns bundle master data and current component lookups. Sales owns the optional line grouping snapshot and includes it in original creation receipts. The host composes the Product owner read inside the Sales creation transaction. Downstream contracts continue to use Product-level line identities.
+
 Product owns the current Good SalesUnitPrice and optimistic version. Sales captures the price through the Product owner contract. The SQL transaction-bound owner read validates the price at creation/line replacement; Sales retains captured values and historical commitment snapshots. No new module or cross-module persistence write is introduced.

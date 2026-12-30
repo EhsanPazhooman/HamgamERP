@@ -95,6 +95,28 @@ public sealed class SqlSalesMaterialReplayStore(SalesOrderPersistenceContext db)
             commitment?.Lines.Select(x=>new Line(x.Id.Value,x.SourceLineId?.Value,x.Product.Value,x.Quantity.Amount,x.Quantity.Uom.Value,x.Price.Amount,x.Price.Currency.Value,(int?)x.ProductKind)).ToArray(),order.Discount,commitment?.Discount);
     }
     internal static byte[] CaptureSnapshot(SalesOrderDraft order) => JsonSerializer.SerializeToUtf8Bytes(Capture(order));
+    internal static bool MatchesCoverageSnapshot(SalesOrderDraft order, byte[] hash)
+    {
+        var current = CaptureSnapshot(order);
+        if (CryptographicOperations.FixedTimeEquals(hash, SHA256.HashData(current))) return true;
+        // Commitments made before acceptance pricing used the same fields in
+        // the same order, without the two optional discount properties.
+        if (order.Discount is not null || order.Commitment?.Discount is not null) return false;
+        using var json = JsonDocument.Parse(current);
+        using var legacy = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(legacy))
+        {
+            writer.WriteStartObject();
+            foreach (var property in json.RootElement.EnumerateObject())
+            {
+                if (property.Name is nameof(Snapshot.Discount) or nameof(Snapshot.CommittedDiscount)) continue;
+                writer.WritePropertyName(property.Name);
+                writer.WriteRawValue(property.Value.GetRawText());
+            }
+            writer.WriteEndObject();
+        }
+        return CryptographicOperations.FixedTimeEquals(hash, SHA256.HashData(legacy.ToArray()));
+    }
     internal static SalesOrderDraft RestoreSnapshot(byte[] bytes)
     {
         var snapshot=JsonSerializer.Deserialize<Snapshot>(bytes);

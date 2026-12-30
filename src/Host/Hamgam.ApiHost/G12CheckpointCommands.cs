@@ -21,7 +21,11 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Hamgam.ApiHost.G12;
 
-public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,string Amount,string? Uom=null);
+public sealed record CheckpointBundle(Guid GroupId, string Code, string Name)
+{
+    public CustomerOrderBundle Snapshot() => new(GroupId, Code, Name);
+}
+public sealed record CheckpointLine(string LineId,string ProductOrSalesLineId,string Amount,string? Uom=null,CheckpointBundle? Bundle=null);
 public sealed record CustomerCreateRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines,string? Notes=null,
     string? ExpectedCompanyId=null,string? ExpectedActorId=null);
 public sealed record CustomerCreateIntentRequest(string RelationshipId,string IdempotencyKey,CheckpointLine[] Lines,Guid EnvironmentId,long Generation,string? Notes=null);
@@ -356,6 +360,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         var result=new List<CustomerOrderLine>();
         foreach(var line in lines)
         {
+            if (line is null) throw new ArgumentException("Missing order line.");
             // Expected unit is retained for receipt matching. New writes validate it
             // against Product in the serializable owner transaction.
             var product=await products.FindAsync(context.Company,new Hamgam.Product.Domain.ProductId(line.ProductOrSalesLineId),ct);
@@ -363,8 +368,9 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             var unit=string.IsNullOrWhiteSpace(line.Uom) || line.Uom==current
                 ? current ?? throw new ArgumentException("Product unit is not configured.")
                 : line.Uom;
-            result.Add(new(new(line.LineId),new(line.ProductOrSalesLineId),Quantity(line.Amount,unit)));
+            result.Add(new(new(line.LineId),new(line.ProductOrSalesLineId),Quantity(line.Amount,unit),line.Bundle?.Snapshot()));
         }
+        if (!CustomerOrderBundle.HasConsistentSnapshots(result)) throw new ArgumentException("Inconsistent bundle snapshots.");
         return result.ToArray();
     }
     [HttpPost("customer-orders")]
@@ -393,7 +399,8 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
             if(context?.Actor is null || context.Company is null) return Result("ContextUnavailable");
             if(!await authorizer.CanCreateCustomerOrderAsync(context,ct)) return Result("Unauthorized");
             if(request.Lines is null || string.IsNullOrWhiteSpace(request.IdempotencyKey)) return Result("InvalidInput");
-            var lines=request.Lines.Select(l=>new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom))).ToArray();
+            var lines=request.Lines.Select(l=>l is null ? throw new ArgumentException("Missing order line.") :
+                new CustomerOrderLine(new(l.LineId),new(l.ProductOrSalesLineId),Quantity(l.Amount,l.Uom),l.Bundle?.Snapshot())).ToArray();
             var result=await writer.RecoverMatchingAsync(context.Company,context.Actor,new(request.RelationshipId),lines,request.IdempotencyKey,ct,request.Notes);
             if(result.Status==AtomicOrderCreateStatus.Conflict) return Result("IdempotencyConflict");
             if(result.Status==AtomicOrderCreateStatus.LegacyRecoveryUnavailable) return Result("LegacyRecoveryUnavailable");
@@ -428,7 +435,7 @@ public sealed class G12CheckpointCommands(IServiceProvider services) : Controlle
         if(result.Status==AtomicOrderCreateStatus.LegacyRecoveryUnavailable)return Result("LegacyRecoveryUnavailable");
         if(result.Status!=AtomicOrderCreateStatus.Replayed || result.Order is null || result.Version is null)return Result("UnknownOutcome");
         var order=result.Order;
-        return Result("Success",new {id=order.Id.Value,number=order.BusinessNumber.Value,version=result.Version.OpaqueValue,actorId=actor,relationshipId=order.Relationship.Value,notes=order.Notes,lines=order.Lines.Select(x=>new {lineId=x.Id.Value,productId=x.Product.Value,amount=x.Quantity.Amount.ToString("G29",CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value}).ToArray(),replayed=true});
+        return Result("Success",new {id=order.Id.Value,number=order.BusinessNumber.Value,version=result.Version.OpaqueValue,actorId=actor,relationshipId=order.Relationship.Value,notes=order.Notes,lines=order.Lines.Select(x=>new {lineId=x.Id.Value,productId=x.Product.Value,amount=x.Quantity.Amount.ToString("0.############################",CultureInfo.InvariantCulture),uom=x.Quantity.Uom.Value,bundle=x.Bundle}).ToArray(),replayed=true});
     }
     [HttpPost("customer-orders/{id}/accept")]
     public async Task<IActionResult> Accept(string id,VersionedCommand request,CancellationToken ct)

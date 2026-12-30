@@ -185,7 +185,7 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
             using var reader = new BinaryReader(new MemoryStream(row.QuantityBits));
             var amount = new decimal(new[] { reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32() });
             return new CustomerOrderLine(new(InternalIdentityKeyV1.Decode(row.LineId)), new(InternalIdentityKeyV1.Decode(row.Product)),
-                new Quantity(amount, new UomId(InternalIdentityKeyV1.Decode(row.Uom))));
+                new Quantity(amount, new UomId(InternalIdentityKeyV1.Decode(row.Uom))), row.ReadBundle());
         }).ToArray();
         return Construct(id.Value, company, new(InternalIdentityKeyV1.Decode(header.Relationship)), header.NumberSequence, lines, header.Notes);
     }
@@ -282,7 +282,8 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
         {
             var line = snapshot[i];
             db.Lines.Add(new SalesOrderLine { OrderId = idBytes, Position = i, LineId = InternalIdentityKeyV1.Encode(line.Id.Value),
-                Product = InternalIdentityKeyV1.Encode(line.Product.Value), Uom = InternalIdentityKeyV1.Encode(line.Quantity.Uom.Value), QuantityBits = DecimalBytes(line.Quantity.Amount) });
+                Product = InternalIdentityKeyV1.Encode(line.Product.Value), Uom = InternalIdentityKeyV1.Encode(line.Quantity.Uom.Value),
+                QuantityBits = DecimalBytes(line.Quantity.Amount), BundleGroupId = line.Bundle?.GroupId, BundleCode = line.Bundle?.Code, BundleName = line.Bundle?.Name });
         }
         await db.SaveChangesAsync(ct);
         // Read the owner's rows within the same transaction before committing.
@@ -319,8 +320,9 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
     private static CustomerOrderLine[] ValidateLines(IReadOnlyList<CustomerOrderLine> lines)
     {
         var snapshot = lines.ToArray();
-        if (snapshot.Any(x => x is null) || snapshot.Select(x => x.Id).Distinct().Count() != snapshot.Length)
-            throw new ArgumentException("Invalid line identity.", nameof(lines));
+        if (snapshot.Any(x => x is null) || snapshot.Select(x => x.Id).Distinct().Count() != snapshot.Length ||
+            !CustomerOrderBundle.HasConsistentSnapshots(snapshot))
+            throw new ArgumentException("Invalid lines or inconsistent bundle snapshots.", nameof(lines));
         return snapshot;
     }
 
@@ -328,9 +330,22 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
     {
         using var stream = new MemoryStream(); using var writer = new BinaryWriter(stream);
         notes = CustomerOrder.NormalizeNotes(notes);
-        // Preserve the original byte encoding for every existing no-notes request.
-        writer.Write((byte)(notes is null ? 1 : 2)); WriteString(writer, relationship.Value); writer.Write(lines.Length);
+        // Keep prior encodings for independent-only requests, including notes.
+        var grouped = lines.Any(line => line.Bundle is not null);
+        writer.Write((byte)(grouped ? 3 : notes is null ? 1 : 2)); WriteString(writer, relationship.Value); writer.Write(lines.Length);
         foreach (var line in lines) { WriteString(writer, line.Id.Value); WriteString(writer, line.Product.Value); WriteString(writer, line.Quantity.Uom.Value); writer.Write(DecimalBytes(line.Quantity.Amount)); }
+        if (grouped)
+        {
+            foreach (var line in lines)
+            {
+                writer.Write(line.Bundle is not null);
+                if (line.Bundle is not { } bundle) continue;
+                writer.Write(bundle.GroupId.ToByteArray());
+                WriteString(writer, bundle.Code);
+                WriteString(writer, bundle.Name);
+            }
+            writer.Write(notes is not null);
+        }
         if (notes is not null) WriteString(writer, notes);
         return stream.ToArray();
     }
@@ -338,11 +353,21 @@ public sealed class SqlCustomerOrderCreator(SalesOrderPersistenceContext db, ICu
     {
         using var stream=new MemoryStream(value,false);using var reader=new BinaryReader(stream);
         var version=reader.ReadByte();
-        if(version is not (1 or 2))throw new InvalidDataException("Unsupported request encoding.");
+        if(version is not (1 or 2 or 3))throw new InvalidDataException("Unsupported request encoding.");
         string ReadString(int max=128) {var length=reader.ReadInt32();if(length<1 || length>max || length>(stream.Length-stream.Position)/2)throw new InvalidDataException("Invalid identity.");var chars=new char[length];for(var i=0;i<length;i++)chars[i]=(char)reader.ReadUInt16();return new string(chars);}
         var relationship=new CustomerRelationshipReference(ReadString());var count=reader.ReadInt32();if(count<0 || count>10000 || count>(stream.Length-stream.Position)/28)throw new InvalidDataException("Invalid line count.");
         var lines=new CustomerOrderLine[count];for(var i=0;i<count;i++){var id=new CustomerOrderLineId(ReadString());var product=new CustomerOrderProductReference(ReadString());var uom=new UomId(ReadString());var amount=new decimal([reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32(),reader.ReadInt32()]);lines[i]=new(id,product,new Quantity(amount,uom));}
-        var notes=version==2?ReadString(int.MaxValue):null;
+        if (version == 3)
+        {
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (!reader.ReadBoolean()) continue;
+                var bundle = new CustomerOrderBundle(new Guid(reader.ReadBytes(16)), ReadString(100), ReadString(200));
+                var line = lines[i];
+                lines[i] = new(line.Id, line.Product, line.Quantity, bundle);
+            }
+        }
+        var notes = version == 2 || (version == 3 && reader.ReadBoolean()) ? ReadString(int.MaxValue) : null;
         if(stream.Position!=stream.Length)throw new InvalidDataException("Unexpected request data.");return (relationship,ValidateLines(lines),notes);
     }
     private static byte[] EncodeStrings(string value) { using var stream = new MemoryStream(); using var writer = new BinaryWriter(stream); WriteString(writer, value); return stream.ToArray(); }
