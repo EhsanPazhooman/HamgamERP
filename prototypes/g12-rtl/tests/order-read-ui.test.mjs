@@ -667,6 +667,171 @@ test('grouped customer creation preserves customized bundles, independent quanti
   assert.ok(result.getByRole('table',{name:'پکیج دوم'}));
   assert.ok(result.getByRole('heading',{name:'اقلام مستقل'}));
 });
+test('Customer Order formula preview appends independent lines and editable repeated bundles once per confirmation',async()=>{
+  const base='/candidate/reference/formula-sets';
+  const product={reference:ref('Product','product'),displayName:'کالای نمونه',kind:'Good',uom:'EA'};
+  const other={reference:ref('Product','other'),displayName:'کالای دوم',kind:'Good',uom:'KG'};
+  const choice={reference:{id:'set-id'},displayName:'فرمول برآورد',code:'CALC'};
+  const kit={reference:{id:'kit-id'},displayName:'پکیج نصب',code:'KIT'};
+  const submitted=[],executions=[],confirmations=[];
+  let behavior='success',releaseConfirm,confirmGate,lookups=0;
+  const outputs=[
+    {target:{binding:{kind:'Product',id:'product'},label:product.displayName,uom:'EA'},quantity:'3.75',lines:[{product,quantity:'3.75'}]},
+    {target:{binding:{kind:'Bundle',id:'kit-id'},label:kit.displayName,code:kit.code},quantity:'3',lines:[{product,quantity:'7.5'},{product:other,quantity:'0.75'}]}
+  ];
+  const readLines=()=>submitted[0].lines.map(({productOrSalesLineId,amount,uom,lineId,bundle})=>({
+    productId:productOrSalesLineId,lineId,quantity:{amount,uom},bundle
+  }));
+  const transport=customerOrderFixture(['create','customer-read'],async(path,init)=>{
+    const url=new URL(path,'http://fixture');
+    if(url.pathname==='/candidate/reference/products')return Response.json({items:[product,other],nextCursor:null});
+    if(url.pathname==='/candidate/reference/product-bundles')return Response.json({items:[kit],nextCursor:null});
+    if(url.pathname==='/candidate/reference/product-bundles/kit-id')
+      return Response.json({id:'kit-id',name:kit.displayName,code:kit.code,components:[{product,quantity:'2.5'}]});
+    if(url.pathname===base){
+      const search=url.searchParams.get('q');
+      return Response.json({items:!search || choice.code.includes(search)?[choice]:[],nextCursor:null});
+    }
+    if(url.pathname===base+'/set-id')return Response.json({id:'set-id',version:'v1',
+      variables:[{identifier:'width',label:'عرض',unitLabel:'متر',defaultValue:'2'}]});
+    if(url.pathname===base+'/set-id/preview'){
+      executions.push(JSON.parse(init.body));
+      if(behavior==='invalid')return Response.json({code:'DivisionByZero',identifier:'width'},{status:400});
+      const items=behavior==='zero'?[]:outputs.map(x=>({...x,lines:null}));
+      return Response.json({companyId:'c',actorId:'a',previewId:'preview-1',items});
+    }
+    if(url.pathname===base+'/set-id/confirm'){
+      confirmations.push(JSON.parse(init.body));
+      if(confirmGate)await confirmGate;
+      if(behavior==='stale')return Response.json({code:'StaleConflict'},{status:409});
+      const items=behavior==='mixed-scope'?[outputs[0],{...outputs[1],lines:[
+        {...outputs[1].lines[0],product:{...product,reference:{...product.reference,companyId:'other'}}}
+      ]}]:outputs;
+      return Response.json({companyId:'c',actorId:'a',previewId:'preview-1',items});
+    }
+    if(url.pathname==='/candidate/checkpoint/customer-orders'){
+      submitted.push(JSON.parse(init.body));
+      throw Error('lost response');
+    }
+    if(url.pathname==='/candidate/checkpoint/customer-orders/recover-create-key'){
+      lookups++;
+      assert.equal(JSON.parse(init.body).idempotencyKey,submitted[0].idempotencyKey);
+      const lines=submitted[0].lines.map(({productOrSalesLineId,...line})=>({...line,productId:productOrSalesLineId}));
+      return Response.json({id:'co',number:'CO-1',version:'v1',actorId:'a',relationshipId:'relationship',replayed:true,lines});
+    }
+  });
+  const reads={capabilities:['create','customer-read'],commandTransport:transport,async customer(){
+    return {kind:'success',value:acceptanceOrder('co','v1','Open',readLines())};
+  },async sales(){throw Error('unexpected');}};
+  const view=render(React.createElement(App,{orderReads:reads}));journey();
+  await fillOrder();
+  assert.equal(screen.queryByRole('button',{name:'فرمول‌ساز'}),null);
+  const selected=()=>within(screen.getByRole('region',{name:'پکیج‌های انتخاب‌شده'}));
+  fireEvent.click(selected().getByRole('button',{name:'پکیج انتخاب کنید'}));
+  fireEvent.click(await selected().findByRole('option',{name:/KIT/}));
+  fireEvent.click(selected().getByRole('button',{name:'افزودن پکیج'}));
+  await selected().findByText(kit.displayName,{selector:'summary strong'});
+  const formulaElement=(await screen.findByText('اجرای فرمول',{selector:'summary'})).closest('details');
+  formulaElement.open=true;
+  const panel=within(formulaElement);
+  fireEvent.click(panel.getByRole('button',{name:'مجموعه فرمول انتخاب کنید'}));
+  fireEvent.change(panel.getByRole('combobox'),{target:{value:'CALC'}});
+  fireEvent.click(await panel.findByRole('option',{name:/CALC/}));
+  const input=await panel.findByRole('textbox',{name:/عرض.*متر/});
+  assert.equal(input.placeholder,'2');
+  const confirmLabel='افزودن نتایج به سفارش';
+  const preview=async()=>{
+    fireEvent.click(panel.getByRole('button',{name:'محاسبه'}));
+    return panel.findByRole('button',{name:confirmLabel});
+  };
+  const counts=()=>[
+    screen.getByRole('table',{name:'اقلام مستقل'}).querySelectorAll('tbody tr').length,
+    selected().queryAllByText(kit.displayName,{selector:'summary strong'}).length
+  ];
+  await preview();
+  fireEvent.change(input,{target:{value:'۳'}});
+  assert.equal(panel.queryByRole('button',{name:confirmLabel}),null);
+  behavior='invalid';
+  fireEvent.click(panel.getByRole('button',{name:'محاسبه'}));
+  assert.match((await panel.findByRole('alert')).textContent,/تقسیم بر صفر/);
+  assert.deepEqual(executions.at(-1),{expectedVersion:'v1',inputs:[{identifier:'width',value:'3'}]});
+  behavior='zero';
+  fireEvent.click(panel.getByRole('button',{name:'محاسبه'}));
+  await panel.findByText('قلمی پیشنهاد نشد.');
+  assert.equal(panel.queryByRole('button',{name:confirmLabel}),null);
+  assert.deepEqual(counts(),[1,1]);
+  behavior='stale';
+  fireEvent.click(await preview());
+  assert.match((await panel.findByRole('alert')).textContent,/تغییر کرده‌اند/);
+  assert.deepEqual(counts(),[1,1]);
+  behavior='mixed-scope';
+  fireEvent.click(await preview());
+  await panel.findByRole('alert');
+  assert.deepEqual(counts(),[1,1]);
+  behavior='success';
+  const confirm=await preview();
+  confirmGate=new Promise(resolve=>{releaseConfirm=resolve;});
+  const before=confirmations.length;
+  act(()=>{
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+  });
+  assert.equal(confirmations.length,before+1);
+  assert.equal(screen.getByRole('button',{name:'ادامه به توضیحات'}).disabled,true);
+  assert.deepEqual(counts(),[1,1]);
+  await act(async()=>releaseConfirm());
+  confirmGate=null;
+  assert.deepEqual(counts(),[2,2]);
+  assert.equal(panel.queryByRole('button',{name:confirmLabel}),null);
+  assert.deepEqual(confirmations.at(-1),{...executions.at(-1),previewId:'preview-1'});
+  assert.deepEqual(within(independentRow(2)).getAllByLabelText('مقدار').map(x=>x.value),['3.75']);
+  const generated=selected().getAllByText(kit.displayName,{selector:'summary strong'})[1].closest('details');
+  assert.deepEqual(within(generated).getAllByLabelText('مقدار').map(x=>x.value),['7.5','0.75']);
+  fireEvent.change(within(generated).getAllByLabelText('مقدار')[0],{target:{value:'6.25'}});
+  fireEvent.click(within(generated).getAllByRole('button',{name:'حذف قلم'})[1]);
+  fireEvent.click(within(generated).getByRole('button',{name:'افزودن قلم'}));
+  const added=within(within(generated).getAllByRole('row')[2]);
+  fireEvent.click(added.getByRole('button',{name:'کالا انتخاب کنید'}));
+  fireEvent.click(await added.findByRole('option',{name:/کالای دوم/}));
+  fireEvent.change(added.getByLabelText('مقدار'),{target:{value:'4'}});
+  fireEvent.click(await preview());
+  await waitForUi(()=>assert.deepEqual(counts(),[3,3]));
+
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));
+  fireEvent.click(screen.getByRole('button',{name:'بازگشت به اقلام سفارش'}));
+  assertCreateStepper(2);
+  assert.deepEqual(counts(),[3,3]);
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به توضیحات'}));
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به بازبینی سفارش'}));
+  assertCreateStepper(4);
+  assert.equal(selected().getAllByRole('table',{name:kit.displayName}).length,3);
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'تأیید و ایجاد سفارش مشتری'})));
+  await waitForUi(()=>assert.equal(submitted.length,1));
+  const lines=submitted[0].lines;
+  assert.deepEqual(lines.map(x=>[x.productOrSalesLineId,x.amount,x.bundle?.code]),[
+    ['product','2.5','KIT'],['product','6.25','KIT'],['other','4','KIT'],
+    ['product','7.5','KIT'],['other','0.75','KIT'],['product','1',undefined],
+    ['product','3.75',undefined],['product','3.75',undefined]
+  ]);
+  assert.equal(new Set(lines.filter(x=>x.bundle).map(x=>x.bundle.groupId)).size,3);
+  assert.equal(new Set(lines.map(x=>x.lineId)).size,lines.length);
+  assert.doesNotMatch(JSON.stringify(submitted[0]),/set-id|preview-1|width|expectedVersion/);
+  const pending=Object.values(localStorage).map(value=>JSON.parse(value)).find(x=>x.createRequest);
+  assert.deepEqual(JSON.parse(pending.createRequest).lines,lines);
+  view.unmount();
+  render(React.createElement(App,{orderReads:reads}));journey();
+  const recovery=await screen.findByRole('button',{name:'بازیابی نتیجهٔ ایجاد سفارش مشتری'});
+  await act(async()=>fireEvent.click(recovery));
+  await screen.findByText('نتیجه اصلی ایجاد سفارش بازیابی شد.');
+  assert.equal(lookups,1);
+  assert.equal(submitted.length,1);
+  lookup();
+  fireEvent.change(screen.getByLabelText('شناسهٔ سفارش مشتری'),{target:{value:'co'}});
+  fireEvent.click(screen.getByRole('button',{name:'خواندن سفارش مشتری'}));
+  const result=within(await screen.findByRole('region',{name:'نتیجهٔ سفارش مشتری'}));
+  assert.equal(result.getAllByRole('table',{name:kit.displayName}).length,3);
+});
+
 test('product bundle master supports searching, creating, editing and deactivating from the sidebar',async()=>{
   let bundle=null;
   let components=[];
@@ -726,6 +891,124 @@ test('product bundle master supports searching, creating, editing and deactivati
   fireEvent.change(search,{target:{value:'KIT-1'}});
   assert.ok(await screen.findByRole('button',{name:'مشاهده پکیج ویرایش‌شده'}));
 });
+test('Formula Builder edits ordered rows, binds targets, previews temporary inputs and saves versioned changes',async()=>{
+  const base='/candidate/formula-sets';
+  const productId='product';
+  const bundleId='0a1de867-4810-41d5-8802-40768d52dea2';
+  const product={reference:ref('Product',productId),displayName:'کالای نمونه',kind:'Good',uom:'EA'};
+  const bundle={id:bundleId,code:'KIT',name:'پکیج نمونه',active:true};
+  const grants=['product-price-read','product-create','product-price-maintain'];
+  const writes=[],previews=[];
+  let detail=null;
+  const targets=[
+    {binding:{kind:'Product',id:productId},label:product.displayName,uom:'EA'},
+    {binding:{kind:'Bundle',id:bundleId},label:bundle.name,code:bundle.code}
+  ];
+  const transport=customerOrderFixture(grants,(path,init)=>{
+    const url=new URL(path,'http://fixture');
+    if(url.pathname==='/candidate/reference/products')return Response.json({items:[product],nextCursor:null});
+    if(url.pathname==='/candidate/product-bundles'){
+      assert.equal(url.searchParams.get('activeOnly'),'true');
+      return Response.json({items:[bundle],nextCursor:null});
+    }
+    if(!url.pathname.startsWith(base))return;
+    if(init.method==='GET'){
+      if(url.pathname===base+'/id')return Response.json(detail);
+      const query=url.searchParams.get('q');
+      return Response.json({items:detail && (!query || detail.set.code.includes(query))?[detail.set]:[],nextCursor:null});
+    }
+    const body=JSON.parse(init.body);
+    if(url.pathname===base+'/preview'){
+      previews.push(body);
+      if(body.inputs[0]?.value==='0')return Response.json({code:'DivisionByZero',identifier:'needed'},{status:400});
+      return Response.json({results:[{identifier:'needed',label:'مقدار کالا',value:'7.5'}],
+        items:[{identifier:'needed',target:targets[0],quantity:'7.5'},{identifier:'kits',target:targets[1],quantity:'7'}]});
+    }
+    writes.push({method:init.method,body});
+    const version=String(writes.length);
+    if(url.pathname.endsWith('/deactivate'))detail={...detail,set:{...detail.set,active:false,version}};
+    else detail={set:{id:'id',code:body.code,name:body.name,active:true,version},program:body.program,targets};
+    return Response.json({id:'id'});
+  });
+  render(React.createElement(App,{orderReads:{capabilities:grants,commandTransport:transport,async customer(){throw Error();},async sales(){throw Error();}}}));
+  const sidebar=within(screen.getByRole('navigation',{name:'بخش‌های سامانه'}));
+  const buttons=sidebar.getAllByRole('button');
+  const entry=sidebar.getByRole('button',{name:'فرمول‌ساز'});
+  assert.equal(buttons[buttons.indexOf(entry)-1].title,'پکیج‌های کالا');
+  fireEvent.click(entry);
+  await screen.findByText('مجموعه‌ای یافت نشد.');
+  const click=name=>fireEvent.click(screen.getByRole('button',{name}));
+  const field=(label,value,scope=screen)=>fireEvent.change(scope.getByLabelText(label),{target:{value}});
+  const tab=name=>fireEvent.click(screen.getByRole('tab',{name}));
+  const row=i=>within(document.querySelectorAll('.formula-row')[i]);
+  click('ایجاد مجموعه فرمول');
+  field('کد مجموعه','CALC');
+  field('نام مجموعه','برآورد');
+  click('افزودن متغیر');
+  field('شناسه','width');
+  field('عنوان','عرض');
+  field('پیش‌فرض (اختیاری)','۲٫۵');
+  click('افزودن متغیر');
+  field('شناسه','extra',row(1));
+  field('عنوان','اضافی',row(1));
+  fireEvent.click(row(1).getByRole('button',{name:'انتقال به بالا'}));
+  assert.equal(row(0).getByLabelText('شناسه').value,'extra');
+  fireEvent.click(row(0).getByRole('button',{name:'حذف'}));
+  fireEvent.keyDown(screen.getByRole('tab',{name:'متغیرها'}),{key:'ArrowLeft'});
+  assert.equal(screen.getByRole('tab',{name:'فرمول‌ها'}).getAttribute('aria-selected'),'true');
+  click('افزودن فرمول');
+  field('شناسهٔ نتیجه','needed');
+  field('عنوان نتیجه','مقدار کالا');
+  field('عبارت','width * 2.5');
+  click('افزودن فرمول');
+  field('شناسهٔ نتیجه','kits',row(1));
+  field('عنوان نتیجه','تعداد پکیج',row(1));
+  field('عبارت','ROUNDDOWN(needed, 0)',row(1));
+  assert.ok(row(1).getByRole('button',{name:'افزودن needed به عبارت'}));
+  fireEvent.click(row(1).getByRole('button',{name:'انتقال به بالا'}));
+  assert.equal(row(0).getByLabelText('شناسهٔ نتیجه').value,'kits');
+  assert.equal(row(0).queryByRole('button',{name:'افزودن needed به عبارت'}),null);
+  fireEvent.click(row(0).getByRole('button',{name:'انتقال به پایین'}));
+  tab('خروجی‌ها');
+  field('نوع خروجی','Product',row(0));
+  await selectReference('کالا','کالای نمونه');
+  field('نوع خروجی','Bundle',row(1));
+  fireEvent.click(row(1).getByRole('button',{name:'پکیج انتخاب کنید'}));
+  fireEvent.change(screen.getByRole('combobox',{name:'جست‌وجوی پکیج بر اساس نام یا کد'}),{target:{value:'KIT'}});
+  fireEvent.click(await screen.findByRole('option',{name:/پکیج نمونه/}));
+  tab('آزمایش');
+  field('عرض','۳');
+  click('اجرای آزمایش');
+  assert.ok(await screen.findByRole('table',{name:'اقلام پیشنهادی'}));
+  assert.deepEqual(previews[0].inputs,[{identifier:'width',value:'3'}]);
+  assert.equal(previews[0].program.variables[0].defaultValue,'2.5');
+  assert.deepEqual(previews[0].program.formulas.map(x=>x.binding),targets.map(x=>x.binding));
+  assert.equal(writes.length,0);
+  field('عرض','۰');
+  assert.equal(screen.queryByRole('table',{name:'اقلام پیشنهادی'}),null);
+  click('اجرای آزمایش');
+  assert.match((await screen.findByRole('alert')).textContent,/تقسیم بر صفر.*needed/);
+  await act(async()=>click('ذخیره مجموعه'));
+  assert.equal(writes[0].body.program.variables[0].defaultValue,'2.5');
+  assert.deepEqual(writes[0].body.program.formulas.map(x=>x.identifier),['needed','kits']);
+  click('ویرایش');
+  field('نام مجموعه','برآورد جدید');
+  await act(async()=>click('ذخیره مجموعه'));
+  assert.equal(writes[1].method,'PUT');
+  assert.equal(writes[1].body.expectedVersion,'1');
+  const confirm=window.confirm;
+  window.confirm=()=>true;
+  try{await act(async()=>click('غیرفعال کردن'));}
+  finally{window.confirm=confirm;}
+  assert.equal(writes[2].body.expectedVersion,'2');
+  await screen.findByRole('button',{name:'مشاهده برآورد جدید'});
+  field('جست‌وجوی نام یا کد مجموعه','missing');
+  await screen.findByText('مجموعه‌ای یافت نشد.');
+  field('جست‌وجوی نام یا کد مجموعه','CALC');
+  fireEvent.click(await screen.findByRole('button',{name:'مشاهده برآورد جدید'}));
+  await screen.findByText((_,node)=>node?.tagName==='P' && node.textContent==='CALC · غیرفعال');
+});
+
 test('checkpoint carries server identities and versions through explicit actions',async()=>{
   const calls=[];let accepted=false;
   const sourceLine={lineId:'first-line',productId:'product',quantity:{amount:'50',uom:'EA'}};

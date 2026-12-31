@@ -265,6 +265,10 @@ Good و Service Entity مستقل از Product نیستند؛ نوع معنای�
 
 Owned by Product within one Company, a bundle holds a unique code, name, optional description, active status and one or more Product references with positive quantities. UoM and indicative value are resolved from the components.
 
+**Formula Set — Product master data (ADR-013, Confirmed)**
+
+A company-scoped Formula Set has a unique code, name, optional description and active status. It owns ordered variables and ordered formulas. A formula can bind to a Product or Product Bundle by stable identity. The Phase 1 preview produces temporary proposed quantities.
+
 **Item**
 
 Product و Item همچنان دو مفهوم مجزا هستند.

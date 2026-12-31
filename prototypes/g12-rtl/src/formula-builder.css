@@ -1,0 +1,28 @@
+.formula-editor { border-block-start: 1px solid #dbe8e7; padding-block-start: .85rem; }
+.formula-editor h3, .formula-editor p, .formula-help dl { margin: 0; }
+.formula-panel, .formula-preview { display: grid; gap: .65rem; min-width: 0; }
+.formula-panel > button { justify-self: start; }
+.formula-tabs, .formula-references, .formula-row-actions { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.formula-tabs { border-block-end: 1px solid #dbe8e7; padding-block-end: .4rem; }
+.product-shell .card.formula-builder .formula-tabs button[role="tab"][aria-selected="true"] {
+  background: var(--hg-primary, #0F6E6E);
+  border-color: var(--hg-primary, #0F6E6E);
+  color: white;
+}
+.formula-row { display: grid; min-width: 0; gap: .55rem; border: 1px solid #dbe8e7; border-radius: .65rem; padding: .65rem; }
+.formula-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .55rem; }
+.formula-fields input, .formula-editor textarea { min-width: 0; width: 100%; }
+.formula-expression, .formula-editor code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.formula-editor .order-reference-picker { flex: 2 1 15rem; min-width: 0; }
+.formula-help { padding: .45rem .65rem; }
+.formula-help p, .formula-help dl { margin-block: .5rem 0; }
+.formula-help dd { margin-inline-start: 0; margin-block-end: .35rem; }
+.product-shell .card .order-formula-panel { border: 1px solid #b6d8d5; border-radius: .65rem; padding: 0; margin-block: .75rem; }
+.product-shell .card .order-formula-panel > summary { padding: .55rem .75rem; background: #e9f5f3; color: var(--hg-primary); border-radius: .6rem; }
+.order-formula-panel > .formula-panel { padding: .65rem; }
+.order-formula-panel .formula-fields > label { display: grid; gap: .25rem; align-content: start; }
+.order-formula-panel .formula-preview > button { justify-self: start; }
+@media (max-width: 480px) {
+  .formula-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .product-shell .card.formula-builder .formula-tabs button[role="tab"] { padding-inline: .2rem; font-size: .85rem; }
+}

@@ -51,12 +51,21 @@ public sealed class EfProductBundleStore(ProductDbContext db) : IProductBundleSt
         return (await rows.OrderBy(x => x.Code).Skip(offset).Take(limit).ToArrayAsync(ct)).Select(x => x.ToSummary()).ToArray();
     }
 
-    public async Task<BundleDetail?> ReadAsync(CompanyId company, Guid id, bool activeOnly, CancellationToken ct)
+    public async Task<BundleDetail?> ReadAsync(CompanyId company, Guid id, bool activeOnly, CancellationToken ct, int? componentLimit = null)
     {
-        var row = await ForCompany(company).AsNoTracking().Where(x => x.Id == id && (!activeOnly || x.Active))
-            .Include(x => x.Components).ThenInclude(x => x.Product).SingleOrDefaultAsync(ct);
+        var bundles = ForCompany(company).AsNoTracking().Where(x => x.Id == id && (!activeOnly || x.Active));
+        var components = componentLimit is { } limit
+            ? bundles.Include(x => x.Components.OrderBy(component => component.Position).Take(limit))
+            : bundles.Include(x => x.Components);
+        var row = await components.ThenInclude(x => x.Product).SingleOrDefaultAsync(ct);
         return row is null ? null : new(row.ToSummary(), row.Components.OrderBy(x => x.Position)
             .Select(x => (x.Product.ToDomain(), x.Quantity)).ToArray());
+    }
+
+    public async Task<BundleSummary?> ReadSummaryAsync(CompanyId company, Guid id, bool activeOnly, CancellationToken ct)
+    {
+        var row = await ForCompany(company).AsNoTracking().SingleOrDefaultAsync(x => x.Id == id && (!activeOnly || x.Active), ct);
+        return row?.ToSummary();
     }
 
     public async Task<bool> IsActiveSnapshotAsync(CompanyId company, string code, string name, CancellationToken ct)

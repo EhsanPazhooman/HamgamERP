@@ -38,7 +38,8 @@ public sealed record BundleWriteResult(BundleWriteCode Code, Guid? Id = null);
 public interface IProductBundleStore
 {
     Task<IReadOnlyList<BundleSummary>> SearchAsync(CompanyId company, bool activeOnly, string query, int offset, int limit, CancellationToken ct);
-    Task<BundleDetail?> ReadAsync(CompanyId company, Guid id, bool activeOnly, CancellationToken ct);
+    Task<BundleDetail?> ReadAsync(CompanyId company, Guid id, bool activeOnly, CancellationToken ct, int? componentLimit = null);
+    Task<BundleSummary?> ReadSummaryAsync(CompanyId company, Guid id, bool activeOnly, CancellationToken ct);
     Task<bool> IsActiveSnapshotAsync(CompanyId company, string code, string name, CancellationToken ct);
     Task<BundleWriteResult> SaveAsync(CompanyId company, Guid? id, string? expectedVersion, BundleDefinition definition, CancellationToken ct);
     Task<BundleWriteResult> DeactivateAsync(CompanyId company, Guid id, string expectedVersion, CancellationToken ct);

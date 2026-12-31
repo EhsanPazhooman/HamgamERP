@@ -17,13 +17,14 @@ type Props = {
   onSelect:(item:OrderCreateReference|null)=>void;
   disabled?:boolean;
   includeServices?:boolean;
+  configuredUnitOnly?:boolean;
 };
 const pageSize=25;
 type PickerItem={reference:{id:string};displayName?:string|null;code?:string};
 export type ReferencePage<T>={items:T[];nextCursor:string|null};
 export class ReferenceLookupError extends Error {}
 
-export function CustomerOrderReferenceSelector({send,companyId,type,value,onSelect,disabled,includeServices=false}:Props) {
+export function CustomerOrderReferenceSelector({send,companyId,type,value,onSelect,disabled,includeServices=false,configuredUnitOnly=false}:Props) {
   const customer=type==='CustomerRelationship';
   const load=useCallback(async(search:string,cursor:string|null,signal:AbortSignal):Promise<ReferencePage<OrderCreateReference>>=>{
     const params=new URLSearchParams({limit:String(pageSize)});
@@ -35,8 +36,10 @@ export function CustomerOrderReferenceSelector({send,companyId,type,value,onSele
     const result=await response.json();
     if(!Array.isArray(result?.items) || result.items.some((item:LookupItem)=>item?.reference?.companyId!==companyId ||
       item.reference.objectType!==type || (customer && (item.state!=='Active' || !item.party?.id || !['Person','Company'].includes(item.party.type)))))throw Error();
-    return {...result,items:result.items.filter((item:LookupItem)=>customer || includeServices || item.kind==='Good').map((item:LookupItem)=>({...item,code:item.code ?? item.reference.id}))};
-  },[companyId,customer,includeServices,send,type]);
+    return {...result,items:result.items.filter((item:LookupItem)=>customer ||
+      (includeServices || item.kind==='Good') && (!configuredUnitOnly || !!item.uom))
+      .map((item:LookupItem)=>({...item,code:item.code ?? item.reference.id}))};
+  },[companyId,customer,configuredUnitOnly,includeServices,send,type]);
   return <ReferencePicker label={customer?'مشتری':'کالا'} searchLabel={`جست‌وجوی ${customer?'مشتری':'کالا'} بر اساس نام یا کد`}
     placeholder={`جست‌وجوی نام یا کد ${customer?'مشتری':'کالا'}`} fallback={customer?'مشتری بدون نام':'کالای بدون نام'}
     noResults="موردی مطابق جست‌وجو پیدا نشد." value={value} onSelect={onSelect} disabled={disabled} load={load}/>;

@@ -149,6 +149,12 @@ Cross-cutting requirements in §§4–5 apply to *every* operation and are not r
 
 ADR-012 (Confirmed): `/candidate/product-bundles` supports paged `GET` with optional `q` and `cursor`, detail `GET /{id}`, `POST` create, `PUT /{id}` edit and `POST /{id}/deactivate`. Writes accept code, name, optional description and `components[{productId,quantity}]` as applicable. Edit and deactivation require `expectedVersion`. Detail includes current Product UoM and nullable calculated IRR value. The Customer Order create grant allows `GET /candidate/reference/product-bundles` and `GET /candidate/reference/product-bundles/{id}` for active bundles and component lookup.
 
+ADR-013 (Confirmed): `/candidate/formula-sets` supports paged `GET` with `q` and `cursor`, detail `GET /{id}`, `POST` create, `PUT /{id}` edit and `POST /{id}/deactivate`. Create and edit accept `code`, `name`, optional `description` and `program`. The program contains ordered `variables[{identifier,label,unitLabel,defaultValue}]` and `formulas[{identifier,label,expression,binding}]`. Binding is null or `{kind:"Product"|"Bundle",id}`. Edit and deactivation require `expectedVersion`. Existing Product master grants apply. `GET /candidate/product-bundles?activeOnly=true` filters the existing master list for binding selection.
+
+`POST /candidate/formula-sets/preview` uses the Product master read grant and accepts `{program,inputs:[{identifier,value}]}`. Defaults, input values and calculated amounts use invariant decimal strings. Success returns `{results,items}`. Invalid previews return HTTP 400 with `{code,identifier,position}` when available, without results or items.
+
+ADR-013 Phase 2 (Confirmed): the Customer Order create grant allows `GET /candidate/reference/formula-sets` with `q` and `cursor`, and `GET /{id}` for the active set's version and variable definitions. `POST /{id}/preview` accepts `{expectedVersion,inputs:[{identifier,value}]}` and returns `{companyId,actorId,previewId,items}`. `POST /{id}/confirm` also requires `previewId` and returns validated Product lines and exact scaled bundle components. Stale versions or changed output material return HTTP 409. Both calls are read-only with respect to master data and orders. SAL-01 uses its existing line and grouping format.
+
 ### 6.2 Party and Customer Relationship
 
 | Operation ID | Logical contract | Kind | Conceptual input | Authoritative / query outcome | Essential guard or rule | Source FSPEC |

@@ -14,8 +14,8 @@ public static class G12ProductBundles
     public static void Map(IEndpointRouteBuilder endpoints)
     {
         var master = endpoints.MapGroup("/candidate/product-bundles");
-        master.MapGet("", (HttpContext http, ProductBundleService service, string? q, string? cursor, CancellationToken ct) =>
-            ListAsync(http, service, false, q, cursor, ct));
+        master.MapGet("", (HttpContext http, ProductBundleService service, string? q, string? cursor, bool? activeOnly, CancellationToken ct) =>
+            ListAsync(http, service, false, q, cursor, ct, activeOnly == true));
         master.MapGet("/{id:guid}", (HttpContext http, ProductBundleService service, Guid id, CancellationToken ct) =>
             ReadAsync(http, service, false, id, ct));
         master.MapPost("", (ProductBundleService service, BundleInput input, CancellationToken ct) => SaveAsync(service, null, input, ct));
@@ -30,10 +30,10 @@ public static class G12ProductBundles
             ReadAsync(http, service, true, id, ct));
     }
 
-    private static async Task<IResult> ListAsync(HttpContext http, ProductBundleService service, bool order, string? query, string? cursor, CancellationToken ct)
+    private static async Task<IResult> ListAsync(HttpContext http, ProductBundleService service, bool order, string? query, string? cursor, CancellationToken ct, bool activeOnly = false)
     {
         http.Response.Headers.CacheControl = "no-store";
-        var result = await service.SearchAsync(order, query, cursor, ct);
+        var result = await service.SearchAsync(order, query, cursor, ct, activeOnly);
         return result.Value is { } page ? Results.Ok(new
         {
             items = page.Items.Select(x => order ? (object)new { reference = new { id = x.Id }, displayName = x.Name, x.Code } : x),

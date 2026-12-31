@@ -1264,4 +1264,8 @@ ADR-011: Product owns the current Good UoM and version. Sales validates the unit
 
 ADR-012: Product owns bundle master data and current component lookups. Sales owns the optional line grouping snapshot and includes it in original creation receipts. The host composes the Product owner read inside the Sales creation transaction. Downstream contracts continue to use Product-level line identities.
 
+ADR-013 (Confirmed): Product owns Formula Set master data and its bounded decimal evaluator. The Product DbContext stores the ordered current definition on a company-scoped, row-versioned record. The application resolves bindings through Product and Bundle owner reads and executes previews without business writes.
+
+ADR-013 Phase 2 (Confirmed): the order workspace uses the existing Sales create authorizer and Product owner reads. Confirmation recalculates and compares a scoped preview fingerprint before the browser copies material into the draft. The Sales create transaction and its persistence and recovery contracts continue to use the ordinary order lines and ADR-012 grouping.
+
 Product owns the current Good SalesUnitPrice and optimistic version. Sales captures the price through the Product owner contract. The SQL transaction-bound owner read validates the price at creation/line replacement; Sales retains captured values and historical commitment snapshots. No new module or cross-module persistence write is introduced.

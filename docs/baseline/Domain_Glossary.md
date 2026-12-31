@@ -414,6 +414,10 @@ Product و Item مترادف نیستند.
 
 A reusable company-scoped collection of Products and quantities. A Product Bundle has no inventory, price, UoM, or independent sellable identity. A selected order group captures its name and code with the resulting Product lines.
 
+**مجموعه فرمول — Formula Set (ADR-013, Confirmed)**
+
+An ordered set of named numeric inputs and formulas belonging to one company. A result can be intermediate or propose a quantity of a Product or Product Bundle.
+
 **6.2 کالا — Good**
 
 **Definition**

@@ -22,18 +22,18 @@ public sealed class ProductBundleService(IEffectiveContextAccessor? contexts, IM
             ? (context, MasterResultCode.Success) : (null, MasterResultCode.Forbidden);
     }
 
-    public async Task<MasterResult<MasterPage<BundleSummary>>> SearchAsync(bool order, string? query, string? cursor, CancellationToken ct)
+    public async Task<MasterResult<MasterPage<BundleSummary>>> SearchAsync(bool order, string? query, string? cursor, CancellationToken ct, bool activeOnly = false)
     {
         var (context, error) = await ReadAccess(order, ct);
         if (context is null) return new(error);
         const int size = 25;
-        const byte kind = 8;
+        var kind = (byte)(activeOnly ? 10 : 8);
         query = query?.Trim() ?? "";
         var offset = 0;
         if (query.Length > BundleDefinition.NameLimit || !MasterCursor.TryDecode(cursor, kind, context.Company!, out var position) ||
             (position is not null && (!int.TryParse(position, NumberStyles.None, CultureInfo.InvariantCulture, out offset) || offset > int.MaxValue - size)))
             return new(MasterResultCode.InvalidQuery);
-        var rows = await store.SearchAsync(context.Company!, order, query, offset, size + 1, ct);
+        var rows = await store.SearchAsync(context.Company!, order || activeOnly, query, offset, size + 1, ct);
         return new(MasterResultCode.Success, new(rows.Take(size).ToArray(), rows.Count > size
             ? MasterCursor.Encode(kind, context.Company!, (offset + size).ToString(CultureInfo.InvariantCulture)) : null));
     }

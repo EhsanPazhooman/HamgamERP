@@ -23,6 +23,56 @@ namespace Hamgam.Product.Persistence.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Hamgam.Product.Persistence.FormulaSetRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .UseCollation("Latin1_General_100_CI_AS");
+
+                    b.Property<byte[]>("CompanyKey")
+                        .IsRequired()
+                        .HasMaxLength(258)
+                        .HasColumnType("varbinary(258)");
+
+                    b.Property<string>("DefinitionJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .UseCollation("Latin1_General_100_CI_AS");
+
+                    b.Property<byte[]>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyKey", "Code")
+                        .IsUnique();
+
+                    b.ToTable("FormulaSets", "product", t =>
+                        {
+                            t.HasCheckConstraint("CK_FormulaSets_DefinitionJson", "ISJSON([DefinitionJson]) = 1");
+                        });
+                });
+
             modelBuilder.Entity("Hamgam.Product.Persistence.ProductBundleComponentRow", b =>
                 {
                     b.Property<Guid>("BundleId")

@@ -390,6 +390,10 @@ Customer master workspace (Product Owner authorized, 2026-12-24) is labelled «�
 
 ADR-012 (Confirmed): the «پکیج‌های کالا» sidebar entry follows Product Master Data and opens the searchable bundle master. The existing wizard's step two shows «پکیج‌های انتخاب‌شده» as collapsible teal cards and «اقلام مستقل» as a separate editable table. Users add a bundle with a quantity, customize its components, and review the groups in step four. The Persian RTL layout uses Vazirmatn, the existing teal palette, and the bottom-centered stepper.
 
+ADR-013 (Confirmed): «فرمول‌ساز» follows «پکیج‌های کالا» and opens the Formula Set list and compact RTL editor. Tabs are «متغیرها»، «فرمول‌ها»، «خروجی‌ها» and «آزمایش». The editor provides row ordering, available references, expression help and searchable Product and Product Bundle pickers. The test tab shows temporary inputs, formula errors and proposed quantities using the shared Vazirmatn and teal design system.
+
+ADR-013 Phase 2 (Confirmed): step two includes a compact «اجرای فرمول» panel for active-set search, labeled temporary inputs with units and defaults, errors and quantity preview. «افزودن نتایج به سفارش» appends independent rows and editable ADR-012 bundle cards.
+
 ### UI-SCR-013 — Sales Order Collection / Detail / Draft Form
 | Screen contract field | Normative specification |
 |---|---|

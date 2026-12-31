@@ -186,6 +186,10 @@ ADR-010 (Confirmed): newly created sellable Goods MUST have one positive IRR Sal
 
 ADR-012 (Confirmed): Product Bundle codes MUST be unique within the Company. A bundle MUST contain at least one existing same-company Product with positive quantity. Its indicative value is unavailable if any current component price is missing. Deactivation excludes it from new order selection. Saved order groups retain the original name, code and customized line grouping.
 
+ADR-013 (Confirmed): Formula Set codes MUST be unique within the Company. Bound results MUST resolve to an eligible Good with its current Product-owned UoM or to an active same-company Product Bundle. Bound quantities are nonnegative and bundle quantities are whole. Zero emits no proposed item. Any calculation or binding error rejects the entire preview.
+
+ADR-013 Phase 2 (Confirmed): order transfer requires a current preview and eligible same-company Products, including each Product in a proposed bundle. A failed transfer MUST leave the draft intact. Previously added items retain their quantities and grouping if the Formula Set changes.
+
 **BR-PROD-002 — Physical Fulfillment Scope**
 
 Physical Fulfillment rules در v0.1 فقط برای Good معتبر هستند.

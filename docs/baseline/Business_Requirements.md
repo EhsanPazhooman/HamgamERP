@@ -192,6 +192,8 @@ ADR-010 (Confirmed): Goods require a current positive unit sales price in IRR; a
 
 ADR-012 (Confirmed): authorized users can search, create, view, edit and deactivate Product Bundles and view their current value when component prices are available.
 
+ADR-013 (Confirmed): authorized users can search, create, view, edit and deactivate Formula Sets, maintain ordered inputs and formulas, and preview proposed Product and Product Bundle quantities using temporary inputs. Phase 1 is a standalone master-data workspace.
+
 **BREQ-SHARED-004 — Human Business Reference**
 
 **Status:** Confirmed  
@@ -305,6 +307,8 @@ Price یا requested commercial amount در Customer Order قابل ثبت ول�
 ADR-011 (Confirmed): the production-phase creation UI selects Customer first, then captures one or more Good lines using searchable name or reference-code selectors, then optionally captures multiline order notes before final review and explicit create confirmation. Quantity uses the Product-owned unit automatically. (Customer Order notes authorized by the Product Owner, 2026-12-24.)
 
 ADR-012 (Confirmed): step two supports selected bundles and independent lines. Users can customize each selected group before submission. Review and saved detail preserve the groups, including repeated Products on distinct lines. Pricing and discount are captured at Acceptance.
+
+ADR-013 Phase 2 (Confirmed): a user authorized to create Customer Orders can execute an active Formula Set in step two, preview quantities and explicitly append results as editable independent lines and bundle groups. Repeated Products and bundles remain separate.
 
 **BREQ-SALES-004 — Customer Order Decision**
 

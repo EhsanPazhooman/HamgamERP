@@ -33,6 +33,11 @@ builder.Services.AddScoped<ICustomerRelationshipStore,EfCustomerRelationshipStor
 builder.Services.AddScoped<IProductUomHistoryGuard,SqlProductUomHistoryGuard>();
 builder.Services.AddScoped<IProductStore,EfProductStore>();
 builder.Services.AddScoped<IProductBundleStore,EfProductBundleStore>();
+builder.Services.AddScoped<IFormulaSetStore,EfFormulaSetStore>();
+builder.Services.AddScoped(services => new Hamgam.Application.Foundation.FormulaSetService(
+    services.GetService<IEffectiveContextAccessor>(), services.GetService<Hamgam.Application.Foundation.IMasterDataAuthorizer>(),
+    services.GetRequiredService<IFormulaSetStore>(), services.GetRequiredService<IProductStore>(),
+    services.GetRequiredService<IProductBundleStore>(), services.GetService<ISalesCreateAuthorizer>()));
 builder.Services.AddScoped(services => new Hamgam.Application.Foundation.ProductBundleService(
     services.GetService<IEffectiveContextAccessor>(), services.GetService<Hamgam.Application.Foundation.IMasterDataAuthorizer>(),
     services.GetService<ISalesCreateAuthorizer>(), services.GetRequiredService<IProductBundleStore>()));
@@ -301,6 +306,8 @@ if(createEnabled || acceptEnabled || deriveEnabled || priceEnabled || commitEnab
     app.UseEndpoints(endpoints => {
         G12MasterReferenceLookups.Map(endpoints);
         G12ProductBundles.Map(endpoints);
+        G12FormulaSets.Map(endpoints);
+        if(createEnabled) G12FormulaSets.MapForOrder(endpoints);
         G12CustomerMaster.Map(endpoints);
         if(uomConfigured) endpoints.MapGet("/candidate/reference/units", DevelopmentUnitReferences.ReadAsync);
         endpoints.MapGet("/candidate/reference/customer-relationships",G12RelationshipReferences.ReadAsync);

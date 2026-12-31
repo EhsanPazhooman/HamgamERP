@@ -88,19 +88,32 @@ function multiplyQuantity(left:string,right:string):string|null {
   return positiveQuantity(places?digits.slice(0,-places)+'.'+digits.slice(-places):digits);
 }
 
+export function BundleReferenceSelector({send,value,onSelect,disabled,master=false}:{
+  send:BundleTransport;value:BundleChoice|null;onSelect:(item:BundleChoice|null)=>void;disabled?:boolean;master?:boolean;
+}) {
+  const load=useCallback(async(q:string,cursor:string|null,signal:AbortSignal):Promise<ReferencePage<BundleChoice>>=>{
+    const params=new URLSearchParams({q});
+    if(cursor)params.set('cursor',cursor);
+    if(master)params.set('activeOnly','true');
+    const response=await send((master?'/candidate/product-bundles':'/candidate/reference/product-bundles')+'?'+params,
+      {method:'GET',cache:'no-store',signal});
+    if(!response.ok)throw Error();
+    const page=await response.json();
+    return master?{...page,items:page.items.map((item:{id:string;name:string;code:string;active:boolean})=>{
+      if(item.active!==true)throw Error();
+      return {reference:{id:item.id},displayName:item.name,code:item.code};
+    })}:page;
+  },[master,send]);
+  return <ReferencePicker label="پکیج" searchLabel="جست‌وجوی پکیج بر اساس نام یا کد" placeholder="نام یا کد پکیج"
+    fallback="پکیج" noResults="پکیج فعالی پیدا نشد." value={value} load={load} disabled={disabled} onSelect={onSelect}/>;
+}
+
 export function OrderBundlePicker({send,companyId,selection,onSelection,onAdd,onBusy,disabled}:{
   send:BundleTransport;companyId:string;selection:BundleSelection;onSelection:(value:BundleSelection)=>void;
   onAdd:(bundle:OrderBundleDraft)=>void;onBusy:(busy:boolean)=>void;disabled:boolean;
 }) {
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
-  const load=useCallback(async(q:string,cursor:string|null,signal:AbortSignal):Promise<ReferencePage<BundleChoice>>=>{
-    const params=new URLSearchParams({q});
-    if(cursor)params.set('cursor',cursor);
-    const response=await send('/candidate/reference/product-bundles?'+params,{method:'GET',cache:'no-store',signal});
-    if(!response.ok)throw Error();
-    return response.json();
-  },[send]);
   const quantity=positiveQuantity(selection.quantity);
   async function add() {
     if(!selection.choice || !quantity || busy)return;
@@ -122,8 +135,7 @@ export function OrderBundlePicker({send,companyId,selection,onSelection,onAdd,on
     finally {setBusy(false);onBusy(false);}
   }
   return <div className="bundle-picker">
-    <ReferencePicker label="پکیج" searchLabel="جست‌وجوی پکیج بر اساس نام یا کد" placeholder="نام یا کد پکیج"
-      fallback="پکیج" noResults="پکیج فعالی پیدا نشد." value={selection.choice} load={load}
+    <BundleReferenceSelector send={send} value={selection.choice}
       disabled={disabled || busy} onSelect={choice=>{onSelection({...selection,choice});setError('');}}/>
     <label>تعداد پکیج<input dir="ltr" inputMode="decimal" maxLength={40} value={selection.quantity}
       disabled={disabled || busy} onChange={event=>onSelection({...selection,quantity:event.target.value})}/></label>

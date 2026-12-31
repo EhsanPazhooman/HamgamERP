@@ -12,6 +12,7 @@ import {PhysicalDeparture} from './PhysicalDeparture';
 import {SuccessfulDelivery} from './SuccessfulDelivery';
 import {CustomerOrderReferenceSelector,type OrderCreateReference} from './CustomerOrderReferenceSelector';
 import {BundleCard,GroupedItemReview,ItemEditor,OrderBundlePicker,hasItem,newItem,type BundleSelection,type BundleSnapshot,type ItemDraft,type OrderBundleDraft} from './BundleItems';
+import {OrderFormulaPanel} from './OrderFormulaPanel';
 import {CustomerAcceptanceConditions,CustomerAcceptanceResult,CustomerAcceptanceSelector,CustomerAcceptanceSummary,readAcceptedResult,useCustomerOrderAcceptance} from './CustomerOrderAcceptance';
 import {DerivationConditions,DerivationResult,DerivationReview,matchesDerivedScope,type DerivedSalesOutcome} from './DerivedSalesCreation';
 import {PricingContext,PricingLines,PricingOrderSelector,SavedPriceResult,useSalesOrderPricing} from './SalesOrderPricing';
@@ -238,6 +239,7 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
   const [createBundles,setCreateBundles]=useState<OrderBundleDraft[]>([]);
   const [bundleSelection,setBundleSelection]=useState<BundleSelection>({choice:null,quantity:'1'});
   const [bundleBusy,setBundleBusy]=useState(false);
+  const [formulaBusy,setFormulaBusy]=useState(false);
   function resetCreateForm() {
     setCustomerSelection(null);
     setCreateLines([newItem()]);
@@ -370,7 +372,7 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
     ...createBundles.flatMap(group=>group.lines.filter(hasItem).map(line=>({...line,bundle:group.bundle}))),
     ...createLines.filter(hasItem).map(line=>({...line,bundle:undefined}))
   ];
-  const validCreate=validCustomer && !bundleBusy && orderItems.length>0 &&
+  const validCreate=validCustomer && !bundleBusy && !formulaBusy && orderItems.length>0 &&
     (createLines.every(hasItem) || (createBundles.length>0 && createLines.length===1 && !hasItem(createLines[0]))) &&
     createBundles.every(group=>group.lines.length>0 && group.lines.every(hasItem)) &&
     orderItems.every(line=>line.product?.reference.companyId===scope.companyId &&
@@ -804,10 +806,15 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
         <div className="order-create-actions"><button type="button" className="button" disabled={!validCustomer || createDisabled} onClick={()=>setCreateStep(2)}>ادامه به اقلام سفارش</button></div>
       </fieldset> : createStep===2 ? <fieldset><legend>مرحلهٔ ۲ از ۴ — اقلام سفارش</legend>
         <p>مشتری: {customerSelection?.displayName || customerSelection?.reference.id}</p>
+        {lookupGrants.has('create') && <OrderFormulaPanel key={scope.companyId+':'+scope.actorId} send={send} scope={scope}
+          disabled={createDisabled || bundleBusy} onBusy={setFormulaBusy} onAppend={(lines,bundles)=>{
+            if(lines.length)setCreateLines(current=>current.length===1 && !hasItem(current[0])?lines:[...current,...lines]);
+            if(bundles.length)setCreateBundles(current=>[...current,...bundles]);
+          }}/>}
         <section className="bundle-order-section" aria-label="پکیج‌های انتخاب‌شده">
           <h4>پکیج‌های انتخاب‌شده</h4>
           <OrderBundlePicker send={send} companyId={scope.companyId} selection={bundleSelection}
-            onSelection={setBundleSelection} onBusy={setBundleBusy} disabled={createDisabled}
+            onSelection={setBundleSelection} onBusy={setBundleBusy} disabled={createDisabled || formulaBusy}
             onAdd={group=>setCreateBundles(groups=>[...groups,group])}/>
           {createBundles.map(group=><BundleCard key={group.bundle.groupId} bundle={group.bundle}>
             {!group.lines.some(hasItem) && <p role="status">یک قلم اضافه کنید یا پکیج را حذف کنید.</p>}
@@ -824,7 +831,7 @@ export function CheckpointCommands({commands,onOpenDocument,onOpenSales,onOpenAp
             disabled={createDisabled} onChange={setCreateLines}/>
         </section>
         <div className="order-create-actions">
-          <button type="button" disabled={createDisabled || bundleBusy} onClick={()=>setCreateStep(1)}>بازگشت به انتخاب مشتری</button>
+          <button type="button" disabled={createDisabled || bundleBusy || formulaBusy} onClick={()=>setCreateStep(1)}>بازگشت به انتخاب مشتری</button>
           <button type="button" className="button" disabled={!canReview} onClick={()=>setCreateStep(3)}>ادامه به توضیحات</button>
         </div>
       </fieldset> : createStep===3 ? <fieldset><legend>مرحلهٔ ۳ از ۴ — توضیحات</legend>

@@ -46,6 +46,17 @@ public sealed class ProductDbContext(DbContextOptions<ProductDbContext> options)
         component.Ignore(x => x.Quantity);
         bundle.HasMany(x => x.Components).WithOne().HasForeignKey(x => x.BundleId);
         component.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
+
+        var formulaSet = modelBuilder.Entity<FormulaSetRow>();
+        formulaSet.ToTable("FormulaSets", t => t.HasCheckConstraint("CK_FormulaSets_DefinitionJson", "ISJSON([DefinitionJson]) = 1"));
+        formulaSet.HasKey(x => x.Id);
+        formulaSet.Property(x => x.Id).ValueGeneratedNever();
+        formulaSet.Property(x => x.CompanyKey).HasMaxLength(258).IsRequired();
+        formulaSet.Property(x => x.Code).HasMaxLength(FormulaSetDefinition.CodeLimit).UseCollation("Latin1_General_100_CI_AS");
+        formulaSet.Property(x => x.Name).HasMaxLength(FormulaSetDefinition.NameLimit).UseCollation("Latin1_General_100_CI_AS");
+        formulaSet.Property(x => x.Description).HasMaxLength(FormulaSetDefinition.DescriptionLimit);
+        formulaSet.Property(x => x.Version).IsRowVersion();
+        formulaSet.HasIndex(x => new { x.CompanyKey, x.Code }).IsUnique();
     }
     private void ValidateChanges()
     {
