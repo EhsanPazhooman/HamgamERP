@@ -42,12 +42,12 @@ export function CustomerOrderReferenceSelector({send,companyId,type,value,onSele
   },[companyId,customer,configuredUnitOnly,includeServices,send,type]);
   return <ReferencePicker label={customer?'مشتری':'کالا'} searchLabel={`جست‌وجوی ${customer?'مشتری':'کالا'} بر اساس نام یا کد`}
     placeholder={`جست‌وجوی نام یا کد ${customer?'مشتری':'کالا'}`} fallback={customer?'مشتری بدون نام':'کالای بدون نام'}
-    noResults="موردی مطابق جست‌وجو پیدا نشد." value={value} onSelect={onSelect} disabled={disabled} load={load}/>;
+    noResults="موردی مطابق جست‌وجو پیدا نشد." value={value} onSelect={onSelect} disabled={disabled} load={load} searchLimit={customer?100:200}/>;
 }
 
-export function ReferencePicker<T extends PickerItem>({label,searchLabel,placeholder,fallback,noResults,value,onSelect,disabled,load,help}:{
+export function ReferencePicker<T extends PickerItem>({label,searchLabel,placeholder,fallback,noResults,value,onSelect,disabled,load,help,searchLimit=100}:{
   label:string;searchLabel:string;placeholder:string;fallback:string;noResults:string;value:T|null;
-  onSelect:(item:T|null)=>void;disabled?:boolean;help?:string;
+  onSelect:(item:T|null)=>void;disabled?:boolean;help?:string;searchLimit?:number;
   load:(search:string,cursor:string|null,signal:AbortSignal)=>Promise<ReferencePage<T>>;
 }) {
   const name=(item:T)=>item.displayName?.trim() || fallback;
@@ -122,7 +122,7 @@ export function ReferencePicker<T extends PickerItem>({label,searchLabel,placeho
     <div id={`${panel}-panel`} className="order-reference-panel" hidden={!shown}>
       <input ref={input} type="search" dir="auto" role="combobox" aria-label={searchLabel} placeholder={placeholder}
         aria-expanded={shown} aria-controls={panel} aria-autocomplete="list" aria-activedescendant={active>=0?`${panel}-option-${active}`:undefined}
-        maxLength={100} value={query} onChange={event=>{
+        maxLength={searchLimit} value={query} onChange={event=>{
           const next=event.target.value;
           if(next.trim()!==search){resetResults();setPaging({query:next.trim(),cursors:[null]});}
           setQuery(next);

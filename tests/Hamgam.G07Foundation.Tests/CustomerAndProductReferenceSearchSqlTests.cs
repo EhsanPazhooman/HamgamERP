@@ -1,3 +1,6 @@
+using Hamgam.Application.Foundation;
+using Hamgam.Application.Party;
+using Hamgam.Application.Security;
 using Hamgam.Foundation.Contracts;
 using Hamgam.Party.Contracts;
 using Hamgam.Party.Domain;
@@ -5,10 +8,117 @@ using Hamgam.Party.Persistence;
 using Hamgam.Product.Domain;
 using Hamgam.Product.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Data.SqlClient;
 using Xunit;
 
 public sealed class CustomerAndProductReferenceSearchSqlTests
 {
+    private sealed record Access(CompanyId Company) : IEffectiveContext, IEffectiveContextAccessor, IMasterDataAuthorizer
+    {
+        public ActorId Actor { get; } = new("tester");
+        public ValueTask<IEffectiveContext?> GetAsync(CancellationToken ct) => ValueTask.FromResult<IEffectiveContext?>(this);
+        public ValueTask<bool> IsAllowedAsync(IEffectiveContext context, MasterOperation operation, CancellationToken ct)
+            => ValueTask.FromResult(true);
+    }
+
+    [Fact]
+    public async Task Editable_product_details_preserve_identity_and_enforce_company_scope()
+    {
+        var server = Environment.GetEnvironmentVariable("HAMGAM_REFERENCE_SEARCH_SQL_SERVER");
+        if (string.IsNullOrWhiteSpace(server)) Assert.Skip("Isolated reference search SQL server opt-in required.");
+        var database = "HamgamProductCode_" + Guid.NewGuid().ToString("N");
+        var options = new DbContextOptionsBuilder<ProductDbContext>()
+            .UseSqlServer($"Server={server};Database={database};Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Pooling=False",
+                sql => sql.MigrationsHistoryTable("__EFMigrationsHistory", "product")).Options;
+        await using var db = new ProductDbContext(options);
+        var ct = TestContext.Current.CancellationToken;
+        var owner = new Access(new("company"));
+        var foreign = new Access(new("foreign"));
+        var products = new EfProductStore(db);
+        var master = new ProductApplicationService(owner, owner, products, new ProductIdGenerator());
+        var other = new ProductApplicationService(foreign, foreign, products, new ProductIdGenerator());
+        var price = new MonetaryAmount(12.5m, new("IRR"));
+        var legacy = new ProductId("Legacy-کالا-🙂");
+        var ownerKey = InternalIdentityKeyV1.Encode(owner.Company.Value);
+        var legacyKey = InternalIdentityKeyV1.Encode(legacy.Value);
+        var collisionKey = InternalIdentityKeyV1.Encode("legacy-کالا-🙂");
+
+        try
+        {
+            await db.GetService<IMigrator>().MigrateAsync("20261230194723_AddFormulaSets", ct);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO product.Products (Id,CompanyKey,Kind,DisplayName)
+                VALUES ({legacyKey},{ownerKey},2,N'Legacy service'),({collisionKey},{ownerKey},2,N'Collision')
+                """, ct);
+            var blocked = await Assert.ThrowsAsync<SqlException>(() => db.Database.MigrateAsync(ct));
+            Assert.Contains("collide within a company", blocked.Message);
+            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM product.Products WHERE Id = {collisionKey}", ct);
+            await db.Database.MigrateAsync(ct);
+            var existing = (await master.ReadAsync(legacy, ct)).Value!;
+            Assert.Equal(legacy.Value, existing.Code);
+
+            Assert.Equal(MasterResultCode.InvalidInput, (await master.CreateAsync(ProductKind.Good, "New Good", price, ct, new("EA"), " ")).Code);
+            var created = (await master.CreateAsync(ProductKind.Good, "New Good", price, ct, new("EA"), "  SKU-%_۱  ")).Value!;
+            Assert.Equal("SKU-%_۱", created.Code);
+            Assert.NotEqual(created.Id.Value, created.Code);
+            Assert.Equal(MasterResultCode.DuplicateCode, (await master.CreateAsync(ProductKind.Good, "Duplicate", price, ct, new("EA"), "sku-%_۱")).Code);
+            Assert.Equal(MasterResultCode.Success, (await other.CreateAsync(ProductKind.Good, "Other Company", price, ct, new("EA"), "sku-%_۱")).Code);
+            Assert.Equal(MasterResultCode.NotFound, (await other.UpdateCodeAsync(created.Id, created.Version, "foreign-edit", ct)).Code);
+            Assert.Equal(MasterResultCode.InvalidInput, (await master.UpdateCodeAsync(created.Id, created.Version, new string('x',129), ct)).Code);
+            Assert.Equal(MasterResultCode.DuplicateCode, (await master.UpdateCodeAsync(created.Id, created.Version, legacy.Value, ct)).Code);
+            var updated = (await master.UpdateCodeAsync(created.Id, created.Version, "  GOODS-002 ", ct)).Value!;
+            Assert.Equal("GOODS-002", updated.Code);
+            Assert.Equal((created.Id, price, created.Uom), (updated.Id, updated.SalesUnitPrice, updated.Uom));
+            Assert.Equal(MasterResultCode.StaleConflict, (await master.UpdateCodeAsync(created.Id, created.Version, "stale", ct)).Code);
+
+            async Task<IReadOnlyList<Hamgam.Product.Domain.Product>> Search(ProductApplicationService service, string query)
+                => (await service.PageAsync(25, null, ct, query)).Value!.Items;
+            Assert.Equal(created.Id, Assert.Single(await Search(master, " goods-002 ")).Id);
+            Assert.Equal(created.Id, Assert.Single(await Search(master, "new good")).Id);
+            Assert.Empty(await Search(master, "sku-%_۱"));
+            Assert.Empty(await Search(master, created.Id.Value));
+            Assert.Empty(await Search(other, "GOODS-002"));
+            Assert.Single(await Search(other, "%_۱"));
+
+            var noMaintenance = new ProductApplicationService(owner, null, products, new ProductIdGenerator());
+            Assert.Equal(MasterResultCode.Forbidden, (await noMaintenance.UpdateDetailsAsync(created.Id, updated.Version, "Denied", updated.Code, ct)).Code);
+            Assert.Equal(MasterResultCode.NotFound, (await other.UpdateDetailsAsync(created.Id, updated.Version, "Foreign", updated.Code, ct)).Code);
+            foreach (var invalidName in new[] { null, " ", new string('x', 201) })
+                Assert.Equal(MasterResultCode.InvalidInput, (await master.UpdateDetailsAsync(created.Id, updated.Version, invalidName, updated.Code, ct)).Code);
+            Assert.Equal(MasterResultCode.DuplicateCode,
+                (await master.UpdateDetailsAsync(created.Id, updated.Version, "Rejected name", legacy.Value.ToLowerInvariant(), ct)).Code);
+            var afterConflict = (await master.ReadAsync(created.Id, ct)).Value!;
+            Assert.Equal((updated.DisplayName, updated.Code, updated.Version), (afterConflict.DisplayName, afterConflict.Code, afterConflict.Version));
+
+            var renamed = (await master.UpdateDetailsAsync(created.Id, updated.Version, "  Legacy service  ", updated.Code, ct)).Value!;
+            Assert.Equal("Legacy service", renamed.DisplayName);
+            Assert.Equal(updated.Code, renamed.Code);
+            Assert.Equal(2, (await Search(master, "legacy service")).Count);
+            Assert.Empty(await Search(master, "new good"));
+            Assert.Equal(MasterResultCode.StaleConflict,
+                (await master.UpdateDetailsAsync(created.Id, updated.Version, "Stale name", "STALE-CODE", ct)).Code);
+
+            var combined = (await master.UpdateDetailsAsync(created.Id, renamed.Version, "  کالا ویرایش‌شده  ", " COMBINED-01 ", ct)).Value!;
+            Assert.Equal((created.Id, "کالا ویرایش‌شده", "COMBINED-01", price, created.Uom),
+                (combined.Id, combined.DisplayName, combined.Code, combined.SalesUnitPrice, combined.Uom));
+            Assert.NotEqual(renamed.Version, combined.Version);
+            Assert.Equal(created.Id, Assert.Single(await Search(master, "ویرایش")).Id);
+            Assert.Equal(created.Id, Assert.Single(await Search(master, "combined-01")).Id);
+            Assert.Empty(await Search(master, "GOODS-002"));
+            Assert.Empty(await Search(other, "ویرایش"));
+            var longName = new string('N', Product.CodeLimit + 1);
+            var longNamed = (await master.UpdateDetailsAsync(created.Id, combined.Version, longName, combined.Code, ct)).Value!;
+            Assert.Equal(created.Id, Assert.Single(await Search(master, longName)).Id);
+            Assert.Equal(longName, longNamed.DisplayName);
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+    }
+
     [Fact]
     public async Task Partial_exact_name_and_case_insensitive_searches_are_scoped_and_paged_in_sql()
     {
@@ -33,7 +143,7 @@ public sealed class CustomerAndProductReferenceSearchSqlTests
         }
 
         async Task<string[]> ProductIds(string q, ProductId? after = null, int limit = 25) =>
-            (await products.SearchByDisplayNameAsync(company, q, after, limit, ct)).Select(p => p.Id.Value).ToArray();
+            (await products.SearchAsync(company, q, after, limit, ct)).Select(p => p.Id.Value).ToArray();
         async Task<string[]> CustomerIds(string q, CustomerRelationshipId? after = null, int limit = 25) =>
             (await customers.PageActiveAsync(company, q, after, limit, ct)).Select(c => c.Id.Value).ToArray();
 

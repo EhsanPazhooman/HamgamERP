@@ -7,22 +7,71 @@ paths:
   /candidate/products:
     post:
       operationId: createPricedGood
-      description: FND-02. Create a Good with a positive unit sales price and approved catalog UoM. Requires Product create authorization.
+      description: FND-02. Create a named Good with a company-unique code, positive unit sales price and approved catalog UoM. Requires Product create authorization.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [salesUnitPrice, uom]
+              required: [displayName, code, salesUnitPrice, uom]
               properties:
-                displayName: {type: string, maxLength: 200, nullable: true}
+                displayName: {$ref: '#/components/schemas/ProductName'}
+                code: {$ref: '#/components/schemas/ProductCode'}
                 salesUnitPrice: {$ref: '#/components/schemas/DecimalPrice'}
                 uom: {type: string, minLength: 1, maxLength: 128}
       responses:
         '200': {$ref: '#/components/responses/Product'}
-        '400': {description: Invalid or missing price or unit or invalid display name}
+        '400': {description: 'Invalid or missing code, price or unit, or invalid display name'}
         '403': {description: Unauthorized}
+        '409': {description: DuplicateCode within the Company}
+        '503': {description: Context or persistence unavailable}
+  /candidate/products/{id}/details:
+    post:
+      operationId: maintainProductDetails
+      description: FND-03. Save Product name and code atomically using the existing Product maintenance authorization and expected version.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, displayName, code]
+              properties:
+                expectedVersion: {type: string, minLength: 1}
+                displayName: {$ref: '#/components/schemas/ProductName'}
+                code: {$ref: '#/components/schemas/ProductCode'}
+      responses:
+        '200': {$ref: '#/components/responses/Product'}
+        '400': {description: Invalid or missing name or code or version}
+        '403': {description: Unauthorized}
+        '404': {description: Product unavailable in Company scope}
+        '409': {description: DuplicateCode or StaleConflict}
+        '503': {description: Context or persistence unavailable}
+  /candidate/products/{id}/code:
+    post:
+      operationId: maintainProductCode
+      description: FND-03. Maintain the current Product code using the existing Product maintenance authorization.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expectedVersion, code]
+              properties:
+                expectedVersion: {type: string, minLength: 1}
+                code: {$ref: '#/components/schemas/ProductCode'}
+      responses:
+        '200': {$ref: '#/components/responses/Product'}
+        '400': {description: Invalid code or version}
+        '403': {description: Unauthorized}
+        '404': {description: Product unavailable in Company scope}
+        '409': {description: DuplicateCode or StaleConflict}
         '503': {description: Context or persistence unavailable}
   /candidate/products/{id}/sales-price:
     post:
@@ -109,11 +158,11 @@ paths:
   /candidate/reference/products:
     get:
       operationId: listProductReferences
-      description: FND-03. Company-scoped paged Product references by name or exact reference code with independently authorized price visibility.
+      description: FND-03. Company-scoped paged Product references by partial case-insensitive name or current code with independently authorized price visibility.
       parameters:
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
         - {name: cursor, in: query, schema: {type: string}}
-        - {name: q, in: query, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string, maxLength: 200}}
       responses:
         '200':
           description: Product page
@@ -125,6 +174,7 @@ paths:
                 properties:
                   items: {type: array, items: {$ref: '#/components/schemas/Product'}}
                   nextCursor: {type: string, nullable: true}
+        '400': {description: Invalid query}
         '403': {description: Unauthorized}
         '503': {description: Context or persistence unavailable}
   /candidate/checkpoint/sales-orders/direct:
@@ -224,9 +274,19 @@ components:
       type: string
       pattern: '^[0-9]+(\.[0-9]+)?$'
       description: Exact positive System.Decimal value in Iranian rial; precision and positivity are validated by the server.
+    ProductCode:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: Trimmed current Product code. Case-insensitively unique within the Company.
+    ProductName:
+      type: string
+      minLength: 1
+      maxLength: 200
+      description: Trimmed current display name. Multiple Products may share this name.
     Product:
       type: object
-      required: [reference, kind, displayName, salesUnitPrice, version, uom]
+      required: [reference, kind, displayName, code, salesUnitPrice, version, uom]
       properties:
         reference:
           type: object
@@ -237,6 +297,7 @@ components:
             id: {type: string}
         kind: {type: string, enum: [Good, Service]}
         displayName: {type: string, nullable: true}
+        code: {$ref: '#/components/schemas/ProductCode'}
         uom: {type: string, nullable: true, maxLength: 128}
         salesUnitPrice:
           type: object

@@ -49,6 +49,12 @@ test('Product sales price contract retires overrides and keeps exact captured pr
   assert.ok(contract.paths['/candidate/checkpoint/customer-orders/{id}/derive-sales-order'].post.responses['422']);
   assert.equal(contract.components.schemas.Product.properties.salesUnitPrice.properties.currency.enum[0],'IRR');
   assert.ok(contract.paths['/candidate/products'].post.requestBody.content['application/json'].schema.required.includes('uom'));
+  assert.ok(contract.paths['/candidate/products'].post.requestBody.content['application/json'].schema.required.includes('code'));
+  assert.ok(contract.paths['/candidate/products'].post.requestBody.content['application/json'].schema.required.includes('displayName'));
+  assert.deepEqual(contract.paths['/candidate/products/{id}/details'].post.requestBody.content['application/json'].schema.required,['expectedVersion','displayName','code']);
+  assert.ok(contract.paths['/candidate/products/{id}/details'].post.responses['409']);
+  assert.ok(contract.paths['/candidate/products/{id}/code'].post.responses['409']);
+  assert.ok(contract.components.schemas.Product.required.includes('code'));
   assert.ok(contract.paths['/candidate/products/{id}/uom'].post.responses['409']);
   assert.equal(contract.components.schemas.Product.properties.uom.nullable,true);
 });

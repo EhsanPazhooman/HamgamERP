@@ -320,6 +320,8 @@ Customer master workspace (Product Owner authorized, 2026-12-24) is labelled «�
 | **Acceptance Criteria** | Inactivate مانع Accept/Commit جدید باشد اما fulfillment تعهد قبلی را پاک نکند. |
 
 ### UI-SCR-010 — Product Foundation Collection / Detail / Form
+
+Editable Product details (Product Owner authorized, 2026-12-31): «اطلاعات پایه کالا» shows «کد کالا» in its own column in the full-width RTL table. The form requires «نام کالا» and «کد کالا». The edit form places both fields side by side and saves them together with «ذخیره مشخصات کالا». Price and UoM retain their own save actions. The list and Product selectors in Customer Orders, Product Bundles and Formula Builder show and search the current name and code while submitting the stable ProductId.
 | Screen contract field | Normative specification |
 |---|---|
 | **Purpose** | نمای مفهومی برای دسترسی یا اجرای قابلیت تعریف‌شده در همین Screen Contract؛ محصول یا API جدید ایجاد نمی‌کند. |

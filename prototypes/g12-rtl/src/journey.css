@@ -68,6 +68,10 @@
 .acceptance-approval{margin-block-start:12px;padding-block-start:12px;border-block-start:1px solid #e6edef}
 .acceptance-lines{max-inline-size:100%;overflow-x:auto}
 .acceptance-lines table{inline-size:100%;border-collapse:collapse}
+.product-shell .card.product-master .acceptance-lines table{display:table;inline-size:100%}
+.product-master .product-code{overflow-wrap:anywhere}
+.product-master .product-details-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-inline-size:48rem}
+@media(max-width:480px){.product-master .product-details-fields{grid-template-columns:minmax(0,1fr);gap:0}}
 .acceptance-lines th,.acceptance-lines td{padding:7px 9px;border-block-end:1px solid #e6edef;text-align:start}
 .order-reference-help{margin:5px 0;color:#52666c;font-size:12px}
 .pricing-editor{border:0;margin:0;padding:0;min-inline-size:0}

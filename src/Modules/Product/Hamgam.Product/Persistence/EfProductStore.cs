@@ -40,9 +40,39 @@ public sealed class EfProductStore(ProductDbContext db, IProductUomHistoryGuard?
             db.Entry(row).State = EntityState.Detached;
             var key = InternalIdentityKeyV1.Encode(product.Id.Value);
             if (await db.Set<ProductRow>().AsNoTracking().AnyAsync(x => x.Id == key, ct)) return false;
+            if (IsDuplicateCode(ex)) throw new DuplicateProductCodeException(ex);
             throw;
         }
         catch { db.Entry(row).State = EntityState.Detached; throw; }
+    }
+    private static bool IsDuplicateCode(DbUpdateException ex) =>
+        ex.InnerException is SqlException { Number: 2601 or 2627 } sql &&
+        sql.Message.Contains(ProductDbContext.ProductCodeIndex, StringComparison.Ordinal);
+
+    public ValueTask<Domain.Product?> UpdateCodeAsync(CompanyId company, ProductId id, string expectedVersion, string code, CancellationToken ct)
+        => UpdateDetailsCoreAsync(company, id, expectedVersion, null, code, ct);
+
+    public ValueTask<Domain.Product?> UpdateDetailsAsync(CompanyId company, ProductId id, string expectedVersion, string displayName, string code, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(displayName);
+        return UpdateDetailsCoreAsync(company, id, expectedVersion, displayName, code, ct);
+    }
+
+    private async ValueTask<Domain.Product?> UpdateDetailsCoreAsync(CompanyId company, ProductId id, string expectedVersion,
+        string? displayName, string code, CancellationToken ct)
+    {
+        var row = await ById(company, id).SingleOrDefaultAsync(ct);
+        if (row is null || Convert.ToBase64String(row.Version) != expectedVersion) return null;
+        row.SetCode(code);
+        if (displayName is not null) row.SetDisplayName(displayName);
+        db.Attach(row);
+        var entry = db.Entry(row);
+        entry.Property(x => x.Code).IsModified = true;
+        if (displayName is not null) entry.Property(x => x.DisplayName).IsModified = true;
+        try { await db.SaveChangesAsync(ct); return row.ToDomain(); }
+        catch (DbUpdateConcurrencyException) { return null; }
+        catch (DbUpdateException ex) when (IsDuplicateCode(ex)) { throw new DuplicateProductCodeException(ex); }
+        finally { entry.State = EntityState.Detached; }
     }
     public async ValueTask<Domain.Product?> UpdateSalesPriceAsync(CompanyId company, ProductId id, string expectedVersion, MonetaryAmount price, CancellationToken ct)
     {
@@ -78,40 +108,27 @@ public sealed class EfProductStore(ProductDbContext db, IProductUomHistoryGuard?
         var rows = await ListQuery(company, after, limit).ToListAsync(ct);
         return rows.Select(x => x.ToDomain()).ToArray();
     }
-    public IQueryable<ProductRow> SearchQuery(CompanyId company, string name, ProductId? after, int limit)
+    public IQueryable<ProductRow> SearchQuery(CompanyId company, string query, ProductId? after, int limit)
     {
         if (limit is < 1 or > 101) throw new ArgumentOutOfRangeException(nameof(limit));
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 100) throw new ArgumentException("Invalid display name search.", nameof(name));
+        if (string.IsNullOrWhiteSpace(query) || query.Length > Domain.Product.DisplayNameLimit)
+            throw new ArgumentException("Invalid product search.", nameof(query));
         var companyKey = InternalIdentityKeyV1.Encode(company.Value);
         var key = after is null ? Array.Empty<byte>() : InternalIdentityKeyV1.Encode(after.Value).AsSpan(2).ToArray();
         return db.Set<ProductRow>().FromSqlInterpolated($"""
-            SELECT TOP ({limit}) p.* FROM [product].[Products] p
-            CROSS APPLY (
-                -- V1 keys have a two-byte length followed by big-endian UTF-16 code units.
-                -- Swap each unit's bytes to decode the displayed identifier for SQL text search.
-                SELECT STRING_AGG(decoded.[CodeUnit], N'') WITHIN GROUP (ORDER BY decoded.[Position]) AS [Code]
-                FROM (
-                    SELECT positions.n AS [Position],
-                        CONVERT(nvarchar(1), SUBSTRING(p.[Id], 4 + 2 * positions.n, 1)
-                            + SUBSTRING(p.[Id], 3 + 2 * positions.n, 1)) AS [CodeUnit]
-                    FROM (VALUES (0),(16),(32),(48),(64),(80),(96),(112)) high(n)
-                    CROSS JOIN (VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9),(10),(11),(12),(13),(14),(15)) low(n)
-                    CROSS APPLY (VALUES (high.n + low.n)) positions(n)
-                    WHERE positions.n < (DATALENGTH(p.[Id]) - 2) / 2
-                ) decoded
-            ) referenceCode
+            SELECT TOP ({limit}) * FROM [product].[Products]
             WHERE [CompanyKey] = {companyKey}
-              AND (CHARINDEX({name}, [DisplayName] COLLATE Latin1_General_100_CI_AS_SC) > 0
-                OR CHARINDEX({name}, referenceCode.[Code] COLLATE Latin1_General_100_CI_AS_SC) > 0)
+              AND (CHARINDEX({query}, [DisplayName] COLLATE Latin1_General_100_CI_AS_SC) > 0
+                OR CHARINDEX({query}, [Code]) > 0)
               AND ({key.Length} = 0 OR SUBSTRING([Id], 3, 256) > {key}
                 OR (SUBSTRING([Id], 3, 256) = {key} AND DATALENGTH([Id]) > {key.Length + 2}))
             ORDER BY SUBSTRING([Id], 3, 256), DATALENGTH([Id]), [Id]
             """).AsNoTracking();
     }
 
-    public async ValueTask<IReadOnlyList<Domain.Product>> SearchByDisplayNameAsync(CompanyId company, string name, ProductId? after, int limit, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<Domain.Product>> SearchAsync(CompanyId company, string query, ProductId? after, int limit, CancellationToken ct)
     {
-        var rows = await SearchQuery(company, name, after, limit).ToListAsync(ct);
+        var rows = await SearchQuery(company, query, after, limit).ToListAsync(ct);
         return rows.Select(x => x.ToDomain()).ToArray();
     }
 }

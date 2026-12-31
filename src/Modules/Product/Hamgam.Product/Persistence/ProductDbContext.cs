@@ -11,6 +11,8 @@ namespace Hamgam.Product.Persistence;
 
 public sealed class ProductDbContext(DbContextOptions<ProductDbContext> options) : DbContext(options)
 {
+    internal const string ProductCodeIndex = "IX_Products_CompanyKey_Code";
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -18,7 +20,9 @@ public sealed class ProductDbContext(DbContextOptions<ProductDbContext> options)
         var row = modelBuilder.Entity<ProductRow>();
         row.ToTable("Products", t => t.HasCheckConstraint("CK_Products_Kind", "[Kind] IN (1, 2)"));
         row.HasKey(x => x.Id);
-        row.Property(x => x.DisplayName).HasMaxLength(200);
+        row.Property(x => x.Code).HasMaxLength(Domain.Product.CodeLimit).UseCollation("Latin1_General_100_CI_AS_SC").IsRequired();
+        row.HasIndex(x => new { x.CompanyKey, x.Code }).IsUnique().HasDatabaseName(ProductCodeIndex);
+        row.Property(x => x.DisplayName).HasMaxLength(Domain.Product.DisplayNameLimit);
         row.Property(x => x.SalesUnitPriceBits).HasColumnType("binary(16)");
         row.Property(x => x.Uom).HasMaxLength(128);
         row.Property(x => x.Version).IsRowVersion();
@@ -63,7 +67,8 @@ public sealed class ProductDbContext(DbContextOptions<ProductDbContext> options)
         ChangeTracker.DetectChanges();
         if (ChangeTracker.Entries<ProductRow>().Any(x => x.State == EntityState.Added && x.Entity.Kind == Hamgam.Product.Domain.ProductKind.Good && (x.Entity.SalesUnitPriceBits is null || x.Entity.Uom is null)))
             throw new InvalidOperationException("New Goods require a configured sales unit price and unit of measure.");
-        if (ChangeTracker.Entries<ProductRow>().Any(x => x.State == EntityState.Deleted || (x.State == EntityState.Modified && x.Properties.Any(p => p.IsModified && p.Metadata.Name != nameof(ProductRow.SalesUnitPriceBits) && p.Metadata.Name != nameof(ProductRow.Uom)))))
+        if (ChangeTracker.Entries<ProductRow>().Any(x => x.State == EntityState.Deleted || (x.State == EntityState.Modified && x.Properties.Any(p =>
+            p.IsModified && p.Metadata.Name is not (nameof(ProductRow.Code) or nameof(ProductRow.DisplayName) or nameof(ProductRow.SalesUnitPriceBits) or nameof(ProductRow.Uom))))))
             throw new InvalidOperationException("Product identity, ownership and current representation cannot be changed through this candidate context.");
     }
     public override int SaveChanges(bool acceptAllChangesOnSuccess) { ValidateChanges(); return base.SaveChanges(acceptAllChangesOnSuccess); }

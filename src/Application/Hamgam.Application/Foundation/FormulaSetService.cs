@@ -5,6 +5,7 @@ using System.Linq;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Hamgam.Application.Party;
@@ -22,7 +23,11 @@ public sealed record FormulaCalculatedValue(string Identifier, string Label, dec
 public sealed record FormulaProposedItem(string Identifier, FormulaTarget Target, decimal Quantity);
 public sealed record FormulaPreview(IReadOnlyList<FormulaCalculatedValue> Results, IReadOnlyList<FormulaProposedItem> Items);
 public sealed record OrderFormulaDefinition(Guid Id, string Version, IReadOnlyList<FormulaVariable> Variables);
-public sealed record OrderFormulaLine(string ProductId, string Label, string Uom, decimal Quantity);
+public sealed record OrderFormulaLine(string ProductId, string Label, string Uom, decimal Quantity)
+{
+    [JsonIgnore] // Keep the current display code out of the order preview fingerprint.
+    public string? Code { get; init; }
+}
 public sealed record OrderFormulaItem(FormulaTarget Target, decimal Quantity, string? BundleVersion, IReadOnlyList<OrderFormulaLine> Lines);
 public sealed record OrderFormulaPreview(string CompanyId, string ActorId, string PreviewId, IReadOnlyList<OrderFormulaItem> Items);
 
@@ -123,7 +128,7 @@ public sealed class FormulaSetService(IEffectiveContextAccessor? contexts, IMast
             {
                 if (++lineCount > MaximumOrderLinesPerPreview) throw new FormulaException("TooManyOrderLines");
                 items.Add(new(item.Target, item.Quantity, null,
-                    [new(item.Target.Binding.Id, item.Target.Label, item.Target.Uom!, item.Quantity)]));
+                    [new(item.Target.Binding.Id, item.Target.Label, item.Target.Uom!, item.Quantity) { Code = item.Target.Code }]));
                 continue;
             }
 
@@ -145,18 +150,21 @@ public sealed class FormulaSetService(IEffectiveContextAccessor? contexts, IMast
                 if (product.Company != context.Company || product.Kind != ProductKind.Good || product.Uom is null)
                     throw new FormulaException("InvalidBundleComponent", item.Identifier);
                 var scaled = ScaleComponent(quantity, item.Quantity, item.Identifier);
-                lines.Add(new(product.Id.Value, product.DisplayName ?? product.Id.Value, product.Uom.Value, scaled));
+                lines.Add(new(product.Id.Value, product.DisplayName ?? product.Id.Value, product.Uom.Value, scaled) { Code = product.Code });
             }
             var target = item.Target with { Code = bundle.Bundle.Code, Label = bundle.Bundle.Name };
             items.Add(new(target, item.Quantity, bundle.Bundle.Version, lines));
         }
         // Compare the current plan with the preview. This fingerprint is a
-        // concurrency precondition, and the order grant is checked on every call.
+        // concurrency precondition. The Product code is display data and does not affect the plan.
         var companyId = context.Company.Value;
         var actorId = context.Actor.Value;
         var previewId = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            companyId, actorId, id, expectedVersion, inputs, items
+            companyId, actorId, id, expectedVersion, inputs,
+            items = items.Select(item => item.Target.Binding.Kind == FormulaBinding.Product
+                ? item with { Target = item.Target with { Code = null } }
+                : item)
         })));
         return expectedPreview is null || expectedPreview == previewId
             ? new(MasterResultCode.Success, new(companyId, actorId, previewId, items))
@@ -221,7 +229,7 @@ public sealed class FormulaSetService(IEffectiveContextAccessor? contexts, IMast
                 catch (ArgumentException) { throw new FormulaException("InvalidBinding", formula.Identifier); }
                 var product = await products.FindAsync(company, id, ct);
                 if (product?.Company == company && product.Id == id && product is { Kind: ProductKind.Good, Uom: not null })
-                    target = new(binding, product.DisplayName ?? id.Value, null, product.Uom.Value);
+                    target = new(binding, product.DisplayName ?? id.Value, product.Code, product.Uom.Value);
             }
             else if (binding.Kind == FormulaBinding.Bundle && Guid.TryParseExact(binding.Id, "D", out var id))
             {

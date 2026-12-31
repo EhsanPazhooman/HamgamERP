@@ -36,7 +36,7 @@ public sealed class MasterReferenceLookupTests
         }
         public ValueTask<IReadOnlyList<ProductEntity>> ListAsync(CompanyId company, ProductId? after, int limit, CancellationToken ct)
         { Reads++; Assert.Equal("company", company.Value); return ValueTask.FromResult<IReadOnlyList<ProductEntity>>([new(new("p"),company,ProductKind.Good)]); }
-        public ValueTask<IReadOnlyList<ProductEntity>> SearchByDisplayNameAsync(CompanyId company, string name, ProductId? after, int limit, CancellationToken ct)
+        public ValueTask<IReadOnlyList<ProductEntity>> SearchAsync(CompanyId company, string name, ProductId? after, int limit, CancellationToken ct)
         {
             Reads++;
             Assert.Equal("company",company.Value);
@@ -107,7 +107,7 @@ public sealed class MasterReferenceLookupTests
         var denied=await G12MasterReferenceLookups.ProductsAsync(Request(products,warehouses,new Auth(false)),1,null,ct,"نمونه");
         Assert.Equal(403,((IStatusCodeHttpResult)denied).StatusCode);
         var http=Request(products,warehouses,new Auth(true));
-        var invalid=await G12MasterReferenceLookups.ProductsAsync(http,1,null,ct,new string('x',101));
+        var invalid=await G12MasterReferenceLookups.ProductsAsync(http,1,null,ct,new string('x',201));
         Assert.Equal(400,((IStatusCodeHttpResult)invalid).StatusCode);
         Assert.Equal(0,products.Reads);
         var first=await G12MasterReferenceLookups.ProductsAsync(http,1,null,ct," نمونه ");
@@ -151,6 +151,7 @@ public sealed class MasterReferenceLookupTests
         var reference=await G12MasterReferenceLookups.ProductAsync(Request(products,warehouses,new ReferenceOnly()),"p",ct);
         using var safe=JsonDocument.Parse(JsonSerializer.Serialize(((IValueHttpResult)reference).Value));
         Assert.Equal("EA",safe.RootElement.GetProperty("uom").GetString());
+        Assert.Equal("p",safe.RootElement.GetProperty("code").GetString());
         Assert.Equal(JsonValueKind.Null,safe.RootElement.GetProperty("salesUnitPrice").ValueKind);
         Assert.Equal(JsonValueKind.Null,safe.RootElement.GetProperty("version").ValueKind);
         var commercial=await G12MasterReferenceLookups.ProductAsync(Request(products,warehouses,new Auth(true)),"p",ct);

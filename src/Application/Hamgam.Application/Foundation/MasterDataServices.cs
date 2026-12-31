@@ -15,7 +15,7 @@ namespace Hamgam.Application.Foundation;
 
 public enum MasterOperation { CreateProduct, ReadProduct, CreateWarehouse, ReadWarehouse, MaintainProductPrice, ReadProductPrice }
 public interface IMasterDataAuthorizer { ValueTask<bool> IsAllowedAsync(IEffectiveContext context, MasterOperation operation, CancellationToken ct); }
-public enum MasterResultCode { Success, ContextUnavailable, Forbidden, NotFound, IdentityConflict, InvalidQuery, InvalidInput, StaleConflict }
+public enum MasterResultCode { Success, ContextUnavailable, Forbidden, NotFound, IdentityConflict, InvalidQuery, InvalidInput, StaleConflict, DuplicateCode }
 public sealed record MasterResult<T>(MasterResultCode Code, T? Value = default);
 public sealed record MasterPage<T>(IReadOnlyList<T> Items, string? NextCursor);
 
@@ -64,17 +64,53 @@ public sealed class ProductApplicationService(IEffectiveContextAccessor? context
     public const int MaximumPageSize = 100;
     public ValueTask<MasterResult<Product.Domain.Product>> CreateAsync(ProductKind kind, CancellationToken ct = default)
         => CreateAsync(kind, null, null, ct);
-    public async ValueTask<MasterResult<Product.Domain.Product>> CreateAsync(ProductKind kind, string? displayName, MonetaryAmount? price, CancellationToken ct = default, UomId? uom = null)
+    public async ValueTask<MasterResult<Product.Domain.Product>> CreateAsync(ProductKind kind, string? displayName, MonetaryAmount? price, CancellationToken ct = default, UomId? uom = null, string? code = null)
     {
         var (context, error) = await MasterAccess.Check(contexts, authorizer, MasterOperation.CreateProduct, ct);
         if (context is null) return new(error);
         if (kind == ProductKind.Good && (!Product.Domain.Product.IsValidSalesPrice(price) || uom is null)) return new(MasterResultCode.InvalidInput);
         var id = ids.NewId();
         Product.Domain.Product product;
-        try { product = new Product.Domain.Product(id, context.Company, kind, displayName, price, uom: uom); }
+        try { product = new Product.Domain.Product(id, context.Company, kind, displayName, price, uom: uom, code: code); }
         catch (ArgumentException) { return new(MasterResultCode.InvalidInput); }
-        if (!await store.TryCreateAsync(product, ct)) return new(MasterResultCode.IdentityConflict);
+        try
+        {
+            if (!await store.TryCreateAsync(product, ct)) return new(MasterResultCode.IdentityConflict);
+        }
+        catch (DuplicateProductCodeException) { return new(MasterResultCode.DuplicateCode); }
         return new(MasterResultCode.Success, await store.FindAsync(context.Company, id, ct) ?? product);
+    }
+    public ValueTask<MasterResult<Product.Domain.Product>> UpdateCodeAsync(ProductId id, string? expectedVersion, string? code, CancellationToken ct)
+        => MaintainDetailsAsync(id, expectedVersion, null, code, codeOnly: true, ct);
+
+    public ValueTask<MasterResult<Product.Domain.Product>> UpdateDetailsAsync(ProductId id, string? expectedVersion,
+        string? displayName, string? code, CancellationToken ct)
+        => MaintainDetailsAsync(id, expectedVersion, displayName, code, codeOnly: false, ct);
+
+    private async ValueTask<MasterResult<Product.Domain.Product>> MaintainDetailsAsync(ProductId id, string? expectedVersion,
+        string? displayName, string? code, bool codeOnly, CancellationToken ct)
+    {
+        var (context, error) = await MasterAccess.Check(contexts, authorizer, MasterOperation.MaintainProductPrice, ct);
+        if (context is null) return new(error);
+        if (string.IsNullOrWhiteSpace(expectedVersion)) return new(MasterResultCode.InvalidInput);
+        string normalizedCode;
+        string? normalizedName;
+        try
+        {
+            normalizedCode = Product.Domain.Product.NormalizeCode(code);
+            normalizedName = codeOnly ? null : Product.Domain.Product.NormalizeDisplayName(displayName);
+        }
+        catch (ArgumentException) { return new(MasterResultCode.InvalidInput); }
+        var existing = await store.FindAsync(context.Company, id, ct);
+        if (existing is null || existing.Company != context.Company || existing.Id != id) return new(MasterResultCode.NotFound);
+        try
+        {
+            var updated = normalizedName is null
+                ? await store.UpdateCodeAsync(context.Company, id, expectedVersion, normalizedCode, ct)
+                : await store.UpdateDetailsAsync(context.Company, id, expectedVersion, normalizedName, normalizedCode, ct);
+            return updated is null ? new(MasterResultCode.StaleConflict) : new(MasterResultCode.Success, updated);
+        }
+        catch (DuplicateProductCodeException) { return new(MasterResultCode.DuplicateCode); }
     }
     public async ValueTask<MasterResult<Product.Domain.Product>> UpdateSalesPriceAsync(ProductId id, string expectedVersion, MonetaryAmount price, CancellationToken ct = default)
     {
@@ -111,16 +147,16 @@ public sealed class ProductApplicationService(IEffectiveContextAccessor? context
         var page = await PageAsync(limit, null, ct);
         return new(page.Code, page.Value?.Items);
     }
-    public async ValueTask<MasterResult<MasterPage<Product.Domain.Product>>> PageAsync(int limit, string? cursor = null, CancellationToken ct = default, string? displayName = null)
+    public async ValueTask<MasterResult<MasterPage<Product.Domain.Product>>> PageAsync(int limit, string? cursor = null, CancellationToken ct = default, string? query = null)
     {
         var (context, error) = await MasterAccess.Check(contexts, authorizer, MasterOperation.ReadProduct, ct);
         if (context is null) return new(error);
-        var name = displayName?.Trim();
-        if (limit < 1 || limit > MaximumPageSize || name?.Length > 100 || !MasterCursor.TryDecode(cursor, 1, context.Company, out var after)) return new(MasterResultCode.InvalidQuery);
+        var search = query?.Trim();
+        if (limit < 1 || limit > MaximumPageSize || search?.Length > Product.Domain.Product.DisplayNameLimit || !MasterCursor.TryDecode(cursor, 1, context.Company, out var after)) return new(MasterResultCode.InvalidQuery);
         var afterId = after is null ? null : new ProductId(after);
-        var rows = string.IsNullOrEmpty(name)
+        var rows = string.IsNullOrEmpty(search)
             ? await store.ListAsync(context.Company, afterId, limit + 1, ct)
-            : await store.SearchByDisplayNameAsync(context.Company, name, afterId, limit + 1, ct);
+            : await store.SearchAsync(context.Company, search, afterId, limit + 1, ct);
         var ordered = rows.ToArray();
         if (ordered.Length > limit + 1 || ordered.Any(x => x.Company != context.Company || (after is not null && StringComparer.Ordinal.Compare(x.Id.Value, after) <= 0)) || ordered.Zip(ordered.Skip(1), (left, right) => StringComparer.Ordinal.Compare(left.Id.Value, right.Id.Value)).Any(c => c >= 0)) throw new InvalidOperationException("Product store violated page contract.");
         var page = ordered.Take(limit).ToArray();

@@ -219,8 +219,8 @@ public sealed class ProductSalesPricingSqlTests
             Assert.Equal(Hamgam.Party.Contracts.CreateRelationshipStoreResult.Created,await partyStore.TryCreateAsync(new(new(relation.Value),new PartyReference.Company(new("party")),company),ct));
             Assert.True(await productStore.TryCreateAsync(new(new("a"),company,ProductKind.Good,"A",new(12.5m,new("IRR")),uom:new("EA")),ct));
             Assert.True(await productStore.TryCreateAsync(new(new("b"),company,ProductKind.Good,"B",new(100,new("IRR")),uom:new("EA")),ct));
-            Assert.Equal("old",Assert.Single(await productStore.SearchByDisplayNameAsync(company,"old",null,25,ct)).Id.Value);
-            Assert.Single(await productStore.SearchByDisplayNameAsync(company,"B",null,25,ct));
+            Assert.Equal("old",Assert.Single(await productStore.SearchAsync(company,"old",null,25,ct)).Id.Value);
+            Assert.Single(await productStore.SearchAsync(company,"B",null,25,ct));
             Assert.Single(await partyStore.PageActiveAsync(company,"relationship",null,25,ct));
             var configured=await productStore.UpdateUomAsync(company,old.Id,old.Version!,new("EA"),ct);
             Assert.Equal(new UomId("EA"),configured!.Uom);
@@ -232,7 +232,7 @@ public sealed class ProductSalesPricingSqlTests
             var warehouse=InternalIdentityKeyV1.Encode("stock-warehouse");
             var each=InternalIdentityKeyV1.Encode("EA");
             var amount=decimal.GetBits(3m).SelectMany(BitConverter.GetBytes).ToArray();
-            await products.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO [product].[Products] ([Id],[CompanyKey],[Kind],[DisplayName]) VALUES ({stockId},{owner},1,N'Stocked legacy')",ct);
+            await products.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO [product].[Products] ([Id],[CompanyKey],[Kind],[DisplayName],[Code]) VALUES ({stockId},{owner},1,N'Stocked legacy',N'stocked')",ct);
             await inventory.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO [inventory].[OnHand] ([Company],[Warehouse],[Good],[Uom],[AmountBits]) VALUES ({owner},{warehouse},{stockId},{each},{amount})",ct);
             var stocked=await productStore.FindAsync(company,new("stock-legacy"),ct);
             Assert.Null(await productStore.UpdateUomAsync(company,stocked!.Id,stocked.Version!,new("KG"),ct));
@@ -291,6 +291,16 @@ public sealed class ProductSalesPricingSqlTests
                 customerLines,"customer-create",token=>customerReferences.ValidateReferencesAsync(sales.Database.CurrentTransaction!.GetDbTransaction(),
                     company,relation,customerLines,token,requireActive:true,requireGood:true,requireConfiguredUnit:true),actor,ct);
             Assert.NotNull(customer.Version);sales.ChangeTracker.Clear();
+            var afterPriceEdit = (await productStore.FindAsync(company, new("a"), ct))!;
+            var detailsEdited = await productStore.UpdateDetailsAsync(company, afterPriceEdit.Id, afterPriceEdit.Version!, "Renamed A", "NEW-A", ct);
+            Assert.NotNull(detailsEdited);
+            Assert.Equal("Renamed A", detailsEdited.DisplayName);
+            Assert.Equal((afterPriceEdit.Id, afterPriceEdit.SalesUnitPrice, afterPriceEdit.Uom),
+                (detailsEdited.Id, detailsEdited.SalesUnitPrice, detailsEdited.Uom));
+            var existingCustomer = (await new SqlCustomerOrderReader(sales).FindByIdAsync(company, customerId, ct))!;
+            Assert.Equal(customerLines.Select(x => (x.Product, x.Quantity)), existingCustomer.Lines.Select(x => (x.Product, x.Quantity)));
+            var committedAfterEdit = await drafts.FindAsync(company, order.Order.Id, ct);
+            Assert.Equal(currentSnapshot, Encoding.UTF8.GetString(SqlSalesMaterialReplayStore.CaptureSnapshot(committedAfterEdit.Order!)));
             var accepted=await new SqlCustomerOrderMaintenance(sales).AcceptAsync(company,actor,customerId,customer.Version!,"customer-accept",
                 (_,_)=>Task.FromResult(true),(current,_)=>Task.FromResult<CustomerOrder?>(current.Accept(actor,DateTimeOffset.UtcNow)),(_,_,_)=>Task.FromResult(true),(_,_,_,_)=>Task.CompletedTask,ct);
             Assert.NotNull(accepted.Version);sales.ChangeTracker.Clear();

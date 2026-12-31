@@ -261,6 +261,10 @@ Confirmed by ADR-010 for the first production release. Product owns one positive
 
 Good و Service Entity مستقل از Product نیستند؛ نوع معنایی Product هستند.
 
+**Product name and code — Product master data (Product Owner authorized, 2026-12-31)**
+
+Product owns a user-editable display name and code. Names are required when creating a Product or saving its details and may be shared by multiple Products. The required code is case-insensitively unique within the Company. ProductId remains the stable identity used by orders, inventory, bundle components and formula bindings. Changing the current name or code preserves historical facts and snapshots.
+
 **Product Bundle — Product master data (ADR-012, Confirmed)**
 
 Owned by Product within one Company, a bundle holds a unique code, name, optional description, active status and one or more Product references with positive quantities. UoM and indicative value are resolved from the components.

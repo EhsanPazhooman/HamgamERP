@@ -18,6 +18,8 @@ public static class G12MasterReferenceLookups
     {
         endpoints.MapGet("/candidate/reference/products", ProductsAsync);
         endpoints.MapPost("/candidate/products", CreateProductAsync);
+        endpoints.MapPost("/candidate/products/{id}/code", UpdateCodeAsync);
+        endpoints.MapPost("/candidate/products/{id}/details", UpdateDetailsAsync);
         endpoints.MapPost("/candidate/products/{id}/sales-price", UpdatePriceAsync);
         endpoints.MapPost("/candidate/products/{id}/uom", UpdateUomAsync);
         endpoints.MapGet("/candidate/reference/products/{id}", ProductAsync);
@@ -100,7 +102,9 @@ public static class G12MasterReferenceLookups
             catch (Exception) { return Results.StatusCode(503); }
         }
 
-    public sealed record CreateProductRequest(string? DisplayName, string SalesUnitPrice, string? Uom = null);
+    public sealed record CreateProductRequest(string? DisplayName, string SalesUnitPrice, string? Uom, string? Code);
+    public sealed record UpdateProductCodeRequest(string? ExpectedVersion, string? Code);
+    public sealed record UpdateProductDetailsRequest(string? ExpectedVersion, string? DisplayName, string? Code);
     public sealed record UpdateProductUomRequest(string ExpectedVersion, string Uom);
     public sealed record UpdateProductPriceRequest(string ExpectedVersion, string SalesUnitPrice);
 
@@ -123,7 +127,7 @@ public static class G12MasterReferenceLookups
         var context = await (http.RequestServices.GetService<IEffectiveContextAccessor>()?.GetAsync(ct) ?? ValueTask.FromResult<Hamgam.Application.Security.IEffectiveContext?>(null));
         var authorizer = http.RequestServices.GetService<IMasterDataAuthorizer>();
         var commercial = context is not null && context.Company == product.Company && authorizer is not null && await authorizer.IsAllowedAsync(context, MasterOperation.ReadProductPrice, ct);
-        return new { reference = new ResourceRef(product.Company.Value,"Product",product.Id.Value), kind=product.Kind.ToString(), displayName=product.DisplayName, uom=product.Uom?.Value,
+        return new { reference = new ResourceRef(product.Company.Value,"Product",product.Id.Value), kind=product.Kind.ToString(), displayName=product.DisplayName, code=product.Code, uom=product.Uom?.Value,
             salesUnitPrice = commercial && product.SalesUnitPrice is { } price ? new { amount = price.Amount.ToString("0.############################", CultureInfo.InvariantCulture), currency = price.Currency.Value } : null,
             version = commercial ? product.Version : null };
     }
@@ -132,9 +136,30 @@ public static class G12MasterReferenceLookups
         http.Response.Headers.CacheControl="no-store";
         var price=ParsePrice(request.SalesUnitPrice);
         var unit=await CatalogUnit(http,request.Uom,ct);
-        if(price is null || unit is null) return Error(MasterResultCode.InvalidInput);
-        var result=await ProductService(http).CreateAsync(ProductKind.Good,string.IsNullOrWhiteSpace(request.DisplayName)?null:request.DisplayName.Trim(),price,ct,unit);
+        if(price is null || unit is null || string.IsNullOrWhiteSpace(request.Code) || string.IsNullOrWhiteSpace(request.DisplayName))
+            return Error(MasterResultCode.InvalidInput);
+        var result=await ProductService(http).CreateAsync(ProductKind.Good,request.DisplayName.Trim(),price,ct,unit,request.Code);
         return result.Value is null ? Error(result.Code) : Results.Ok(await ProductView(http,result.Value,ct));
+    }
+    private static async Task<IResult> UpdateDetailsAsync(HttpContext http, string id, UpdateProductDetailsRequest request, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        try
+        {
+            var result = await ProductService(http).UpdateDetailsAsync(new ProductId(id), request.ExpectedVersion, request.DisplayName, request.Code, ct);
+            return result.Value is null ? Error(result.Code) : Results.Ok(await ProductView(http, result.Value, ct));
+        }
+        catch (ArgumentException) { return Error(MasterResultCode.InvalidInput); }
+    }
+    private static async Task<IResult> UpdateCodeAsync(HttpContext http, string id, UpdateProductCodeRequest request, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        try
+        {
+            var result = await ProductService(http).UpdateCodeAsync(new ProductId(id), request.ExpectedVersion, request.Code, ct);
+            return result.Value is null ? Error(result.Code) : Results.Ok(await ProductView(http, result.Value, ct));
+        }
+        catch (ArgumentException) { return Error(MasterResultCode.InvalidInput); }
     }
     private static async Task<IResult> UpdatePriceAsync(HttpContext http, string id, UpdateProductPriceRequest request, CancellationToken ct)
     {
@@ -169,6 +194,7 @@ public static class G12MasterReferenceLookups
         MasterResultCode.Forbidden => Results.StatusCode(403),
         MasterResultCode.NotFound => Results.NotFound(),
         MasterResultCode.StaleConflict => Results.Conflict(new { code = "StaleConflict" }),
+        MasterResultCode.DuplicateCode => Results.Conflict(new { code = "DuplicateCode" }),
         MasterResultCode.InvalidInput => Results.BadRequest(new { code = "InvalidInput" }),
         MasterResultCode.InvalidQuery => Results.BadRequest(new { code = "InvalidQuery" }),
         _ => Results.StatusCode(503)

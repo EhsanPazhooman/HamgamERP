@@ -49,7 +49,7 @@ public static class G12ProductBundles
         var components = detail.Components.Select(x => new
         {
             product = new { reference = new ResourceRef(x.Product.Company.Value, "Product", x.Product.Id.Value),
-                x.Product.DisplayName, kind = x.Product.Kind.ToString(), uom = x.Product.Uom?.Value },
+                x.Product.DisplayName, x.Product.Code, kind = x.Product.Kind.ToString(), uom = x.Product.Uom?.Value },
             quantity = DecimalText(x.Quantity)
         }).ToArray();
         return order

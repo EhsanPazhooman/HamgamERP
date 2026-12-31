@@ -95,7 +95,7 @@ public static class G12FormulaSets
                 lines = confirm ? x.Lines.Select(line => new
                 {
                     product = new { reference = new ResourceRef(preview.CompanyId, "Product", line.ProductId),
-                        displayName = line.Label, kind = "Good", line.Uom },
+                        displayName = line.Label, line.Code, kind = "Good", line.Uom },
                     quantity = FormulaNumber.Text(line.Quantity)
                 }) : null
             })

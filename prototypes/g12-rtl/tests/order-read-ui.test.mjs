@@ -488,13 +488,13 @@ test('customer creation generates and persists its technical identity before sub
 for(const [label,collection,objectType] of [['مشتری','customer-relationships','CustomerRelationship'],['کالا','products','Product']]){
   test(`${objectType} selector performs bounded server search and supports keyboard selection and clearing`,async()=>{
     const calls=[];
-    const item=(id,displayName,companyId='c')=>({reference:{...ref(objectType,id),companyId},displayName,kind:'Good',uom:'EA',state:'Active',party:{type:'Person',id:'party'}});
+    const item=(id,displayName,companyId='c')=>({reference:{...ref(objectType,id),companyId},displayName,code:`CODE-${id}`,kind:'Good',uom:'EA',state:'Active',party:{type:'Person',id:'party'}});
     const base=customerOrderFixture();
     const commandTransport=async(path,init)=>{
       const url=new URL(path,'http://fixture');
       if(url.pathname!==`/candidate/reference/${collection}`)return base(path,init);
       calls.push(url.searchParams);
-      if(['جست‌وجو','far'].includes(url.searchParams.get('q')))return Response.json({items:[item('far','نام موردنظر')],nextCursor:null});
+      if(['جست‌وجو','CODE-far'].includes(url.searchParams.get('q')))return Response.json({items:[item('far','نام موردنظر')],nextCursor:null});
       if(url.searchParams.get('q')==='بیگانه')return Response.json({items:[item('foreign','غیرمجاز','another-company')],nextCursor:null});
       if(url.searchParams.has('q'))return Response.json({items:[],nextCursor:null});
       if(url.searchParams.get('cursor')==='next')return Response.json({items:[item('26','صفحه دوم')],nextCursor:null});
@@ -515,11 +515,11 @@ for(const [label,collection,objectType] of [['مشتری','customer-relationship
     fireEvent.click(screen.getByRole('button',{name:'صفحهٔ قبل'}));await screen.findByRole('option',{name:/گزینه 25/});
     fireEvent.change(input,{target:{value:'ناموجود'}});await screen.findByText('موردی مطابق جست‌وجو پیدا نشد.');
     fireEvent.change(input,{target:{value:'بیگانه'}});await screen.findByText('خواندن فهرست در دسترس نیست.');
-    fireEvent.change(input,{target:{value:'far'}});await screen.findByRole('option',{name:/نام موردنظر/});
+    fireEvent.change(input,{target:{value:'CODE-far'}});await screen.findByRole('option',{name:/نام موردنظر.*CODE-far/});
     fireEvent.change(input,{target:{value:'جست‌وجو'}});await screen.findByRole('option',{name:/نام موردنظر/});
     fireEvent.keyDown(input,{key:'ArrowDown'});assert.ok(input.getAttribute('aria-activedescendant'));
     fireEvent.keyDown(input,{key:'Enter'});assert.equal(trigger.getAttribute('aria-expanded'),'false');assert.equal(document.activeElement,trigger);
-    assert.ok(screen.getByRole('button',{name:new RegExp(`${label} نام موردنظر`)}));
+    assert.ok(screen.getByRole('button',{name:new RegExp(`${label} نام موردنظر.*CODE-far`)}));
     fireEvent.click(screen.getByRole('button',{name:`پاک کردن ${label}`}));
     assert.ok(screen.getByRole('button',{name:`${label} انتخاب کنید`}));
     fireEvent.click(trigger);fireEvent.keyDown(input,{key:'Escape'});
@@ -836,10 +836,11 @@ test('product bundle master supports searching, creating, editing and deactivati
   let bundle=null;
   let components=[];
   const writes=[];
-  const product={reference:ref('Product','product'),displayName:'کالای نمونه',kind:'Good',uom:'EA'};
+  const product={reference:ref('Product','product'),displayName:'کالای نمونه',code:'BUNDLE-PRODUCT-1',kind:'Good',uom:'EA'};
   const grants=['product-price-read','product-create','product-price-maintain'];
   const transport=customerOrderFixture(grants,(path,init)=>{
     const url=new URL(path,'http://fixture');
+    if(url.pathname==='/candidate/reference/products')return Response.json({items:url.searchParams.get('q')===product.code?[product]:[],nextCursor:null});
     if(!url.pathname.startsWith('/candidate/product-bundles'))return;
     if(init.method==='GET'){
       if(url.pathname.endsWith('/id'))return Response.json({bundle,components,currentValue:null,missingPrice:true});
@@ -867,7 +868,9 @@ test('product bundle master supports searching, creating, editing and deactivati
   assert.equal(screen.getByRole('button',{name:'ذخیره پکیج'}).disabled,true);
   fireEvent.change(screen.getByLabelText('کد پکیج'),{target:{value:'KIT-1'}});
   fireEvent.change(screen.getByLabelText('نام پکیج'),{target:{value:'پکیج نمونه'}});
-  await selectReference('کالا','کالای نمونه');
+  fireEvent.click(screen.getByRole('button',{name:'کالا انتخاب کنید'}));
+  fireEvent.change(screen.getByRole('combobox',{name:'جست‌وجوی کالا بر اساس نام یا کد'}),{target:{value:product.code}});
+  fireEvent.click(await screen.findByRole('option',{name:/کالای نمونه.*BUNDLE-PRODUCT-1/}));
   const editor=within(screen.getByRole('table',{name:'اقلام پکیج'}));
   assert.equal(editor.getByLabelText('واحد اندازه‌گیری').textContent,'عدد');
   fireEvent.change(editor.getByLabelText('مقدار'),{target:{value:'۲٫۵'}});
@@ -875,6 +878,7 @@ test('product bundle master supports searching, creating, editing and deactivati
   assert.deepEqual(writes[0].body.components,[{productId:'product',quantity:'2.5'}]);
   await screen.findByText(/قیمت یک یا چند قلم تنظیم نشده است/);
   fireEvent.click(screen.getByRole('button',{name:'ویرایش پکیج'}));
+  assert.ok(screen.getByRole('button',{name:/کالا کالای نمونه.*BUNDLE-PRODUCT-1/}));
   fireEvent.change(screen.getByLabelText('نام پکیج'),{target:{value:'پکیج ویرایش‌شده'}});
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'ذخیره پکیج'})));
   assert.equal(writes[1].method,'PUT');
@@ -895,18 +899,18 @@ test('Formula Builder edits ordered rows, binds targets, previews temporary inpu
   const base='/candidate/formula-sets';
   const productId='product';
   const bundleId='0a1de867-4810-41d5-8802-40768d52dea2';
-  const product={reference:ref('Product',productId),displayName:'کالای نمونه',kind:'Good',uom:'EA'};
+  const product={reference:ref('Product',productId),displayName:'کالای نمونه',code:'FORMULA-PRODUCT-1',kind:'Good',uom:'EA'};
   const bundle={id:bundleId,code:'KIT',name:'پکیج نمونه',active:true};
   const grants=['product-price-read','product-create','product-price-maintain'];
   const writes=[],previews=[];
   let detail=null;
   const targets=[
-    {binding:{kind:'Product',id:productId},label:product.displayName,uom:'EA'},
+    {binding:{kind:'Product',id:productId},label:product.displayName,code:product.code,uom:'EA'},
     {binding:{kind:'Bundle',id:bundleId},label:bundle.name,code:bundle.code}
   ];
   const transport=customerOrderFixture(grants,(path,init)=>{
     const url=new URL(path,'http://fixture');
-    if(url.pathname==='/candidate/reference/products')return Response.json({items:[product],nextCursor:null});
+    if(url.pathname==='/candidate/reference/products')return Response.json({items:url.searchParams.get('q')===product.code?[product]:[],nextCursor:null});
     if(url.pathname==='/candidate/product-bundles'){
       assert.equal(url.searchParams.get('activeOnly'),'true');
       return Response.json({items:[bundle],nextCursor:null});
@@ -971,7 +975,10 @@ test('Formula Builder edits ordered rows, binds targets, previews temporary inpu
   fireEvent.click(row(0).getByRole('button',{name:'انتقال به پایین'}));
   tab('خروجی‌ها');
   field('نوع خروجی','Product',row(0));
-  await selectReference('کالا','کالای نمونه');
+  fireEvent.click(row(0).getByRole('button',{name:'کالا انتخاب کنید'}));
+  fireEvent.change(screen.getByRole('combobox',{name:'جست‌وجوی کالا بر اساس نام یا کد'}),{target:{value:product.code}});
+  fireEvent.click(await screen.findByRole('option',{name:/کالای نمونه.*FORMULA-PRODUCT-1/}));
+  assert.ok(row(0).getByRole('button',{name:/کالا کالای نمونه.*FORMULA-PRODUCT-1/}));
   field('نوع خروجی','Bundle',row(1));
   fireEvent.click(row(1).getByRole('button',{name:'پکیج انتخاب کنید'}));
   fireEvent.change(screen.getByRole('combobox',{name:'جست‌وجوی پکیج بر اساس نام یا کد'}),{target:{value:'KIT'}});
@@ -1407,12 +1414,15 @@ async function findPricingOrder(number){
   const found=await screen.findByRole('option',{name:number});
   fireEvent.click(found);
 }
-test('pricing workspace is absent and Product pricing can be maintained with an exact decimal',async()=>{
-  const capabilities=['commit','product-price-read','product-create','product-price-maintain'];
-  let product={reference:ref('Product','p'),kind:'Good',displayName:'کالای نمونه',uom:null,salesUnitPrice:{amount:'1000',currency:'IRR'},version:'p1'};
+test('Product details save name and code together with independent price and unit saves',async()=>{
+  const capabilities=['create','commit','product-price-read','product-create','product-price-maintain'];
+  let product={reference:ref('Product','p'),kind:'Good',displayName:'کالای نمونه',code:'PR-OLD',uom:null,salesUnitPrice:{amount:'1000',currency:'IRR'},version:'p1'};
   const posts=[];
   const transport=customerOrderFixture(capabilities,(path,init)=>{
-    if(path.startsWith('/candidate/reference/products?'))return Response.json({items:[product],nextCursor:null});
+    if(path.startsWith('/candidate/reference/products?')){
+      const query=new URL(path,'http://fixture').searchParams.get('q') ?? '';
+      return Response.json({items:product.code.toLowerCase().includes(query.toLowerCase()) || product.displayName.includes(query)?[product]:[],nextCursor:null});
+    }
     if(path==='/candidate/reference/units')return Response.json({items:[{code:'EA',label:'عدد'}]});
     if(path==='/candidate/products/p/uom'){const body=JSON.parse(init.body);posts.push(body);product={...product,uom:body.uom,version:'unit-v'};return Response.json(product);}
     if(path==='/candidate/products/p/sales-price'){
@@ -1420,32 +1430,85 @@ test('pricing workspace is absent and Product pricing can be maintained with an 
       product={...product,version:'p2',salesUnitPrice:{amount:body.salesUnitPrice,currency:'IRR'}};
       return Response.json(product);
     }
+    if(path==='/candidate/products/p/details'){
+      const body=JSON.parse(init.body);posts.push(body);
+      if(body.code==='TAKEN')return Response.json({code:'DuplicateCode'},{status:409});
+      product={...product,displayName:body.displayName,code:body.code,version:`details-${posts.length}`};
+      return Response.json(product);
+    }
     if(path==='/candidate/products'){
       const body=JSON.parse(init.body);posts.push(body);
-      product={reference:ref('Product','new'),kind:'Good',displayName:body.displayName,version:'n1',uom:body.uom,salesUnitPrice:{amount:body.salesUnitPrice,currency:'IRR'}};
+      product={reference:ref('Product','new'),kind:'Good',displayName:body.displayName,code:body.code,version:'n1',uom:body.uom,salesUnitPrice:{amount:body.salesUnitPrice,currency:'IRR'}};
       return Response.json(product);
     }
   });
   render(React.createElement(App,{orderReads:{capabilities,commandTransport:transport,async customer(){throw Error();},async sales(){throw Error();}}}));
   journey();assert.equal(screen.queryByRole('option',{name:'قیمت‌گذاری سفارش فروش'}),null);
   fireEvent.click(screen.getByRole('button',{name:'اطلاعات پایه کالا'}));
+  assert.ok(await screen.findByRole('columnheader',{name:'کد کالا'}));
   fireEvent.click(await screen.findByRole('button',{name:'مشاهده و ویرایش'}));
   fireEvent.change(screen.getByLabelText('واحد اندازه‌گیری'),{target:{value:'EA'}});
   fireEvent.click(screen.getByRole('button',{name:'ذخیره واحد اندازه‌گیری'}));
   await screen.findByText('واحد اندازه‌گیری ذخیره شد.');
   fireEvent.change(screen.getByLabelText('قیمت فروش واحد (ریال ایران)'),{target:{value:'۱۲٬۳۴۵٫۱۲۵'}});
-  fireEvent.click(screen.getByRole('button',{name:'ذخیره'}));
+  fireEvent.click(screen.getByRole('button',{name:'ذخیره قیمت فروش'}));
   await screen.findByText('قیمت فروش واحد ذخیره شد.');
   assert.deepEqual(posts,[{expectedVersion:'p1',uom:'EA'},{expectedVersion:'unit-v',salesUnitPrice:'12345.125'}]);
-  fireEvent.click(screen.getByRole('button',{name:'ایجاد کالا'}));
+  const name=screen.getByLabelText('نام کالا');
+  const code=screen.getByLabelText('کد کالا');
+  const saveDetails=screen.getByRole('button',{name:'ذخیره مشخصات کالا'});
+  assert.equal(name.closest('form'),code.closest('form'));
+  assert.notEqual(name.closest('form'),screen.getByLabelText('قیمت فروش واحد (ریال ایران)').closest('form'));
+  assert.equal(saveDetails.disabled,true);
+  fireEvent.change(name,{target:{value:'  '}});
+  assert.equal(saveDetails.disabled,true);
+  fireEvent.change(name,{target:{value:' کالای تازه‌نام '}});
+  fireEvent.click(saveDetails);
+  await screen.findByText('مشخصات کالا ذخیره شد.');
+  await screen.findByRole('cell',{name:'کالای تازه‌نام'});
+  fireEvent.change(name,{target:{value:'کالای ویرایش‌شده'}});
+  fireEvent.change(code,{target:{value:'TAKEN'}});
+  fireEvent.click(saveDetails);
+  await screen.findByText('کد کالا تکراری است.');
+  assert.ok(screen.getByRole('cell',{name:'کالای تازه‌نام'}));
+  fireEvent.change(code,{target:{value:' PR-NEW '}});
+  fireEvent.click(saveDetails);
+  await screen.findByText('مشخصات کالا ذخیره شد.');
+  assert.deepEqual(posts.slice(2),[
+    {expectedVersion:'p2',displayName:'کالای تازه‌نام',code:'PR-OLD'},
+    {expectedVersion:'details-3',displayName:'کالای ویرایش‌شده',code:'TAKEN'},
+    {expectedVersion:'details-3',displayName:'کالای ویرایش‌شده',code:'PR-NEW'}
+  ]);
+  const search=screen.getByLabelText('جست‌وجوی نام یا کد کالا');
+  fireEvent.change(search,{target:{value:'PR-OLD'}});
+  await screen.findByText('کالایی یافت نشد.');
+  fireEvent.change(search,{target:{value:'pr-new'}});
+  await screen.findByRole('cell',{name:'PR-NEW'});
+  fireEvent.change(search,{target:{value:'کالای نمونه'}});
+  await screen.findByText('کالایی یافت نشد.');
+  fireEvent.change(search,{target:{value:'کالای ویرایش‌شده'}});
+  await screen.findByRole('cell',{name:'PR-NEW'});
+  journey();
+  await chooseCustomer();
+  fireEvent.click(screen.getByRole('button',{name:'ادامه به اقلام سفارش'}));
+  fireEvent.click(screen.getByRole('button',{name:'کالا انتخاب کنید'}));
+  fireEvent.change(screen.getByRole('combobox',{name:'جست‌وجوی کالا بر اساس نام یا کد'}),{target:{value:'ویرایش‌شده'}});
+  fireEvent.click(await screen.findByRole('option',{name:/کالای ویرایش‌شده.*PR-NEW/}));
+  assert.ok(screen.getByRole('button',{name:/کالا کالای ویرایش‌شده.*PR-NEW/}));
+  fireEvent.click(screen.getByRole('button',{name:'اطلاعات پایه کالا'}));
+  const master=within(screen.getByRole('region',{name:'اطلاعات پایه کالا'}));
+  fireEvent.click(master.getByRole('button',{name:'ایجاد کالا'}));
   assert.equal(screen.getByRole('button',{name:'ذخیره'}).disabled,true);
   fireEvent.change(screen.getByLabelText('نام کالا'),{target:{value:'کالای جدید'}});
   fireEvent.change(screen.getByLabelText('قیمت فروش واحد (ریال ایران)'),{target:{value:'۱۰۰٬۰۰۰'}});
   assert.equal(screen.getByRole('button',{name:'ذخیره'}).disabled,true);
-  fireEvent.change(screen.getByLabelText('واحد اندازه‌گیری'),{target:{value:'EA'}});
+  await master.findByRole('option',{name:'عدد'});
+  fireEvent.change(master.getByLabelText('واحد اندازه‌گیری'),{target:{value:'EA'}});
+  assert.equal(screen.getByRole('button',{name:'ذخیره'}).disabled,true);
+  fireEvent.change(screen.getByLabelText('کد کالا'),{target:{value:'PR-CREATE'}});
   fireEvent.click(screen.getByRole('button',{name:'ذخیره'}));
-  await waitForUi(()=>assert.deepEqual(posts[2],{displayName:'کالای جدید',salesUnitPrice:'100000',uom:'EA'}));
-  await screen.findByText('قیمت فروش واحد ذخیره شد.');
+  await waitForUi(()=>assert.deepEqual(posts[5],{displayName:'کالای جدید',code:'PR-CREATE',salesUnitPrice:'100000',uom:'EA'}));
+  await screen.findByText('کالا ایجاد شد.');
 });
 
 const commitmentLine=(lineId,amount,currency='IRR')=>({

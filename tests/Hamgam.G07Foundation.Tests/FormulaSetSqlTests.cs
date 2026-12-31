@@ -91,14 +91,36 @@ public sealed class FormulaSetSqlTests
             var confirmation = (await execution.PreviewForOrderAsync(id, version, input, preview.PreviewId, ct)).Value!;
             Assert.Equal(preview.PreviewId, confirmation.PreviewId);
             Assert.Equal(preview.Items.SelectMany(x => x.Lines), confirmation.Items.SelectMany(x => x.Lines));
+            var originalGood = (await products.FindAsync(company, new("goods"), ct))!;
+            var recoded = (await products.UpdateCodeAsync(company, originalGood.Id, originalGood.Version!, "GOOD-EDITED", ct))!;
+            var confirmedAfterCodeEdit = (await execution.PreviewForOrderAsync(id, version, input, preview.PreviewId, ct)).Value!;
+            Assert.Equal(preview.PreviewId, confirmedAfterCodeEdit.PreviewId);
+            Assert.Equal("GOOD-EDITED", confirmedAfterCodeEdit.Items[0].Target.Code);
+            Assert.Equal("GOOD-EDITED", confirmedAfterCodeEdit.Items[2].Lines[0].Code);
+            Assert.Equal(preview.Items.SelectMany(x => x.Lines).Select(x => (x.ProductId, x.Uom, x.Quantity)),
+                confirmedAfterCodeEdit.Items.SelectMany(x => x.Lines).Select(x => (x.ProductId, x.Uom, x.Quantity)));
+            Assert.Equal("goods", (await maintenance.ReadAsync(id, ct)).Value!.Targets.First().Binding.Id);
+            var unchangedKit = (await bundles.ReadAsync(company, kitId, activeOnly: true, ct))!;
+            Assert.Equal("goods", unchangedKit.Components[0].Product.Id.Value);
+            Assert.Equal("GOOD-EDITED", unchangedKit.Components[0].Product.Code);
+            Assert.Equal(2.5m, unchangedKit.Components[0].Quantity);
             Assert.Equal(MasterResultCode.StaleConflict, (await execution.PreviewForOrderAsync(id, version, [], preview.PreviewId, ct)).Code);
             Assert.Equal(MasterResultCode.StaleConflict, (await execution.PreviewForOrderAsync(id, version, input, new string('F', 64), ct)).Code);
             Assert.Equal(version, (await execution.ReadForOrderAsync(id, ct)).Value!.Version);
             Assert.Equal(2m, (await execution.ReadForOrderAsync(id, ct)).Value!.Variables[0].DefaultValue);
 
+            Assert.NotNull(await products.UpdateDetailsAsync(company, recoded.Id, recoded.Version!, "Renamed Good", recoded.Code, ct));
+            var readAfterRename = (await maintenance.ReadAsync(id, ct)).Value!;
+            Assert.Equal((good, "Renamed Good"), (readAfterRename.Targets[0].Binding, readAfterRename.Targets[0].Label));
+            var previewAfterRename = (await execution.PreviewForOrderAsync(id, version, input, null, ct)).Value!;
+            Assert.Equal("Renamed Good", previewAfterRename.Items[2].Lines[0].Label);
+            Assert.Equal(preview.Items.SelectMany(x => x.Lines).Select(x => (x.ProductId, x.Uom, x.Quantity)),
+                previewAfterRename.Items.SelectMany(x => x.Lines).Select(x => (x.ProductId, x.Uom, x.Quantity)));
+            Assert.Equal(MasterResultCode.StaleConflict, (await execution.PreviewForOrderAsync(id, version, input, preview.PreviewId, ct)).Code);
+
             var currentKit = (await bundles.ReadSummaryAsync(company, kitId, true, ct))!;
             Assert.Equal(BundleWriteCode.Success, (await bundles.SaveAsync(company, kitId, currentKit.Version, kit with { Name = "New Kit" }, ct)).Code);
-            Assert.Equal(MasterResultCode.StaleConflict, (await execution.PreviewForOrderAsync(id, version, input, preview.PreviewId, ct)).Code);
+            Assert.Equal(MasterResultCode.StaleConflict, (await execution.PreviewForOrderAsync(id, version, input, previewAfterRename.PreviewId, ct)).Code);
             var newPreview = (await execution.PreviewForOrderAsync(id, version, input, null, ct)).Value!;
             Assert.Equal("New Kit", newPreview.Items[2].Target.Label);
             await db.Database.ExecuteSqlRawAsync("UPDATE product.Products SET Uom = N'BOX' WHERE Id = {0}",

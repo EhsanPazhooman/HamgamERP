@@ -132,6 +132,7 @@ Actor نیاز دارد Party/Customer Relationship، Product یا Warehouse ل�
 - حداقل create/view/maintain برای Product و Warehouse فراهم است.
 - ADR-011: Good create requires a configured catalog UoM; versioned maintenance checks historical quantity compatibility. Customer Order lines resolve UoM from Product, preserving saved units for existing lines and quantity-only maintenance.
 - ADR-010: Good create requires positive IRR SalesUnitPrice; authorized price edit enforces expected Product version. Commercial access is separately authorized.
+- Editable Product details (Product Owner authorized, 2026-12-31): Create and details save require a name of up to 200 and a code of up to 128 UTF-16 code units after trimming. Details save updates both fields atomically using the current Product version and existing Product maintenance grant. Duplicate names are allowed. The server rejects duplicate codes within a Company case-insensitively. Product lookup matches the current name or code. The Product Code migration seeds the code from the legacy reference and stops on invalid or ambiguous values. Name maintenance reuses the existing display name field and permits naming previously unnamed Products.
 - برای Product/Warehouse lifecycle جدید Active/Inactive اختراع نمی‌شود مگر Source دیگر صریحاً تعریف کند.
 - تغییر Master Data نباید historical references را بشکند.
 

@@ -146,6 +146,12 @@ namespace Hamgam.Product.Persistence.Migrations
                         .HasMaxLength(258)
                         .HasColumnType("varbinary(258)");
 
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .UseCollation("Latin1_General_100_CI_AS_SC");
+
                     b.Property<byte[]>("CompanyKey")
                         .IsRequired()
                         .HasMaxLength(258)
@@ -172,6 +178,10 @@ namespace Hamgam.Product.Persistence.Migrations
                         .HasColumnType("rowversion");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CompanyKey", "Code")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Products_CompanyKey_Code");
 
                     b.ToTable("Products", "product", t =>
                         {

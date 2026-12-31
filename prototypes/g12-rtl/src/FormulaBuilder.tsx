@@ -269,10 +269,10 @@ function FormulaEditor({send,companyId,detail,editing,busy,onSave,actions}:{
                 <option value="">نتیجهٔ میانی</option><option value="Product">کالا</option><option value="Bundle">پکیج</option>
               </select></label>
               {row.kind==='Product' && <CustomerOrderReferenceSelector send={send} companyId={companyId} type="Product" configuredUnitOnly disabled={disabled}
-                value={row.binding?{reference:{companyId,objectType:'Product',id:row.binding.id},displayName:row.target?.label ?? row.binding.id}:null}
+                value={row.binding?{reference:{companyId,objectType:'Product',id:row.binding.id},displayName:row.target?.label ?? row.binding.id,code:row.target?.code ?? undefined}:null}
                 onSelect={item=>{
                   const binding:Binding|null=item?{kind:'Product',id:item.reference.id}:null;
-                  formula(i,{binding,target:item && binding?{binding,label:item.displayName || binding.id,code:null,uom:item.uom ?? null}:null});
+                  formula(i,{binding,target:item && binding?{binding,label:item.displayName || 'کالای بدون نام',code:item.code ?? null,uom:item.uom ?? null}:null});
                 }}/>}
               {row.kind==='Bundle' && <BundleReferenceSelector master send={send} disabled={disabled}
                 value={row.binding?{reference:{id:row.binding.id},displayName:row.target?.label ?? row.binding.id,code:row.target?.code ?? ''}:null}
